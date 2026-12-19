@@ -257,6 +257,89 @@
     return d;
   }
 
+  /** 半幅 r セルの箱型平滑（NaN対応・分離型） */
+  function boxBlur(src, w, h, r) {
+    const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+    const pass = (inp, outp, len, count, idx) => {
+      const cs = new Float64Array(len + 1), cn = new Int32Array(len + 1);
+      for (let line = 0; line < count; line++) {
+        for (let i = 0; i < len; i++) {
+          const v = inp[idx(line, i)];
+          const ok = v === v;
+          cs[i + 1] = cs[i] + (ok ? v : 0); cn[i + 1] = cn[i] + (ok ? 1 : 0);
+        }
+        for (let i = 0; i < len; i++) {
+          const p = idx(line, i);
+          if (inp[p] !== inp[p]) { outp[p] = NaN; continue; }
+          const a = Math.max(0, i - r), b = Math.min(len, i + r + 1);
+          outp[p] = (cs[b] - cs[a]) / (cn[b] - cn[a]);
+        }
+      }
+    };
+    pass(src, tmp, w, h, (j, i) => j * w + i);
+    pass(tmp, out, h, w, (i, j) => j * w + i);
+    return out;
+  }
+
+  /**
+   * 既設作業道（林道）の候補を DEM の微地形から推定する。
+   * 「周囲（約12m範囲）の斜面は傾いているのに、局所的には平らな幅の狭い帯」を道の路面とみなす。
+   *  - 局所傾斜 < min(15°, 周囲の傾斜 − 7°) かつ 周囲の傾斜 ≥ 12°
+   *  - 沢筋（集水の多い谷底）は除外
+   *  - 連結成分ごとに、細長い（幅約4m以下が大半）・一定以上の長さのものだけを残す
+   * @param zr 平滑化前の標高（元解像度に近いグリッド）
+   * @param streamAt (i, j) => 沢筋スコア
+   */
+  function detectRoads(zr, w, h, res, streamAt) {
+    const N = w * h;
+    const local = new Float32Array(N).fill(NaN), regional = new Float32Array(N).fill(NaN);
+    forEachGradient(zr, w, h, res, (p, a, b) => { local[p] = Math.atan(Math.hypot(a, b)) * DEG; });
+    const rad = Math.max(2, Math.round(6 / res));
+    const zb = boxBlur(boxBlur(zr, w, h, rad), w, h, rad);
+    forEachGradient(zb, w, h, res, (p, a, b) => { regional[p] = Math.atan(Math.hypot(a, b)) * DEG; });
+    const cand = new Uint8Array(N);
+    for (let p = 0; p < N; p++) {
+      const g = regional[p], l = local[p];
+      if (g >= 12 && l < Math.min(15, g - 7) && streamAt(p % w, (p / w) | 0) < 0.3) cand[p] = 1;
+    }
+    // 連結成分の形状判定
+    const er = Math.max(1, Math.round(2.75 / res)); // 一辺約5.5mの正方形が丸ごと入る＝道としては幅が広すぎる
+    const isWide = (p) => {
+      const i = p % w, j = (p / w) | 0;
+      if (i < er || j < er || i >= w - er || j >= h - er) return false;
+      for (let dj = -er; dj <= er; dj++) for (let di = -er; di <= er; di++) if (!cand[p + dj * w + di]) return false;
+      return true;
+    };
+    const mask = new Uint8Array(N), seen = new Uint8Array(N), queue = new Int32Array(N);
+    let count = 0, area = 0;
+    for (let s0 = 0; s0 < N; s0++) {
+      if (!cand[s0] || seen[s0]) continue;
+      let qh = 0, qt = 0;
+      queue[qt++] = s0; seen[s0] = 1;
+      let i0 = w, i1 = 0, j0 = h, j1 = 0, wide = 0;
+      while (qh < qt) {
+        const p = queue[qh++];
+        const i = p % w, j = (p / w) | 0;
+        if (i < i0) i0 = i; if (i > i1) i1 = i; if (j < j0) j0 = j; if (j > j1) j1 = j;
+        if (isWide(p)) wide++;
+        for (let dj = -1; dj <= 1; dj++) {
+          const nj = j + dj; if (nj < 0 || nj >= h) continue;
+          for (let di = -1; di <= 1; di++) {
+            const ni = i + di; if (ni < 0 || ni >= w) continue;
+            const q = nj * w + ni;
+            if (cand[q] && !seen[q]) { seen[q] = 1; queue[qt++] = q; }
+          }
+        }
+      }
+      const n = qt, a = n * res * res, diag = Math.hypot(i1 - i0 + 1, j1 - j0 + 1) * res;
+      if (a >= 30 && diag >= 20 && wide / n < 0.15) {
+        for (let t = 0; t < n; t++) mask[queue[t]] = 1;
+        count++; area += a;
+      }
+    }
+    return { mask, w, h, res, count, length: area / 3 }; // 延長は平均幅3mとして概算
+  }
+
   /* ------------------------------------------------------------------ *
    * 解析グリッド（約1m・平滑化済み）の構築
    * ------------------------------------------------------------------ */
@@ -293,7 +376,14 @@
     const dist = distanceTransform(seed, w, h, res);
     const near = new Float32Array(N);
     for (let p = 0; p < N; p++) near[p] = clamp(1 - dist[p] / BRANCH_BUF, 0, 1);
-    return { w, h, res, x0: dem.x0, y0: dem.y0, factor: f, z, gx, gy, slope, acc, stream, near };
+    progress && progress('既設作業道の候補を検出中…', 0.68);
+    // 幅2〜4mの道を捉えるため、元解像度（0.5m程度）で判定する
+    let fr = Math.max(1, Math.round(0.5 / dem.res));
+    while (Math.max(dem.w, dem.h) / fr > MAX_DISPLAY_DIM) fr++;
+    const dr = downsample(dem.data, dem.w, dem.h, fr), rres = dem.res * fr;
+    const roads = detectRoads(dr.data, dr.w, dr.h, rres, (i, j) =>
+      stream[Math.min(h - 1, Math.floor(j * rres / res)) * w + Math.min(w - 1, Math.floor(i * rres / res))]);
+    return { w, h, res, x0: dem.x0, y0: dem.y0, factor: f, z, gx, gy, slope, acc, stream, near, roads };
   }
 
   /* ------------------------------------------------------------------ *
@@ -342,6 +432,16 @@
       if (s < 0.12) continue;
       const q = p * 4;
       img[q] = 20; img[q + 1] = 110; img[q + 2] = 235; img[q + 3] = 70 + 185 * s;
+    }
+    return img;
+  }
+
+  function buildRoadImage(A) {
+    const m = A.roads.mask, img = new Uint8ClampedArray(m.length * 4);
+    for (let p = 0; p < m.length; p++) {
+      if (!m[p]) continue;
+      const q = p * 4;
+      img[q] = 156; img[q + 1] = 54; img[q + 2] = 181; img[q + 3] = 200;
     }
     return img;
   }
@@ -453,6 +553,76 @@
     const den = 1 - P.cutSlope * cross;
     if (den < 0.1) return 99;
     return (P.width / 2) * cross / den;
+  }
+
+  /**
+   * 窓グリッドに通行禁止エリア・他路線への近接コストを反映する。
+   * areas: [{type:'polygon', rings:[[[x,y],...],...]} | {type:'brush', pts:[[x,y],...], r}]
+   * avoid: {lines:[[[x,y],...],...], start:[x,y]} 他路線の近く（8m以内）を通りにくくし並走を避ける（起点付近15mは除外）
+   */
+  function applyConstraints(W, areas, avoid) {
+    const { w, h, res, ox, oy, base } = W;
+    const mark = (c, r) => { if (c >= 0 && r >= 0 && c < w && r < h) W.areaMask[r * w + c] = 1; };
+    W.areaMask = new Uint8Array(w * h);
+    // 線分 a-b から距離 d 以内のセルに fn(q, 距離) を適用
+    const nearSeg = (a, b, d, fn) => {
+      const c0 = Math.floor((Math.min(a[0], b[0]) - d - ox) / res), c1 = Math.ceil((Math.max(a[0], b[0]) + d - ox) / res);
+      const r0 = Math.floor((oy - Math.max(a[1], b[1]) - d) / res), r1 = Math.ceil((oy - Math.min(a[1], b[1]) + d) / res);
+      const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1e-9;
+      for (let r = Math.max(0, r0); r <= Math.min(h - 1, r1); r++) {
+        const y = oy - r * res;
+        for (let c = Math.max(0, c0); c <= Math.min(w - 1, c1); c++) {
+          const x = ox + c * res;
+          const t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / L2, 0, 1);
+          const e = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+          if (e <= d) fn(r * w + c, e);
+        }
+      }
+    };
+    for (const ar of areas || []) {
+      if (ar.type === 'polygon') {
+        let ymin = Infinity, ymax = -Infinity;
+        for (const ring of ar.rings) for (const [, y] of ring) { if (y < ymin) ymin = y; if (y > ymax) ymax = y; }
+        const r0 = Math.max(0, Math.floor((oy - ymax) / res)), r1 = Math.min(h - 1, Math.ceil((oy - ymin) / res));
+        for (let r = r0; r <= r1; r++) {
+          const y = oy - r * res, xs = [];
+          for (const ring of ar.rings) {
+            for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+              const [ax, ay] = ring[j], [bx, by] = ring[i];
+              if ((ay > y) !== (by > y)) xs.push(ax + (y - ay) * (bx - ax) / (by - ay));
+            }
+          }
+          xs.sort((a, b) => a - b);
+          for (let k = 0; k + 1 < xs.length; k += 2) {
+            const ca = Math.ceil((xs[k] - ox) / res), cb = Math.floor((xs[k + 1] - ox) / res);
+            for (let c = Math.max(0, ca); c <= Math.min(w - 1, cb); c++) mark(c, r);
+          }
+        }
+        // 細い部分の取りこぼし防止に輪郭線上も禁止
+        for (const ring of ar.rings) for (let i = 0; i < ring.length; i++) nearSeg(ring[i], ring[(i + 1) % ring.length], res * 0.75, (q) => { W.areaMask[q] = 1; });
+      } else if (ar.type === 'brush') {
+        const p = ar.pts;
+        if (p.length === 1) nearSeg(p[0], p[0], ar.r, (q) => { W.areaMask[q] = 1; });
+        for (let i = 0; i + 1 < p.length; i++) nearSeg(p[i], p[i + 1], ar.r, (q) => { W.areaMask[q] = 1; });
+      }
+    }
+    for (let q = 0; q < w * h; q++) if (W.areaMask[q]) base[q] = Infinity;
+    if (avoid && avoid.lines && avoid.lines.length) {
+      const near = new Float32Array(w * h);
+      const D = 8;
+      for (const line of avoid.lines) {
+        for (let i = 0; i + 1 < line.length; i++) {
+          nearSeg(line[i], line[i + 1], D, (q, e) => { const v = 1 - e / D; if (v > near[q]) near[q] = v; });
+        }
+      }
+      const [sx, sy] = avoid.start || [Infinity, Infinity];
+      for (let q = 0; q < w * h; q++) {
+        if (!near[q] || base[q] === Infinity) continue;
+        const [x, y] = W.cellXY(q);
+        const fs = clamp((Math.hypot(x - sx, y - sy) - 10) / 10, 0, 1); // 分岐点付近は自由
+        base[q] += 1.5 * near[q] * fs;
+      }
+    }
   }
 
   function buildWindow(A, pts, P) {
@@ -731,13 +901,16 @@
    * 起点→(経由点)→終点 のルート探索
    * @param points [[x,y],...] world 座標
    */
-  function route(A, points, params, progress) {
+  function route(A, points, params, progress, opts) {
     const P = mergeParams(params);
+    const o = opts || {};
     const W = buildWindow(A, points, P);
+    applyConstraints(W, o.areas, o.avoid);
     const PR = buildPrimitives(W.res, P);
     const qs = points.map(([x, y]) => W.toCell(x, y));
     for (let i = 0; i < qs.length; i++) {
       if (qs[i] < 0 || W.z[qs[i]] !== W.z[qs[i]]) return { ok: false, reason: 'outside', index: i };
+      if (W.areaMask[qs[i]]) return { ok: false, reason: 'inArea', index: i };
       if (W.base[qs[i]] === Infinity) return { ok: false, reason: 'blockedPoint', index: i };
     }
     const deadline = Date.now() + TIME_LIMIT_MS;
@@ -898,39 +1071,38 @@
       const a = hash(i, j), b = hash(i + 1, j), c = hash(i, j + 1), d = hash(i + 1, j + 1);
       return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
     };
-    for (let j = 0; j < h; j++) {
-      const Y = (h - j) * res; // 南端0 → 北へ
-      for (let i = 0; i < w; i++) {
-        const X = i * res;
-        // 北へ上る山腹（中腹が最も急。東側の尾根付近は緩やか）
-        const ridge = Math.exp(-(((X - 500) / 70) ** 2));
-        let z = 320 + 170 / (1 + Math.exp(-(Y - 260) / (95 + 60 * ridge))) + 0.08 * Y;
-        // 主沢（南北に蛇行）と支沢（0次谷）
-        const xc = 330 + 35 * Math.sin(Y / 110);
-        z -= 16 * Math.exp(-(((X - xc) / 24) ** 2)) * clamp(1.1 - Y / 520, 0, 1);
-        z -= 7 * Math.exp(-(((X - 120 - 0.15 * Y) / 13) ** 2)) * clamp((Y - 160) / 120, 0, 1);
-        // 尾根（東側の張り出し）
-        z += 9 * Math.exp(-(((X - 500) / 40) ** 2));
-        // 起伏・微地形
-        z += 3.0 * (vnoise(X / 60, Y / 60) - 0.5) + 0.6 * (vnoise(X / 12, Y / 12) - 0.5) + 0.12 * (vnoise(X / 2.5, Y / 2.5) - 0.5);
-        data[j * w + i] = z;
+    // X: 西端からの距離, Y: 南端からの距離 (m)
+    const terrain = (X, Y) => {
+      // 北へ上る山腹（中腹が最も急。東側の尾根付近は緩やか）
+      const ridge = Math.exp(-(((X - 500) / 70) ** 2));
+      let z = 320 + 170 / (1 + Math.exp(-(Y - 260) / (95 + 60 * ridge))) + 0.08 * Y;
+      // 主沢（南北に蛇行）と支沢（0次谷）
+      const xc = 330 + 35 * Math.sin(Y / 110);
+      z -= 16 * Math.exp(-(((X - xc) / 24) ** 2)) * clamp(1.1 - Y / 520, 0, 1);
+      z -= 7 * Math.exp(-(((X - 120 - 0.15 * Y) / 13) ** 2)) * clamp((Y - 160) / 120, 0, 1);
+      // 尾根（東側の張り出し）・起伏・微地形
+      z += 9 * Math.exp(-(((X - 500) / 40) ** 2));
+      z += 3.0 * (vnoise(X / 60, Y / 60) - 0.5) + 0.6 * (vnoise(X / 12, Y / 12) - 0.5) + 0.12 * (vnoise(X / 2.5, Y / 2.5) - 0.5);
+      return z;
+    };
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) data[j * w + i] = terrain(i * res, (h - j) * res);
+    // 道の路面を作る（中心線上の地盤高を路面高とし、幅 width の範囲を水平に削る/盛る）
+    const cutRoad = (x0, x1, yOf, width) => {
+      for (let i = Math.round(x0 / res); i <= Math.round(x1 / res); i++) {
+        const X = i * res, yc = yOf(X), zr = terrain(X, yc);
+        const jc = Math.round(h - yc / res), hw = Math.round(width / 2 / res);
+        for (let dj = -hw; dj <= hw; dj++) { const j = jc + dj; if (j >= 0 && j < h && i < w) data[j * w + i] = zr; }
       }
-    }
-    // 既設林道（南端付近、幅4mの平坦な帯）: 等高線沿いに配置
-    for (let i = 0; i < w; i++) {
-      const X = i * res;
-      const yc = 38 + 6 * Math.sin(X / 90);
-      const jc = Math.round(h - yc / res);
-      const zr = data[jc * w + i];
-      for (let dj = -4; dj <= 4; dj++) { const j = jc + dj; if (j >= 0 && j < h) data[j * w + i] = zr + (dj > 2 ? 0.05 * (dj - 2) : 0); }
-    }
+    };
+    cutRoad(0, w * res, (X) => 38 + 6 * Math.sin(X / 90), 4.5);            // 既設林道（南端）
+    cutRoad(420, 595, (X) => 175 + 0.16 * (X - 420), 3.0);                 // 既設作業道（中腹・東側）
     // 第5系 JGD2011 の架空の位置
     return { w, h, res, x0: 21000, y0: -99500, data, epsg: 6673, name: 'サンプル地形（架空）' };
   }
 
   G.SDEngine = {
     Heap, downsample, smooth121, forEachGradient, flowAccumulation,
-    buildAnalysis, buildDisplay, buildStreamImage, contours,
+    buildAnalysis, buildDisplay, buildStreamImage, buildRoadImage, contours,
     route, evaluate, makeSample, sampleBilinear, sampleNearest,
     DEFAULT_PARAMS, SLOPE_CLASSES,
   };

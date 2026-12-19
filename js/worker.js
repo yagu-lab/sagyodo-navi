@@ -7,7 +7,6 @@
 importScripts('../lib/geotiff.js', '../lib/proj4.js', 'crs.js', 'engine.js');
 
 const MAX_DEM_CELLS = 64e6; // これを超える場合は読込時に間引く（約 256MB）
-let DEM = null;   // 元解像度の DEM {w,h,res,x0,y0,data}（フェーズ2の既設作業道の自動検知で使用予定）
 let AN = null;    // 解析グリッド
 
 const handlers = {
@@ -39,7 +38,7 @@ const handlers = {
   },
   route(msg, progress) {
     need();
-    const r = SDEngine.route(AN, msg.points, msg.params, progress);
+    const r = SDEngine.route(AN, msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid });
     const transfer = r.profile ? Object.values(r.profile).map((a) => a.buffer) : [];
     return { value: r, transfer };
   },
@@ -63,11 +62,12 @@ self.onmessage = async (e) => {
 /* ------------------------------------------------------------------ */
 
 function prepare(dem, progress) {
-  DEM = dem;
   AN = SDEngine.buildAnalysis(dem, progress);
   progress('陰影起伏図・傾斜区分図を作成中…', 0.75);
   const D = SDEngine.buildDisplay(dem);
   const streamImg = SDEngine.buildStreamImage(AN);
+  const roadImg = SDEngine.buildRoadImage(AN);
+  const R = AN.roads, roadMask = R.mask.slice();
   let zmin = Infinity, zmax = -Infinity, valid = 0;
   for (const v of AN.z) if (v === v) { valid++; if (v < zmin) zmin = v; if (v > zmax) zmax = v; }
   if (!valid) throw new Error('有効な標高値が見つかりませんでした（すべて欠測値です）。');
@@ -82,8 +82,9 @@ function prepare(dem, progress) {
     },
     display: { w: D.w, h: D.h, res: D.res, x0: D.x0, y0: D.y0, shade: D.shade, slope: D.slope },
     stream: { w: AN.w, h: AN.h, res: AN.res, x0: AN.x0, y0: AN.y0, img: streamImg },
+    roads: { w: R.w, h: R.h, res: R.res, x0: AN.x0, y0: AN.y0, img: roadImg, mask: roadMask, count: R.count, length: R.length },
   };
-  return { value, transfer: [D.shade.buffer, D.slope.buffer, streamImg.buffer] };
+  return { value, transfer: [D.shade.buffer, D.slope.buffer, streamImg.buffer, roadImg.buffer, roadMask.buffer] };
 }
 
 /** ワールドファイル（.tfw 等）の解析 → {res, x0, y0}（左上隅） */

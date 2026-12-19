@@ -15,11 +15,12 @@
       this.w = 1; this.h = 1; this.dpr = 1;
       this.layers = [];           // (ctx, view) => void
       this.onClick = null;        // (x, y, ev)
-      this.onHover = null;        // (x, y) | null
+      this.onHover = null;        // (x, y, sx, sy) | null
       this.onContext = null;      // (x, y, sx, sy, ev)
       this.onViewChange = null;
       this.hitTest = null;        // (sx, sy) => handle | null   ドラッグ可能な対象
       this.onDragHandle = null;   // (handle, x, y, phase)       phase: 'move' | 'end'
+      this.onPaint = null;        // (x, y, phase) 設定中は左ドラッグが「塗り」になる  phase: 'start' | 'move' | 'end'
       this._raf = 0;
       this._bindEvents();
       new ResizeObserver(() => this._resize()).observe(canvas);
@@ -81,8 +82,10 @@
         if (ev.button !== 0) return;
         const [sx, sy] = this._pos(ev);
         const handle = this.hitTest ? this.hitTest(sx, sy) : null;
-        down = { sx, sy, cx: this.cx, cy: this.cy, moved: false, handle };
+        const paint = !handle && !!this.onPaint;
+        down = { sx, sy, cx: this.cx, cy: this.cy, moved: paint, handle, paint };
         c.setPointerCapture(ev.pointerId);
+        if (paint) { const [x, y] = this.toWorld(sx, sy); this.onPaint(x, y, 'start'); }
       });
       c.addEventListener('pointermove', (ev) => {
         const [sx, sy] = this._pos(ev);
@@ -91,7 +94,10 @@
             down.moved = true;
             if (!down.handle) c.classList.add('dragging');
           }
-          if (down.moved) {
+          if (down.paint) {
+            const [x, y] = this.toWorld(sx, sy);
+            this.onPaint && this.onPaint(x, y, 'move');
+          } else if (down.moved) {
             if (down.handle) {
               const [x, y] = this.toWorld(sx, sy);
               this.onDragHandle && this.onDragHandle(down.handle, x, y, 'move');
@@ -104,7 +110,7 @@
         } else {
           c.classList.toggle('on-marker', !!(this.hitTest && this.hitTest(sx, sy)));
         }
-        if (this.onHover) { const [x, y] = this.toWorld(sx, sy); this.onHover(x, y); }
+        if (this.onHover) { const [x, y] = this.toWorld(sx, sy); this.onHover(x, y, sx, sy); }
       });
       const up = (ev) => {
         if (!down) return;
@@ -112,11 +118,15 @@
         c.classList.remove('dragging');
         const [sx, sy] = this._pos(ev);
         const [x, y] = this.toWorld(sx, sy);
-        if (d.moved && d.handle) this.onDragHandle && this.onDragHandle(d.handle, x, y, 'end');
+        if (d.paint) this.onPaint && this.onPaint(x, y, 'end');
+        else if (d.moved && d.handle) this.onDragHandle && this.onDragHandle(d.handle, x, y, 'end');
         else if (!d.moved && this.onClick) this.onClick(x, y, ev);
       };
       c.addEventListener('pointerup', up);
-      c.addEventListener('pointercancel', () => { down = null; c.classList.remove('dragging'); });
+      c.addEventListener('pointercancel', () => {
+        if (down && down.paint && this.onPaint) this.onPaint(NaN, NaN, 'end');
+        down = null; c.classList.remove('dragging');
+      });
       c.addEventListener('pointerleave', () => { if (!down && this.onHover) this.onHover(null); });
       c.addEventListener('wheel', (ev) => {
         ev.preventDefault();

@@ -4,7 +4,7 @@
  *  更新時は CACHE の版数を上げること（古いキャッシュは自動削除）。
  *  背景地図（地理院タイル）など外部への通信はキャッシュせずそのまま通す。
  */
-const CACHE = 'sagyodo-navi-v1';
+const CACHE = 'sagyodo-navi-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const ASSETS = [
   './js/crs.js',
   './js/engine.js',
   './js/profile.js',
+  './js/vector.js',
   './js/viewer.js',
   './js/worker.js',
   './lib/geotiff.js',
