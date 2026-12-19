@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>作業道NAVI</title>
+  <meta name="description" content="DEM（数値標高モデル）から森林作業道作設指針に沿った線形案を図上で検討するブラウザアプリ。データは外部に送信されません。">
+  <meta name="theme-color" content="#1d4635">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icons/icon.svg" alt="" class="brand-icon">
+      <div class="brand-text">
+        <span class="brand-name">作業道NAVI</span>
+        <span class="brand-sub">森林作業道 線形検討支援</span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を開きます。複数タイルの同時選択も可能です">
+        <span class="ico">📂</span>地形データを開く
+      </button>
+      <input type="file" id="fileDem" accept=".tif,.tiff,.tfw,.tifw,.wld" multiple hidden>
+      <button id="btnSample" class="btn" title="架空の山の地形で操作を試せます">サンプル地形で試す</button>
+      <label class="crs-select" title="データの座標系（平面直角座標系）。自動認識できない場合はここで選んでください">
+        <span class="crs-label">座標系</span>
+        <select id="selCrs"></select>
+        <span id="crsBadge" class="badge" hidden></span>
+      </label>
+      <button id="btnHelp" class="btn btn-ghost">使い方</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <!-- 1. 地形データ -->
+      <section class="panel">
+        <h2 class="panel-title"><span class="step">1</span>地形データ</h2>
+        <div id="demInfo" class="muted small">まだ読み込まれていません。上の「地形データを開く」から GeoTIFF（.tif）を選ぶか、地図エリアにファイルをドラッグしてください。</div>
+      </section>
+
+      <!-- 2. 表示 -->
+      <section class="panel">
+        <h2 class="panel-title"><span class="step">2</span>表示</h2>
+        <div class="layer-row">
+          <label class="chk"><input type="checkbox" id="lyShade" checked> 陰影起伏図</label>
+          <input type="range" id="opShade" min="0" max="100" value="100" class="op" title="濃さ">
+        </div>
+        <div class="layer-row">
+          <label class="chk"><input type="checkbox" id="lySlope" checked> 傾斜区分図</label>
+          <input type="range" id="opSlope" min="0" max="100" value="55" class="op" title="濃さ">
+        </div>
+        <div id="slopeLegend" class="legend-grid"></div>
+        <div class="layer-row">
+          <label class="chk"><input type="checkbox" id="lyContour" checked> 等高線</label>
+          <select id="selContour" class="mini" title="等高線の間隔（太線は5本ごと）">
+            <option value="1">1m間隔</option>
+            <option value="2" selected>2m間隔</option>
+            <option value="5">5m間隔</option>
+            <option value="10">10m間隔</option>
+          </select>
+        </div>
+        <div class="layer-row">
+          <label class="chk"><input type="checkbox" id="lyStream" checked> 沢筋・水みち（推定）</label>
+          <input type="range" id="opStream" min="0" max="100" value="85" class="op" title="濃さ">
+        </div>
+        <div class="layer-row">
+          <label class="chk-label">背景地図</label>
+          <select id="selBase" class="mini" title="国土地理院の地図を重ねます（インターネット接続が必要）">
+            <option value="">なし</option>
+            <option value="std">地理院 標準地図</option>
+            <option value="pale">地理院 淡色地図</option>
+            <option value="photo">地理院 航空写真</option>
+          </select>
+        </div>
+        <p class="note">背景地図は地図画像だけをインターネットから取得します。地形データや設計内容は外部に送信されません。</p>
+      </section>
+
+      <!-- 3. ルート設計 -->
+      <section class="panel">
+        <h2 class="panel-title"><span class="step">3</span>ルート設計</h2>
+        <div class="tool-row" role="group" aria-label="地図に置く点">
+          <button class="tool" data-mode="start"><span class="dot dot-start"></span>起点</button>
+          <button class="tool" data-mode="via"><span class="dot dot-via"></span>経由点</button>
+          <button class="tool" data-mode="goal"><span class="dot dot-goal"></span>終点</button>
+        </div>
+        <div id="modeHint" class="hint">「起点」を押してから、地図上の林道・既設道との接続点をクリックしてください。</div>
+        <ol id="pointList" class="point-list"></ol>
+        <div class="btn-row">
+          <button id="btnRoute" class="btn btn-primary btn-block" disabled>ルートを探索</button>
+        </div>
+        <div class="btn-row">
+          <label class="chk small"><input type="checkbox" id="chkAuto" checked> 点を動かしたら自動で再探索</label>
+          <button id="btnClear" class="btn btn-small btn-ghost">すべて消去</button>
+        </div>
+      </section>
+
+      <!-- 探索条件 -->
+      <section class="panel">
+        <details id="paramBox">
+          <summary class="panel-title"><span class="step step-gear">⚙</span>探索条件（指針準拠）</summary>
+          <div class="param-grid">
+            <label for="pWidth">幅員</label>
+            <select id="pWidth">
+              <option value="3.0">3.0 m（9〜13t・6〜8t級）</option>
+              <option value="2.5">2.5 m（3〜4t級・2t車）</option>
+            </select>
+            <label for="pGradeStd">縦断勾配 標準</label>
+            <div class="unit"><input type="number" id="pGradeStd" min="3" max="20" step="0.5" value="10"> ° 以下</div>
+            <label for="pGradeMax">縦断勾配 上限</label>
+            <div class="unit"><input type="number" id="pGradeMax" min="5" max="25" step="0.5" value="14"> ° まで（短区間）</div>
+            <label for="pRadius">最小回転半径</label>
+            <div class="unit"><input type="number" id="pRadius" min="3" max="20" step="0.5" value="6"> m</div>
+            <label for="pSteep">傾斜35°以上</label>
+            <select id="pSteep">
+              <option value="avoid">なるべく避ける</option>
+              <option value="block">通さない</option>
+            </select>
+            <label for="pWater">沢筋・渓流の回避</label>
+            <select id="pWater">
+              <option value="weak">弱</option>
+              <option value="normal" selected>標準</option>
+              <option value="strong">強</option>
+            </select>
+          </div>
+          <p class="note">標準値は「森林作業道作設指針」「同 作設仕様書」に基づきます（縦断勾配 概ね10°以下・やむを得ない短区間は14°程度、作設箇所は傾斜35°未満、切土高 1.5m程度以内 等）。土質が悪い場所（マサ土・火山灰土 等）では勾配をより緩く設定してください。</p>
+          <button id="btnResetParams" class="btn btn-small btn-ghost">初期値に戻す</button>
+        </details>
+      </section>
+
+      <!-- 4. 評価結果 -->
+      <section class="panel">
+        <h2 class="panel-title"><span class="step">4</span>路線の評価</h2>
+        <div id="resultBox" class="muted small">ルートを探索すると、延長・勾配・危険箇所などの評価がここに表示されます。</div>
+      </section>
+    </aside>
+
+    <main class="workspace">
+      <div class="map-wrap" id="mapWrap">
+        <canvas id="map" class="map-canvas"></canvas>
+        <div class="map-tools">
+          <button id="zoomIn" class="map-btn" title="拡大">＋</button>
+          <button id="zoomOut" class="map-btn" title="縮小">－</button>
+          <button id="zoomFit" class="map-btn" title="データ全体を表示">⤢</button>
+        </div>
+        <div id="scaleBar" class="scale-bar"><div class="scale-line"></div><span></span></div>
+        <div id="attribution" class="attribution" hidden>背景：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a></div>
+        <div id="emptyState" class="empty-state">
+          <div class="empty-card">
+            <div class="empty-icon">⛰</div>
+            <h3>地形データ（DEM）を読み込んでください</h3>
+            <p>0.5mメッシュなどの GeoTIFF（.tif）をここへドラッグ＆ドロップ<br>するか、下のボタンから選んでください。複数タイルもまとめて読み込めます。</p>
+            <div class="empty-actions">
+              <button class="btn btn-primary" data-action="open">📂 地形データを開く</button>
+              <button class="btn" data-action="sample">サンプル地形で試す</button>
+            </div>
+            <p class="small muted">データはこのパソコンのブラウザ内だけで処理され、外部に送信されません。</p>
+          </div>
+        </div>
+        <div id="dropHint" class="drop-hint" hidden>ここにファイルをドロップ</div>
+        <div id="busy" class="busy" hidden>
+          <div class="busy-card">
+            <div class="spinner"></div>
+            <div id="busyText">処理中…</div>
+            <div class="progress"><div id="busyBar"></div></div>
+          </div>
+        </div>
+        <div id="toast" class="toast" hidden></div>
+      </div>
+
+      <section class="profile" id="profilePanel">
+        <header class="profile-head">
+          <h2>縦断面図</h2>
+          <div class="profile-legend">
+            <span><i class="ln ln-ground"></i>地盤高</span>
+            <span><i class="ln ln-ok"></i>路面（目安）標準勾配以内</span>
+            <span><i class="ln ln-warn"></i>標準超〜上限</span>
+            <span><i class="ln ln-ng"></i>上限超</span>
+            <span><i class="sq sq-water"></i>沢筋横断</span>
+          </div>
+          <button id="btnProfileToggle" class="btn btn-small btn-ghost" title="縦断面図の表示/非表示">▾</button>
+        </header>
+        <div class="profile-body">
+          <canvas id="profileCanvas"></canvas>
+          <div id="profileEmpty" class="profile-empty">ルートを探索すると、距離と標高・勾配のグラフがここに表示されます。グラフにマウスを重ねると地図上の位置が示されます。</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="statusbar">
+    <div class="status-info" id="statusInfo">—</div>
+    <div class="disclaimer">⚠ 本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと</div>
+  </footer>
+
+  <dialog id="dlgHelp" class="dialog">
+    <form method="dialog">
+      <h2>作業道NAVI の使い方</h2>
+      <ol class="help-steps">
+        <li><b>地形データを開く</b>：0.5mメッシュ等の DEM（GeoTIFF）を選びます。複数のタイルを同時に選ぶと自動で1枚につなぎます。座標系が自動で分からない場合は、画面上部の「座標系」で系番号を選んでください。</li>
+        <li><b>地形を確認</b>：傾斜区分図（黄〜赤は25°以上、赤は35°以上で原則回避）、陰影起伏図、等高線、沢筋（青）で危険な地形を確認します。</li>
+        <li><b>起点・終点を置く</b>：「起点」を押して林道や既設道との接続点をクリック、続けて「終点」をクリックします。必要なら「経由点」で通過させたい場所を追加します。点はドラッグで動かせ、右クリックで削除できます。</li>
+        <li><b>ルートを探索</b>：指針の基準（縦断勾配・地盤傾斜・切土高・沢筋・カーブ）を満たすよう自動で線形案を作ります。</li>
+        <li><b>評価を確認</b>：左下の評価表と画面下の縦断面図で、勾配の超過やヘアピン、沢の横断箇所などを確認します。</li>
+      </ol>
+      <h3>地図の操作</h3>
+      <ul class="help-list">
+        <li>ドラッグで移動、マウスホイールで拡大・縮小。「⤢」でデータ全体を表示。</li>
+        <li>Esc キーで点の配置モードを解除します。</li>
+      </ul>
+      <p class="warn-box">本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと。DEM から推定した沢筋・傾斜・切土高は目安です。</p>
+      <div class="dialog-actions"><button class="btn btn-primary" value="close">閉じる</button></div>
+    </form>
+  </dialog>
+
+  <script src="lib/proj4.js"></script>
+  <script src="js/crs.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/viewer.js"></script>
+  <script src="js/profile.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

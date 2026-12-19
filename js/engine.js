@@ -1,0 +1,937 @@
+/*
+ * 作業道NAVI 解析エンジン
+ *  - 地形解析（傾斜・陰影・等高線・集水/沢筋推定）
+ *  - 指針準拠の経路探索（進行方向付き格子A*）
+ *  - 路線評価（縦断プロファイル・集計）
+ * Web Worker と Node（テスト）の両方から読み込めるよう、副作用は globalThis.SDEngine への登録のみ。
+ *
+ * 座標の約束:
+ *   world 座標 = 平面直角座標系のメートル (X=東向き, Y=北向き)
+ *   グリッド (w,h,res,x0,y0): x0,y0 は左上隅の world 座標。セル(i,j) の中心は
+ *   X = x0 + (i+0.5)*res, Y = y0 - (j+0.5)*res
+ */
+(function (G) {
+  'use strict';
+
+  const DEG = 180 / Math.PI;
+  const RAD = Math.PI / 180;
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+  /* ------------------------------------------------------------------ *
+   * 最小ヒープ（キー=float64, 値=int32）
+   * ------------------------------------------------------------------ */
+  class Heap {
+    constructor(cap = 1 << 16) {
+      this.k = new Float64Array(cap);
+      this.v = new Int32Array(cap);
+      this.n = 0;
+    }
+    push(key, val) {
+      if (this.n === this.k.length) this.grow();
+      const k = this.k, v = this.v;
+      let i = this.n++;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (k[p] <= key) break;
+        k[i] = k[p]; v[i] = v[p]; i = p;
+      }
+      k[i] = key; v[i] = val;
+    }
+    pop() {
+      const k = this.k, v = this.v;
+      const top = v[0];
+      const n = --this.n;
+      if (n > 0) {
+        const key = k[n], val = v[n];
+        let i = 0;
+        for (;;) {
+          let c = 2 * i + 1;
+          if (c >= n) break;
+          if (c + 1 < n && k[c + 1] < k[c]) c++;
+          if (k[c] >= key) break;
+          k[i] = k[c]; v[i] = v[c]; i = c;
+        }
+        k[i] = key; v[i] = val;
+      }
+      return top;
+    }
+    grow() {
+      const nk = new Float64Array(this.k.length * 2); nk.set(this.k); this.k = nk;
+      const nv = new Int32Array(this.v.length * 2); nv.set(this.v); this.v = nv;
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ラスタ基本処理
+   * ------------------------------------------------------------------ */
+
+  /** 欠測(NaN)を除いたブロック平均で 1/f に縮小 */
+  function downsample(data, w, h, f) {
+    if (f <= 1) return { data, w, h };
+    const W = Math.ceil(w / f), H = Math.ceil(h / f);
+    const out = new Float32Array(W * H);
+    for (let J = 0; J < H; J++) {
+      const j0 = J * f, j1 = Math.min(h, j0 + f);
+      for (let I = 0; I < W; I++) {
+        const i0 = I * f, i1 = Math.min(w, i0 + f);
+        let s = 0, n = 0;
+        for (let j = j0; j < j1; j++) {
+          let p = j * w + i0;
+          for (let i = i0; i < i1; i++, p++) {
+            const v = data[p];
+            if (v === v) { s += v; n++; }
+          }
+        }
+        out[J * W + I] = n ? s / n : NaN;
+      }
+    }
+    return { data: out, w: W, h: H };
+  }
+
+  /** [1,2,1] の分離型平滑化（NaN対応） */
+  function smooth121(src, w, h) {
+    const tmp = new Float32Array(w * h);
+    const out = new Float32Array(w * h);
+    for (let j = 0; j < h; j++) {
+      const r = j * w;
+      for (let i = 0; i < w; i++) {
+        const c = src[r + i];
+        if (c !== c) { tmp[r + i] = NaN; continue; }
+        let s = 2 * c, n = 2;
+        if (i > 0) { const v = src[r + i - 1]; if (v === v) { s += v; n++; } }
+        if (i < w - 1) { const v = src[r + i + 1]; if (v === v) { s += v; n++; } }
+        tmp[r + i] = s / n;
+      }
+    }
+    for (let j = 0; j < h; j++) {
+      const r = j * w;
+      for (let i = 0; i < w; i++) {
+        const c = tmp[r + i];
+        if (c !== c) { out[r + i] = NaN; continue; }
+        let s = 2 * c, n = 2;
+        if (j > 0) { const v = tmp[r - w + i]; if (v === v) { s += v; n++; } }
+        if (j < h - 1) { const v = tmp[r + w + i]; if (v === v) { s += v; n++; } }
+        out[r + i] = s / n;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Horn法の勾配。cb(p, gx, gy) を各有効セルで呼ぶ（配列を確保しない版）。
+   * gx = dz/dX(東), gy = dz/dY(北)
+   */
+  function forEachGradient(z, w, h, res, cb) {
+    const inv = 1 / (8 * res);
+    for (let j = 0; j < h; j++) {
+      const jn = j > 0 ? j - 1 : j, js = j < h - 1 ? j + 1 : j;
+      for (let i = 0; i < w; i++) {
+        const p = j * w + i;
+        const c = z[p];
+        if (c !== c) continue;
+        const iw = i > 0 ? i - 1 : i, ie = i < w - 1 ? i + 1 : i;
+        let a = z[jn * w + iw], b = z[jn * w + i], cc = z[jn * w + ie];
+        let d = z[j * w + iw], f = z[j * w + ie];
+        let g = z[js * w + iw], hh = z[js * w + i], ii = z[js * w + ie];
+        if (a !== a) a = c; if (b !== b) b = c; if (cc !== cc) cc = c;
+        if (d !== d) d = c; if (f !== f) f = c;
+        if (g !== g) g = c; if (hh !== hh) hh = c; if (ii !== ii) ii = c;
+        const gx = ((cc + 2 * f + ii) - (a + 2 * d + g)) * inv;
+        const gy = ((a + 2 * b + cc) - (g + 2 * hh + ii)) * inv;
+        cb(p, gx, gy);
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 集水面積（Priority-Flood によるくぼ地処理 + D8）
+   * ------------------------------------------------------------------ */
+  function flowAccumulation(z, w, h, res) {
+    const N = w * h;
+    const filled = new Float64Array(N);
+    const state = new Uint8Array(N); // 0=未処理 1=欠測 2=キュー済
+    const order = new Int32Array(N);
+    let on = 0;
+    const heap = new Heap(1 << 16);
+    const EPS = 1e-4;
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const p = j * w + i;
+        if (z[p] !== z[p]) { state[p] = 1; continue; }
+        let edge = i === 0 || j === 0 || i === w - 1 || j === h - 1;
+        if (!edge) {
+          for (let dj = -1; dj <= 1 && !edge; dj++)
+            for (let di = -1; di <= 1; di++) {
+              const q = z[p + dj * w + di];
+              if (q !== q) { edge = true; break; }
+            }
+        }
+        if (edge) { filled[p] = z[p]; state[p] = 2; heap.push(z[p], p); }
+      }
+    }
+    while (heap.n > 0) {
+      const c = heap.pop();
+      order[on++] = c;
+      const ci = c % w, cj = (c / w) | 0;
+      for (let dj = -1; dj <= 1; dj++) {
+        const nj = cj + dj;
+        if (nj < 0 || nj >= h) continue;
+        for (let di = -1; di <= 1; di++) {
+          const ni = ci + di;
+          if ((di === 0 && dj === 0) || ni < 0 || ni >= w) continue;
+          const n = nj * w + ni;
+          if (state[n] !== 0) continue;
+          state[n] = 2;
+          const fv = Math.max(z[n], filled[c] + EPS);
+          filled[n] = fv;
+          heap.push(fv, n);
+        }
+      }
+    }
+    const cellA = res * res;
+    const acc = new Float32Array(N);
+    for (let t = 0; t < on; t++) acc[order[t]] = cellA;
+    // 多方向流下（MFD, Quinn 型: 勾配^1.1 × 等高線長で按分）。平滑な斜面では分散し、
+    // 凹地形（沢・0次谷）でのみ集中するため、D8 のような直線状の偽の水みちが出にくい。
+    const SQ2 = Math.SQRT2;
+    const nIdx = new Int32Array(8), nW = new Float64Array(8);
+    for (let t = on - 1; t >= 0; t--) {
+      const c = order[t];
+      const ci = c % w, cj = (c / w) | 0;
+      const fc = filled[c];
+      let cnt = 0, sw = 0;
+      for (let dj = -1; dj <= 1; dj++) {
+        const nj = cj + dj;
+        if (nj < 0 || nj >= h) continue;
+        for (let di = -1; di <= 1; di++) {
+          const ni = ci + di;
+          if ((di === 0 && dj === 0) || ni < 0 || ni >= w) continue;
+          const n = nj * w + ni;
+          if (state[n] !== 2) continue;
+          const diag = di && dj;
+          const s = (fc - filled[n]) / (diag ? SQ2 : 1);
+          if (s <= 0) continue;
+          const wt = Math.pow(s, 1.1) * (diag ? 0.354 : 0.5);
+          nIdx[cnt] = n; nW[cnt] = wt; cnt++; sw += wt;
+        }
+      }
+      if (cnt === 0) continue;
+      const a = acc[c] / sw;
+      for (let m = 0; m < cnt; m++) acc[nIdx[m]] += a * nW[m];
+    }
+    return acc;
+  }
+
+  /** チャンファー距離変換（メートル）。seed[p]=1 のセルからの近似距離 */
+  function distanceTransform(seed, w, h, res) {
+    const INF = 1e9;
+    const d = new Float32Array(w * h);
+    for (let p = 0; p < w * h; p++) d[p] = seed[p] ? 0 : INF;
+    const a = res, b = res * Math.SQRT2;
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const p = j * w + i;
+        let v = d[p];
+        if (i > 0) v = Math.min(v, d[p - 1] + a);
+        if (j > 0) {
+          v = Math.min(v, d[p - w] + a);
+          if (i > 0) v = Math.min(v, d[p - w - 1] + b);
+          if (i < w - 1) v = Math.min(v, d[p - w + 1] + b);
+        }
+        d[p] = v;
+      }
+    }
+    for (let j = h - 1; j >= 0; j--) {
+      for (let i = w - 1; i >= 0; i--) {
+        const p = j * w + i;
+        let v = d[p];
+        if (i < w - 1) v = Math.min(v, d[p + 1] + a);
+        if (j < h - 1) {
+          v = Math.min(v, d[p + w] + a);
+          if (i < w - 1) v = Math.min(v, d[p + w + 1] + b);
+          if (i > 0) v = Math.min(v, d[p + w - 1] + b);
+        }
+        d[p] = v;
+      }
+    }
+    return d;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 解析グリッド（約1m・平滑化済み）の構築
+   * ------------------------------------------------------------------ */
+  const STREAM_A0 = 400;     // 水みち（0次谷）とみなし始める集水面積 m2
+  const STREAM_A1 = 20000;   // 明瞭な沢とみなす集水面積 m2
+  const BRANCH_A = 5000;     // 「渓流沿い」バッファの基準となる集水面積 m2
+  const BRANCH_BUF = 12;     // 渓流沿いとみなす距離 m
+  const MAX_ANALYSIS_CELLS = 4e6;
+
+  function buildAnalysis(dem, progress) {
+    let f = Math.max(1, Math.round(1.0 / dem.res));
+    while ((dem.w / f) * (dem.h / f) > MAX_ANALYSIS_CELLS) f++;
+    progress && progress('解析用グリッドを作成中…', 0.1);
+    const ds = downsample(dem.data, dem.w, dem.h, f);
+    const w = ds.w, h = ds.h, res = dem.res * f, N = w * h;
+    const z = smooth121(ds.data, w, h);
+    progress && progress('傾斜を計算中…', 0.25);
+    const gx = new Float32Array(N), gy = new Float32Array(N), slope = new Float32Array(N).fill(NaN);
+    forEachGradient(z, w, h, res, (p, a, b) => {
+      gx[p] = a; gy[p] = b;
+      slope[p] = Math.atan(Math.sqrt(a * a + b * b)) * DEG;
+    });
+    progress && progress('集水地形（沢筋・0次谷）を解析中…', 0.45);
+    const acc = flowAccumulation(z, w, h, res);
+    const stream = new Float32Array(N);
+    const seed = new Uint8Array(N);
+    const l0 = Math.log10(STREAM_A0), l1 = Math.log10(STREAM_A1);
+    for (let p = 0; p < N; p++) {
+      const A = acc[p];
+      if (A > STREAM_A0) stream[p] = clamp((Math.log10(A) - l0) / (l1 - l0), 0, 1);
+      if (A >= BRANCH_A) seed[p] = 1;
+    }
+    progress && progress('渓流沿いの範囲を解析中…', 0.6);
+    const dist = distanceTransform(seed, w, h, res);
+    const near = new Float32Array(N);
+    for (let p = 0; p < N; p++) near[p] = clamp(1 - dist[p] / BRANCH_BUF, 0, 1);
+    return { w, h, res, x0: dem.x0, y0: dem.y0, factor: f, z, gx, gy, slope, acc, stream, near };
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 表示用ラスタ（陰影起伏図・傾斜区分図・沢筋）
+   * ------------------------------------------------------------------ */
+  const MAX_DISPLAY_DIM = 4096;
+  // 傾斜区分（指針の 25°/35° 区分を強調）
+  const SLOPE_CLASSES = [
+    { max: 15, rgb: [198, 230, 180], label: '15°未満' },
+    { max: 25, rgb: [140, 200, 120], label: '15〜25°' },
+    { max: 30, rgb: [250, 225, 110], label: '25〜30°' },
+    { max: 35, rgb: [245, 160, 70], label: '30〜35°' },
+    { max: 40, rgb: [225, 60, 50], label: '35〜40°（原則回避）' },
+    { max: 91, rgb: [130, 20, 90], label: '40°以上' },
+  ];
+
+  function buildDisplay(dem) {
+    const fd = Math.max(1, Math.ceil(Math.max(dem.w, dem.h) / MAX_DISPLAY_DIM));
+    const ds = downsample(dem.data, dem.w, dem.h, fd);
+    const w = ds.w, h = ds.h, res = dem.res * fd, z = ds.data;
+    const shade = new Uint8ClampedArray(w * h * 4);
+    const slopeImg = new Uint8ClampedArray(w * h * 4);
+    // 光源: 北西 315°, 高度 45°
+    const az = 315 * RAD, alt = 45 * RAD;
+    const lx = Math.sin(az) * Math.cos(alt), ly = Math.cos(az) * Math.cos(alt), lz = Math.sin(alt);
+    const lut = SLOPE_CLASSES;
+    forEachGradient(z, w, h, res, (p, gx, gy) => {
+      const nn = Math.sqrt(gx * gx + gy * gy + 1);
+      const dot = (-gx * lx - gy * ly + lz) / nn;
+      const v = 45 + 210 * Math.max(0, dot);
+      const q = p * 4;
+      shade[q] = v; shade[q + 1] = v; shade[q + 2] = v; shade[q + 3] = 255;
+      const deg = Math.atan(Math.sqrt(gx * gx + gy * gy)) * DEG;
+      let k = 0;
+      while (deg >= lut[k].max) k++;
+      const c = lut[k].rgb;
+      slopeImg[q] = c[0]; slopeImg[q + 1] = c[1]; slopeImg[q + 2] = c[2]; slopeImg[q + 3] = 255;
+    });
+    return { w, h, res, x0: dem.x0, y0: dem.y0, shade, slope: slopeImg };
+  }
+
+  function buildStreamImage(A) {
+    const img = new Uint8ClampedArray(A.w * A.h * 4);
+    for (let p = 0; p < A.w * A.h; p++) {
+      const s = A.stream[p];
+      if (s < 0.12) continue;
+      const q = p * 4;
+      img[q] = 20; img[q + 1] = 110; img[q + 2] = 235; img[q + 3] = 70 + 185 * s;
+    }
+    return img;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 等高線（マーチングスクエア）
+   *  出力はグリッド左上隅(x0,y0)からの相対座標 [x1,y1,x2,y2,...]（Y は北向き正）
+   * ------------------------------------------------------------------ */
+  function contours(A, interval, indexEvery) {
+    const { w, h, res, z } = A;
+    const minor = [], major = [];
+    let zmin = Infinity, zmax = -Infinity;
+    for (let p = 0; p < w * h; p++) { const v = z[p]; if (v === v) { if (v < zmin) zmin = v; if (v > zmax) zmax = v; } }
+    if (!(zmax > zmin)) return { minor: new Float32Array(0), major: new Float32Array(0) };
+    const push = (arr, ax, ay, bx, by) => arr.push(ax, ay, bx, by);
+    for (let j = 0; j < h - 1; j++) {
+      for (let i = 0; i < w - 1; i++) {
+        const p = j * w + i;
+        const v0 = z[p], v1 = z[p + 1], v2 = z[p + w + 1], v3 = z[p + w];
+        if (v0 !== v0 || v1 !== v1 || v2 !== v2 || v3 !== v3) continue;
+        const lo = Math.min(v0, v1, v2, v3), hi = Math.max(v0, v1, v2, v3);
+        // セル中心の座標（相対）: x=(i+0.5)res, y=-(j+0.5)res
+        const X0 = (i + 0.5) * res, Y0 = -(j + 0.5) * res;
+        for (let n = Math.ceil(lo / interval); n * interval < hi; n++) {
+          const lev = n * interval;
+          const arr = n % indexEvery === 0 ? major : minor;
+          const c = (v0 > lev ? 1 : 0) | (v1 > lev ? 2 : 0) | (v2 > lev ? 4 : 0) | (v3 > lev ? 8 : 0);
+          if (c === 0 || c === 15) continue;
+          // 辺上の交点: e0=上(0-1) e1=右(1-2) e2=下(3-2) e3=左(0-3)
+          const e = (k) => {
+            switch (k) {
+              case 0: { const t = (lev - v0) / (v1 - v0); return [X0 + t * res, Y0]; }
+              case 1: { const t = (lev - v1) / (v2 - v1); return [X0 + res, Y0 - t * res]; }
+              case 2: { const t = (lev - v3) / (v2 - v3); return [X0 + t * res, Y0 - res]; }
+              default: { const t = (lev - v0) / (v3 - v0); return [X0, Y0 - t * res]; }
+            }
+          };
+          const seg = (a, b) => { const P = e(a), Q = e(b); push(arr, P[0], P[1], Q[0], Q[1]); };
+          switch (c) {
+            case 1: case 14: seg(3, 0); break;
+            case 2: case 13: seg(0, 1); break;
+            case 3: case 12: seg(3, 1); break;
+            case 4: case 11: seg(1, 2); break;
+            case 6: case 9: seg(0, 2); break;
+            case 7: case 8: seg(3, 2); break;
+            case 5: case 10: {
+              const center = (v0 + v1 + v2 + v3) / 4 > lev;
+              if ((c === 5) === center) { seg(3, 2); seg(0, 1); } else { seg(3, 0); seg(1, 2); }
+              break;
+            }
+          }
+        }
+      }
+    }
+    return { minor: new Float32Array(minor), major: new Float32Array(major) };
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 経路探索（指針準拠コスト付き・進行方向付き格子A*）
+   * ------------------------------------------------------------------ */
+  const DEFAULT_PARAMS = {
+    width: 3.0,          // 幅員 m（3.0 / 2.5）
+    gradeStd: 10,        // 縦断勾配の標準上限（度）指針 第2-2(2)
+    gradeMax: 14,        // 特例上限（度）短区間に限り
+    minRadius: 6,        // 最小回転半径 m
+    steep35: 'avoid',    // 'avoid' 強いペナルティで迂回 / 'block' 通行不可
+    water: 'normal',     // 沢筋回避 'weak' | 'normal' | 'strong'
+    cutMax: 1.5,         // 切土高の目安 m 指針 第2-4(1)
+    cutSlope: 0.6,       // 切土のり勾配（6分）
+  };
+  const WATER_W = { weak: [1.5, 0.3], normal: [4, 0.8], strong: [10, 2] };
+  const ND = 16;                // 進行方向の数（22.5°刻み）
+  const MAX_WINDOW_CELLS = 1.2e6;
+  const MAX_EXPANSIONS = 6e6;
+  const TIME_LIMIT_MS = 60000;
+  const HEUR_W = 1.25;          // 重み付きA*（高速化のため。最適値から最大25%の差）
+  const TURN_COST = [0, 0.8, 3.5, 9, 18, 30, 45, 60, 80]; // 1区間での方向変化(22.5°単位)ごとの付加コスト
+  // ヘアピン（180°転回）は「進入直線 → 半円 → 退出直線」を一体で扱う。路面高は始点と終点の地盤高を
+  // 直線で結ぶものとし（全体で縦断勾配の上限を守る）、途中の地盤との差＝切盛高が HAIRPIN_DEV_MAX 以内なら可。
+  // 指針 第2-4(1)「ヘアピンカーブの入口など局所的に1.5mを超えざるを得ない場合」を考慮して 2.0m とする。
+  const HAIRPIN_LEG = 8;        // 進入・退出の直線長 m
+  const HAIRPIN_DEV_MAX = 2.0;  // 許容する切盛高 m
+  const HAIRPIN_COST = 25;      // ヘアピン1箇所の基本付加コスト（m 相当。潰れ地・土工の増加）
+  const HAIRPIN_MAX_SLOPE = 35; // これ以上の地盤傾斜にはヘアピンを置かない
+
+  function mergeParams(p) { return Object.assign({}, DEFAULT_PARAMS, p || {}); }
+
+  /** 地盤傾斜（度）によるメートル当たり付加コスト */
+  function slopeCost(b, P) {
+    if (b < 25) return 0;
+    if (b < 30) return 0.4 * (b - 25) / 5;
+    if (b < 35) return 0.4 + 1.1 * (b - 30) / 5;
+    return P.steep35 === 'block' ? Infinity : 5 + 0.6 * (b - 35);
+  }
+
+  /** 縦断勾配（tan）によるメートル当たり付加コスト */
+  function gradeCost(t, P) {
+    const deg = Math.atan(t) * DEG;
+    if (deg > P.gradeMax) return Infinity;
+    if (deg <= P.gradeStd) {
+      const r = deg / P.gradeStd;
+      return 0.08 * r * r + (deg < 1 ? 0.04 : 0); // 長い平坦は滞水しやすいので僅かに不利
+    }
+    return 1.5 + 4 * (deg - P.gradeStd) / Math.max(0.1, P.gradeMax - P.gradeStd);
+  }
+
+  /** 片切片盛を想定した切土高の推定 (m)。cross=横断方向の地盤勾配(tan) */
+  function cutHeight(cross, P) {
+    const den = 1 - P.cutSlope * cross;
+    if (den < 0.1) return 99;
+    return (P.width / 2) * cross / den;
+  }
+
+  function buildWindow(A, pts, P) {
+    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    for (const [x, y] of pts) { xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); }
+    const span = Math.max(xmax - xmin, ymax - ymin);
+    const m = Math.max(150, 0.6 * span);
+    const toI = (x) => Math.floor((x - A.x0) / A.res), toJ = (y) => Math.floor((A.y0 - y) / A.res);
+    const i0 = clamp(toI(xmin - m), 0, A.w - 1), i1 = clamp(toI(xmax + m), 0, A.w - 1);
+    const j0 = clamp(toJ(ymax + m), 0, A.h - 1), j1 = clamp(toJ(ymin - m), 0, A.h - 1);
+    let k = 1;
+    while (((i1 - i0) / k + 1) * ((j1 - j0) / k + 1) > MAX_WINDOW_CELLS) k++;
+    const w = Math.floor((i1 - i0) / k) + 1, h = Math.floor((j1 - j0) / k) + 1, N = w * h;
+    const z = new Float32Array(N), gx = new Float32Array(N), gy = new Float32Array(N);
+    const slope = new Float32Array(N), base = new Float32Array(N);
+    const [wv, wn] = WATER_W[P.water] || WATER_W.normal;
+    for (let r = 0; r < h; r++) {
+      for (let c = 0; c < w; c++) {
+        const q = r * w + c, p = (j0 + r * k) * A.w + (i0 + c * k);
+        const zz = A.z[p];
+        z[q] = zz; gx[q] = A.gx[p]; gy[q] = A.gy[p]; slope[q] = A.slope[p];
+        base[q] = zz !== zz ? Infinity : slopeCost(A.slope[p], P) + wv * A.stream[p] + wn * A.near[p];
+      }
+    }
+    const res = A.res * k;
+    // 窓セル中心の world 座標原点
+    const ox = A.x0 + (i0 + 0.5) * A.res, oy = A.y0 - (j0 + 0.5) * A.res;
+    return {
+      w, h, res, k, z, gx, gy, slope, base, ox, oy,
+      toCell(x, y) {
+        const c = Math.round((x - ox) / res), r = Math.round((oy - y) / res);
+        if (c < 0 || r < 0 || c >= w || r >= h) return -1;
+        return r * w + c;
+      },
+      cellXY(q) { return [ox + (q % w) * res, oy - ((q / w) | 0) * res]; },
+    };
+  }
+
+  /**
+   * 移動プリミティブ
+   *  - 通常: 進行方向 16 方位へ約5m 直進（方向変化は最小回転半径から上限を決める）
+   *  - ヘアピン一式: 進入直線 + 半径 Rh の半円 + 退出直線 で 180°転回（左/右）
+   * いずれも通過するセル（サンプル点）を事前計算しておく。
+   */
+  function buildPrimitives(res, P) {
+    const R = Math.max(2, Math.round(5 / res));
+    const prims = [];
+    for (let k = 0; k < ND; k++) {
+      const th = k * 2 * Math.PI / ND;
+      const dc = Math.round(R * Math.cos(th)), dr = -Math.round(R * Math.sin(th));
+      const len = Math.hypot(dc, dr) * res;
+      const n = Math.max(Math.abs(dc), Math.abs(dr));
+      const sc = new Int32Array(n), sr = new Int32Array(n);
+      for (let s = 1; s <= n; s++) { sc[s - 1] = Math.round(dc * s / n); sr[s - 1] = Math.round(dr * s / n); }
+      prims.push({ dc, dr, len, ux: dc * res / len, uy: -dr * res / len, sc, sr, n });
+    }
+    // ヘアピン一式（side: 0=左回り, 1=右回り）。pts は始点からの world 相対座標（描画用）
+    const Rh = Math.max(P.minRadius, 2 * res);
+    const LG = HAIRPIN_LEG, NA = 12, NL = Math.max(2, Math.round(LG / 2));
+    const hair = [];
+    for (let k = 0; k < ND; k++) {
+      const th = k * 2 * Math.PI / ND, ux = Math.cos(th), uy = Math.sin(th);
+      for (let side = 0; side < 2; side++) {
+        const sg = side === 0 ? 1 : -1;
+        const nx = -uy * sg, ny = ux * sg;
+        const pts = [], dist = [], onArc = [];
+        const add = (x, y, d, a) => { pts.push([x, y]); dist.push(d); onArc.push(a); };
+        for (let s = 1; s <= NL; s++) { const d = LG * s / NL; add(ux * d, uy * d, d, 0); }
+        for (let s = 1; s <= NA; s++) {
+          const f = Math.PI * s / NA;
+          add(ux * LG + Rh * (nx * (1 - Math.cos(f)) + ux * Math.sin(f)), uy * LG + Rh * (ny * (1 - Math.cos(f)) + uy * Math.sin(f)), LG + Rh * f, 1);
+        }
+        const ex = ux * LG + 2 * Rh * nx, ey = uy * LG + 2 * Rh * ny;
+        for (let s = 1; s <= NL; s++) { const d = LG * s / NL; add(ex - ux * d, ey - uy * d, LG + Math.PI * Rh + d, 0); }
+        const n = pts.length;
+        const sc = new Int32Array(n), sr = new Int32Array(n);
+        pts.forEach(([x, y], m) => { sc[m] = Math.round(x / res); sr[m] = -Math.round(y / res); });
+        hair.push({ dc: sc[n - 1], dr: sr[n - 1], sc, sr, sd: new Float32Array(dist), onArc: new Uint8Array(onArc), n, pts, len: 2 * LG + Math.PI * Rh });
+      }
+    }
+    return { R, prims, hair, Rh };
+  }
+
+  // prev[] の符号化: 下位4bit=直前の進行方向, 上位=移動種別(0通常 1左ヘアピン 2右ヘアピン), 255=始点
+  const PREV_START = 255;
+
+  function routeSegment(W, PR, startQ, goalQ, startK, P, deadline) {
+    const { w, h, res, z, gx, gy, slope, base } = W;
+    const { R, prims, hair } = PR;
+    const NS = w * h * ND;
+    const g = new Float32Array(NS).fill(Infinity);
+    const prev = new Uint8Array(NS);
+    const closed = new Uint8Array(NS);
+    const heap = new Heap(1 << 18);
+    const tanMax = Math.tan(P.gradeMax * RAD);
+    const maxDk = Math.max(1, Math.floor((R * res / P.minRadius) / (2 * Math.PI / ND) + 1e-6));
+    const gc = goalQ % w, gr = (goalQ / w) | 0, gz = z[goalQ];
+    const heur = (c, r, zz) => Math.max(Math.hypot(c - gc, r - gr) * res, Math.abs(zz - gz) / tanMax);
+    const sc0 = startQ % w, sr0 = (startQ / w) | 0;
+    const ks = startK == null ? Array.from({ length: ND }, (_, i) => i) : [startK];
+    for (const k of ks) { const s = startQ * ND + k; g[s] = 0; prev[s] = PREV_START; heap.push(HEUR_W * heur(sc0, sr0, z[startQ]), s); }
+
+    // 2点間の直線移動コスト（最終接続用）。不可なら Infinity
+    const lineCost = (c0, r0, c1, r1) => {
+      const dc = c1 - c0, dr = r1 - r0, L = Math.hypot(dc, dr) * res;
+      if (L === 0) return 0;
+      const n = Math.max(Math.abs(dc), Math.abs(dr));
+      let sum = 0;
+      for (let s = 1; s <= n; s++) { const b = base[(r0 + Math.round(dr * s / n)) * w + c0 + Math.round(dc * s / n)]; if (b === Infinity) return Infinity; sum += b; }
+      const t = Math.abs(z[r1 * w + c1] - z[r0 * w + c0]) / L;
+      return L * (1 + sum / n + gradeCost(t, P));
+    };
+    // サンプル点の通過コスト合計（通行不可なら -1）
+    const passSum = (c, r, pr) => {
+      let sum = 0;
+      for (let m = 0; m < pr.n; m++) {
+        const c2 = c + pr.sc[m], r2 = r + pr.sr[m];
+        if (c2 < 0 || r2 < 0 || c2 >= w || r2 >= h) return -1;
+        const b = base[r2 * w + c2];
+        if (b === Infinity) return -1;
+        sum += b;
+      }
+      return sum;
+    };
+    const relax = (s2, ng, k, type, c2, r2, z2) => {
+      if (ng < g[s2]) {
+        g[s2] = ng; prev[s2] = k | (type << 4);
+        heap.push(ng + HEUR_W * heur(c2, r2, z2), s2);
+      }
+    };
+    // 状態 s までの経路を復元 → [{q, hair:null|{k,side}}]
+    const trace = (s) => {
+      const out = [];
+      for (;;) {
+        const q = (s / ND) | 0, k = s - q * ND;
+        const pv = prev[s];
+        if (pv === PREV_START) { out.push({ q, hair: null }); break; }
+        const pk = pv & 15, type = pv >> 4;
+        if (type === 0) {
+          out.push({ q, hair: null });
+          const pr = prims[k];
+          s = (q - pr.dr * w - pr.dc) * ND + pk;
+        } else {
+          const hp = hair[pk * 2 + type - 1];
+          out.push({ q, hair: { k: pk, side: type - 1 } });
+          s = (q - hp.dr * w - hp.dc) * ND + pk;
+        }
+      }
+      return out.reverse();
+    };
+
+    let expanded = 0, found = -1, finalCost = Infinity, fail = null;
+    let best = -1, bestD = Infinity; // 失敗時に「最も近づけた地点」までを返す
+    const reach = R * 1.05;
+    while (heap.n > 0) {
+      const s = heap.pop();
+      if (closed[s]) continue;
+      closed[s] = 1;
+      const q = (s / ND) | 0, k = s - q * ND;
+      const c = q % w, r = (q / w) | 0;
+      const gs = g[s];
+      const dGoal = Math.hypot(c - gc, r - gr);
+      if (dGoal < bestD) { bestD = dGoal; best = s; }
+      if (dGoal <= reach) {
+        const lc = lineCost(c, r, gc, gr);
+        if (lc < Infinity) { found = s; finalCost = gs + lc; break; }
+      }
+      if (++expanded > MAX_EXPANSIONS || (expanded % 20000 === 0 && Date.now() > deadline)) { fail = 'timeout'; break; }
+      const zq = z[q], bq = slope[q];
+      const slopeTurnF = 1 + 2 * clamp((bq - 20) / 15, 0, 1);
+
+      // (1) 通常の前進（方向変化 ±maxDk まで）
+      for (let d = -maxDk; d <= maxDk; d++) {
+        const k2 = (k + d + ND) % ND;
+        const pr = prims[k2];
+        const c2 = c + pr.dc, r2 = r + pr.dr;
+        if (c2 < 0 || r2 < 0 || c2 >= w || r2 >= h) continue;
+        const q2 = r2 * w + c2, s2 = q2 * ND + k2;
+        if (closed[s2]) continue;
+        const z2 = z[q2];
+        if (z2 !== z2) continue;
+        const L = pr.len;
+        const t = Math.abs(z2 - zq) / L;
+        if (t > tanMax) continue;
+        const sum = passSum(c, r, pr);
+        if (sum < 0) continue;
+        // 切土高（中間点と終点の横断勾配で評価）
+        const mid = (r + pr.sr[pr.n >> 1]) * w + c + pr.sc[pr.n >> 1];
+        const cross = Math.max(
+          Math.abs(-gx[mid] * pr.uy + gy[mid] * pr.ux),
+          Math.abs(-gx[q2] * pr.uy + gy[q2] * pr.ux));
+        const hc = cutHeight(cross, P);
+        const cutPen = hc > P.cutMax ? Math.min(40, 2.5 * (hc - P.cutMax) / 0.5) : 0;
+        let cost = L * (1 + sum / pr.n + gradeCost(t, P) + cutPen);
+        if (d !== 0) {
+          const ad = d < 0 ? -d : d;
+          let tp = TURN_COST[ad] * slopeTurnF;
+          if (Math.atan(t) * DEG > 7) tp *= 2.5;      // 急勾配とカーブの組合せを避ける 指針 第2-2(3)
+          cost += tp;
+        }
+        relax(s2, gs + cost, k, 0, c2, r2, z2);
+      }
+
+      // (2) ヘアピン一式（180°転回）: 地盤傾斜35°未満、緩斜面ほど有利（チェックリスト(2)-⑥）
+      if (bq < HAIRPIN_MAX_SLOPE) {
+        const k2 = (k + ND / 2) % ND;
+        for (let side = 0; side < 2; side++) {
+          const hp = hair[k * 2 + side];
+          const c2 = c + hp.dc, r2 = r + hp.dr;
+          if (c2 < 0 || r2 < 0 || c2 >= w || r2 >= h) continue;
+          const q2 = r2 * w + c2, s2 = q2 * ND + k2;
+          if (closed[s2]) continue;
+          const z2 = z[q2];
+          if (z2 !== z2) continue;
+          const rise = z2 - zq, t = Math.abs(rise) / hp.len;
+          if (t > tanMax) continue;
+          let sum = 0, dev = 0, bMax = bq, ok = true;
+          for (let m = 0; m < hp.n; m++) {
+            const cc = c + hp.sc[m], rr = r + hp.sr[m];
+            if (cc < 0 || rr < 0 || cc >= w || rr >= h) { ok = false; break; }
+            const qq = rr * w + cc, b = base[qq], zz = z[qq];
+            if (b === Infinity || zz !== zz) { ok = false; break; }
+            const dv = Math.abs(zz - (zq + rise * hp.sd[m] / hp.len));
+            if (dv > HAIRPIN_DEV_MAX) { ok = false; break; }
+            sum += b; dev += dv;
+            if (hp.onArc[m] && slope[qq] > bMax) bMax = slope[qq];
+          }
+          if (!ok || bMax >= HAIRPIN_MAX_SLOPE) continue;
+          const siteF = 1 + 3 * clamp((bMax - 15) / 15, 0, 1);
+          const cost = hp.len * (1 + sum / hp.n + gradeCost(t, P) + dev / hp.n) + HAIRPIN_COST * siteF;
+          relax(s2, gs + cost, k, side + 1, c2, r2, z2);
+        }
+      }
+    }
+    if (found < 0) {
+      return { ok: false, reason: fail || 'unreachable', expanded, partial: best >= 0 ? trace(best) : null };
+    }
+    const steps = trace(found);
+    if (steps[steps.length - 1].q !== goalQ) steps.push({ q: goalQ, hair: null });
+    return { ok: true, steps, cost: finalCost, expanded, lastK: found % ND };
+  }
+
+  /** trace 結果を world 座標の折れ線へ（ヘアピンは円弧で補間） */
+  function stepsToLine(W, PR, steps) {
+    const pts = [];
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i];
+      if (st.hair && i > 0) {
+        const [px, py] = W.cellXY(steps[i - 1].q);
+        const hp = PR.hair[st.hair.k * 2 + st.hair.side];
+        for (let m = 0; m < hp.n - 1; m++) pts.push([px + hp.pts[m][0], py + hp.pts[m][1]]);
+      }
+      pts.push(W.cellXY(st.q));
+    }
+    return pts;
+  }
+
+  /** Chaikin 法で角を丸める（端点は保持） */
+  function chaikin(pts, iter) {
+    let p = pts;
+    for (let it = 0; it < iter; it++) {
+      if (p.length < 3) return p;
+      const out = [p[0]];
+      for (let i = 0; i < p.length - 1; i++) {
+        const [ax, ay] = p[i], [bx, by] = p[i + 1];
+        if (i > 0) out.push([0.75 * ax + 0.25 * bx, 0.75 * ay + 0.25 * by]);
+        if (i < p.length - 2) out.push([0.25 * ax + 0.75 * bx, 0.25 * ay + 0.75 * by]);
+      }
+      out.push(p[p.length - 1]);
+      p = out;
+    }
+    return p;
+  }
+
+  /**
+   * 起点→(経由点)→終点 のルート探索
+   * @param points [[x,y],...] world 座標
+   */
+  function route(A, points, params, progress) {
+    const P = mergeParams(params);
+    const W = buildWindow(A, points, P);
+    const PR = buildPrimitives(W.res, P);
+    const qs = points.map(([x, y]) => W.toCell(x, y));
+    for (let i = 0; i < qs.length; i++) {
+      if (qs[i] < 0 || W.z[qs[i]] !== W.z[qs[i]]) return { ok: false, reason: 'outside', index: i };
+      if (W.base[qs[i]] === Infinity) return { ok: false, reason: 'blockedPoint', index: i };
+    }
+    const deadline = Date.now() + TIME_LIMIT_MS;
+    let line = [];
+    let lastK = null, expanded = 0;
+    for (let i = 0; i < qs.length - 1; i++) {
+      progress && progress(`ルートを探索中…（区間 ${i + 1}/${qs.length - 1}）`, i / (qs.length - 1));
+      const res = routeSegment(W, PR, qs[i], qs[i + 1], lastK, P, deadline);
+      expanded += res.expanded;
+      if (!res.ok) {
+        const part = res.partial ? chaikin(stepsToLine(W, PR, res.partial), 2) : [];
+        return { ok: false, reason: res.reason, segment: i, expanded, partial: line.concat(part) };
+      }
+      lastK = res.lastK;
+      const seg = stepsToLine(W, PR, res.steps);
+      seg[0] = points[i].slice(); seg[seg.length - 1] = points[i + 1].slice();
+      const sm = chaikin(seg, 2);
+      line = line.length ? line.concat(sm.slice(1)) : sm;
+    }
+    progress && progress('路線を評価中…', 0.95);
+    const ev = evaluate(A, line, P);
+    return Object.assign({ ok: true, line, gridRes: W.res, expanded }, ev);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 路線評価（縦断プロファイルと集計）
+   * ------------------------------------------------------------------ */
+  function sampleBilinear(A, arr, x, y) {
+    const fx = (x - A.x0) / A.res - 0.5, fy = (A.y0 - y) / A.res - 0.5;
+    const i = Math.floor(fx), j = Math.floor(fy);
+    if (i < 0 || j < 0 || i >= A.w - 1 || j >= A.h - 1) return sampleNearest(A, arr, x, y);
+    const tx = fx - i, ty = fy - j, p = j * A.w + i;
+    const a = arr[p], b = arr[p + 1], c = arr[p + A.w], d = arr[p + A.w + 1];
+    if (a !== a || b !== b || c !== c || d !== d) return sampleNearest(A, arr, x, y);
+    return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+  }
+  function sampleNearest(A, arr, x, y) {
+    const i = Math.floor((x - A.x0) / A.res), j = Math.floor((A.y0 - y) / A.res);
+    if (i < 0 || j < 0 || i >= A.w || j >= A.h) return NaN;
+    return arr[j * A.w + i];
+  }
+
+  /** 端を縮めた窓による移動平均（半幅 r サンプル） */
+  function boxSmooth(a, r) {
+    const n = a.length, out = new Float32Array(n), cs = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) cs[i + 1] = cs[i] + a[i];
+    for (let i = 0; i < n; i++) {
+      const rr = Math.min(r, i, n - 1 - i); // 端点は地盤高に一致させる
+      out[i] = (cs[i + rr + 1] - cs[i - rr]) / (2 * rr + 1);
+    }
+    return out;
+  }
+  const ROAD_SMOOTH = 15; // 計画路面高の均し幅 m
+
+  function evaluate(A, line, params) {
+    const P = mergeParams(params);
+    // 1) 等間隔に再サンプリング
+    const step = Math.max(1, A.res);
+    const xs = [line[0][0]], ys = [line[0][1]], ds = [0];
+    let acc = 0, next = step;
+    for (let i = 0; i < line.length - 1; i++) {
+      const [ax, ay] = line[i], [bx, by] = line[i + 1];
+      const L = Math.hypot(bx - ax, by - ay);
+      if (L === 0) continue;
+      for (; next <= acc + L; next += step) {
+        const t = (next - acc) / L;
+        xs.push(ax + (bx - ax) * t); ys.push(ay + (by - ay) * t); ds.push(next);
+      }
+      acc += L;
+    }
+    if (acc - ds[ds.length - 1] > 1e-6) { const e = line[line.length - 1]; xs.push(e[0]); ys.push(e[1]); ds.push(acc); }
+    const n = xs.length;
+    const elev = new Float32Array(n), grade = new Float32Array(n), gslope = new Float32Array(n);
+    const cut = new Float32Array(n), stream = new Float32Array(n), heading = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      elev[i] = sampleBilinear(A, A.z, xs[i], ys[i]);
+      gslope[i] = sampleNearest(A, A.slope, xs[i], ys[i]);
+      stream[i] = sampleNearest(A, A.stream, xs[i], ys[i]);
+    }
+    // 2) 計画路面高の目安: 地盤高を路線方向に約15m幅で2回移動平均（切盛土による縦断の均し）。
+    //    縦断勾配はこの路面高で評価する（前後 約5m・計10m区間の中心差分）。
+    const road = boxSmooth(boxSmooth(elev, Math.max(1, Math.round(ROAD_SMOOTH / 2 / step))), Math.max(1, Math.round(ROAD_SMOOTH / 2 / step)));
+    const hw = Math.max(1, Math.round(5 / step));
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(0, i - hw), b = Math.min(n - 1, i + hw);
+      const L = ds[b] - ds[a];
+      grade[i] = L > 0 ? Math.atan((road[b] - road[a]) / L) * DEG : 0;
+      const hx = xs[b] - xs[a], hy = ys[b] - ys[a], hl = Math.hypot(hx, hy) || 1;
+      const ux = hx / hl, uy = hy / hl;
+      heading[i] = Math.atan2(uy, ux);
+      const gxv = sampleNearest(A, A.gx, xs[i], ys[i]), gyv = sampleNearest(A, A.gy, xs[i], ys[i]);
+      cut[i] = gxv === gxv ? Math.min(9.9, cutHeight(Math.abs(-gxv * uy + gyv * ux), P)) : 0;
+    }
+    // 3) 集計
+    const seg = (i) => (i < n - 1 ? ds[i + 1] - ds[i] : 0);
+    let total = 0, slopeLen3D = 0, over10 = 0, over14 = 0, steep35 = 0, steep30 = 0, cutOver = 0;
+    let maxGrade = 0, sumAbsGrade = 0, maxCut = 0, maxDev = 0, crossings = 0, inStream = false;
+    for (let i = 0; i < n - 1; i++) {
+      const L = seg(i);
+      const g = Math.abs(grade[i]);
+      total += L;
+      slopeLen3D += Math.hypot(L, road[i + 1] - road[i]);
+      const dv = Math.abs(road[i] - elev[i]);
+      if (dv > maxDev) maxDev = dv;
+      sumAbsGrade += g * L;
+      if (g > maxGrade) maxGrade = g;
+      if (g > P.gradeStd) over10 += L;
+      if (g > P.gradeMax) over14 += L;
+      if (gslope[i] >= 35) steep35 += L; else if (gslope[i] >= 30) steep30 += L;
+      if (cut[i] > P.cutMax) cutOver += L;
+      if (cut[i] > maxCut) maxCut = cut[i];
+      const s = stream[i] >= 0.45;
+      if (s && !inStream) crossings++;
+      inStream = s;
+    }
+    // ヘアピン: 30m 区間内で進行方向が 120°以上変化
+    let hairpins = 0, steepCurve = 0;
+    const win = Math.max(2, Math.round(30 / step)), cw = Math.max(1, Math.round(10 / step));
+    const dh = (i) => { let d = heading[i + 1] - heading[i]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+    for (let i = 0; i < n - win - 1;) {
+      let s = 0;
+      for (let j = i; j < i + win; j++) s += dh(j);
+      if (Math.abs(s) >= 120 * RAD) { hairpins++; i += win; } else i++;
+    }
+    // 急勾配とカーブの重なり（10m で 30°以上曲がる区間で勾配が標準上限超）
+    for (let i = 0; i < n - cw - 1; i++) {
+      let s = 0;
+      for (let j = i; j < i + cw; j++) s += dh(j);
+      if (Math.abs(s) >= 30 * RAD && Math.abs(grade[i]) > P.gradeStd) steepCurve += seg(i);
+    }
+    const stats = {
+      length: total, length3D: slopeLen3D,
+      elevStart: elev[0], elevEnd: elev[n - 1],
+      maxGrade, avgGrade: total ? sumAbsGrade / total : 0,
+      over10, over14, steep30, steep35, maxCut, cutOver, maxDev,
+      crossings, hairpins, steepCurve,
+      gradeStd: P.gradeStd, gradeMax: P.gradeMax, cutMax: P.cutMax, width: P.width,
+    };
+    return {
+      stats,
+      profile: {
+        dist: new Float32Array(ds), x: new Float64Array(xs), y: new Float64Array(ys),
+        elev, road, grade, slope: gslope, cut, stream,
+      },
+    };
+  }
+
+  /* ------------------------------------------------------------------ *
+   * サンプル地形（架空の山腹斜面 600m×500m, 0.5m メッシュ）
+   * ------------------------------------------------------------------ */
+  function makeSample() {
+    const res = 0.5, w = 1200, h = 1000;
+    const data = new Float32Array(w * h);
+    const hash = (i, j) => { let n = i * 374761393 + j * 668265263; n = (n ^ (n >>> 13)) * 1274126177; return ((n ^ (n >>> 16)) >>> 0) / 4294967295; };
+    const vnoise = (x, y) => {
+      const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+      const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+      const a = hash(i, j), b = hash(i + 1, j), c = hash(i, j + 1), d = hash(i + 1, j + 1);
+      return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
+    };
+    for (let j = 0; j < h; j++) {
+      const Y = (h - j) * res; // 南端0 → 北へ
+      for (let i = 0; i < w; i++) {
+        const X = i * res;
+        // 北へ上る山腹（中腹が最も急。東側の尾根付近は緩やか）
+        const ridge = Math.exp(-(((X - 500) / 70) ** 2));
+        let z = 320 + 170 / (1 + Math.exp(-(Y - 260) / (95 + 60 * ridge))) + 0.08 * Y;
+        // 主沢（南北に蛇行）と支沢（0次谷）
+        const xc = 330 + 35 * Math.sin(Y / 110);
+        z -= 16 * Math.exp(-(((X - xc) / 24) ** 2)) * clamp(1.1 - Y / 520, 0, 1);
+        z -= 7 * Math.exp(-(((X - 120 - 0.15 * Y) / 13) ** 2)) * clamp((Y - 160) / 120, 0, 1);
+        // 尾根（東側の張り出し）
+        z += 9 * Math.exp(-(((X - 500) / 40) ** 2));
+        // 起伏・微地形
+        z += 3.0 * (vnoise(X / 60, Y / 60) - 0.5) + 0.6 * (vnoise(X / 12, Y / 12) - 0.5) + 0.12 * (vnoise(X / 2.5, Y / 2.5) - 0.5);
+        data[j * w + i] = z;
+      }
+    }
+    // 既設林道（南端付近、幅4mの平坦な帯）: 等高線沿いに配置
+    for (let i = 0; i < w; i++) {
+      const X = i * res;
+      const yc = 38 + 6 * Math.sin(X / 90);
+      const jc = Math.round(h - yc / res);
+      const zr = data[jc * w + i];
+      for (let dj = -4; dj <= 4; dj++) { const j = jc + dj; if (j >= 0 && j < h) data[j * w + i] = zr + (dj > 2 ? 0.05 * (dj - 2) : 0); }
+    }
+    // 第5系 JGD2011 の架空の位置
+    return { w, h, res, x0: 21000, y0: -99500, data, epsg: 6673, name: 'サンプル地形（架空）' };
+  }
+
+  G.SDEngine = {
+    Heap, downsample, smooth121, forEachGradient, flowAccumulation,
+    buildAnalysis, buildDisplay, buildStreamImage, contours,
+    route, evaluate, makeSample, sampleBilinear, sampleNearest,
+    DEFAULT_PARAMS, SLOPE_CLASSES,
+  };
+})(typeof self !== 'undefined' ? self : globalThis);
