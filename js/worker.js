@@ -40,6 +40,10 @@ const handlers = {
       },
     };
   },
+  guides(msg) {
+    need();
+    return { value: SDEngine.guideLines(AN, msg) };
+  },
   route(msg, progress) {
     need();
     const r = SDEngine.route(AN, msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid });

@@ -141,6 +141,25 @@
           </div>
         </section>
 
+        <details class="acc" id="accGuide">
+          <summary><span class="acc-ico">🌿</span><span class="acc-title">支線網の自動提案</span><span class="acc-badge" id="badgeGuide"></span></summary>
+          <div class="acc-body">
+            <p class="acc-lead">対象エリアの中に、既設路網（読込）と設計した路線から<b>斜面長</b>で一定の間隔ごとに、等高線に沿った「目安ライン」を引きます。目安ラインから支線案を自動で作ることもできます。</p>
+            <div class="guide-s">
+              <label for="guideS">支線の間隔（斜面長）</label>
+              <input type="range" id="guideS" min="20" max="60" step="5" value="30">
+              <output id="guideSVal" for="guideS">30 m</output>
+            </div>
+            <div class="btn-row tight">
+              <button id="btnGuide" class="btn btn-small" disabled>目安ラインを表示</button>
+              <button id="btnGuideRoutes" class="btn btn-small btn-primary" disabled title="目安ラインごとに、近くの道から分岐する支線案を作って探索します">支線案を作成</button>
+              <button id="btnGuideClear" class="btn btn-small btn-ghost" hidden title="目安ラインの表示を消します（作った支線案は残ります）">ラインを消去</button>
+              <button id="btnGuideRoutesClear" class="btn btn-small btn-ghost btn-danger" hidden title="「支線案を作成」で作った路線だけを削除します（自分で引いた路線は残ります）">支線案を削除</button>
+            </div>
+            <div id="guideInfo" class="sub-info small"></div>
+          </div>
+        </details>
+
         <details class="acc acc-panel" id="paramBox">
           <summary><span class="acc-ico">⚙</span><span class="acc-title">探索条件（指針準拠）</span></summary>
           <div class="acc-body">
@@ -261,6 +280,7 @@
                 <span><i class="ln ln-warn"></i>標準超〜上限</span>
                 <span><i class="ln ln-ng"></i>上限超</span>
                 <span class="wide"><i class="ln ln-other"></i>選択していない路線（路線ごとの色）</span>
+                <span class="wide"><label class="chk lg-chk"><input type="checkbox" id="lyGuide" checked> <i class="ln ln-guide"></i>支線の目安ライン（斜面長間隔）</label></span>
                 <span class="wide lg-sb"><i class="sb-badge">SB</i><span class="lg-text">スイッチバック<small>紫の太線＝踊り場（突っ込み）</small></span></span>
               </div>
             </div>
@@ -357,6 +377,7 @@
         <li><b>ルートを探索</b>：指針の基準（縦断勾配・地盤傾斜・切土高・沢筋・カーブ）を満たすよう自動で線形案を作ります。</li>
         <li><b>支線を追加</b>：「＋ 支線を追加」を押し、幹線などの上の分岐させたい場所をクリック、続けて支線の終点をクリックします。</li>
         <li><b>評価を確認</b>：評価表と画面下の縦断面図で、勾配の超過やヘアピン、沢の横断箇所などを確認します。</li>
+        <li><b>支線網の自動提案</b>：対象エリアを指定したうえで「🌿 支線網の自動提案」を開き、間隔（斜面長）を決めて「目安ラインを表示」を押すと、既設路網や設計した路線から斜面長で一定間隔の、等高線沿いの目安ライン（青緑の破線）が出ます。「支線案を作成」で、目安ラインごとに近くの道から分岐する支線案を自動で作って探索します。</li>
         <li><b>スイッチバック</b>：急斜面などでヘアピンカーブが指針の基準に合わない場所では、自動で「スイッチバック（切り返し）」に切り替わります。地図では紫の「SB」マークと、行き止まりの踊り場（紫の太線）で表示されます。「探索条件」の「路線探索の方針」で「標準（自動切替）」「緩斜面・カーブ優先」「急斜面・切り返し優先」を選べます。方針によって、折り返し方だけでなく道が通る場所そのものが変わります。</li>
       </ol>
       <h3>地図の操作</h3>

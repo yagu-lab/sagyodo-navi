@@ -338,6 +338,15 @@ button, select, input { font: inherit; color: inherit; }
 .legend-col { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; font-size: 11px; color: var(--ink-2); }
 .legend-col span { display: flex; align-items: center; gap: 5px; }
 .legend-col .wide { grid-column: 1 / -1; }
+.ln-guide { background: repeating-linear-gradient(90deg, #0b7285 0 6px, transparent 6px 9px); height: 3px; }
+.legend-col .lg-chk { gap: 5px; font-size: 11px; }
+/* 支線網の自動提案 */
+.guide-s { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.2em; align-items: center; gap: 8px; font-size: 12.5px; margin: 4px 0 8px; }
+.guide-s label { white-space: nowrap; }
+.guide-s input { width: 100%; accent-color: #0b7285; }
+.guide-s output { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.guide-list { margin: 6px 0 0; padding-left: 1.2em; }
+.guide-list li { margin: 1px 0; }
 .sb-badge {
   display: inline-grid; place-items: center; min-width: 20px; height: 14px; padding: 0 3px; border-radius: 7px; box-sizing: border-box;
   background: #6741d9; color: #fff; font: 700 9px/1 system-ui, sans-serif; font-style: normal; letter-spacing: .02em;

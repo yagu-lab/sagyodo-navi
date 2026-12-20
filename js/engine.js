@@ -589,25 +589,29 @@
    * areas: [{type:'polygon', rings:[[[x,y],...],...]} | {type:'brush', pts:[[x,y],...], r}]
    * avoid: {lines:[[[x,y],...],...], start:[x,y]} 他路線の近く（8m以内）を通りにくくし並走を避ける（起点付近15mは除外）
    */
-  function applyConstraints(W, areas, avoid) {
-    const { w, h, res, ox, oy, base } = W;
-    const mark = (c, r) => { if (c >= 0 && r >= 0 && c < w && r < h) W.areaMask[r * w + c] = 1; };
-    W.areaMask = new Uint8Array(w * h);
-    // 線分 a-b から距離 d 以内のセルに fn(q, 距離) を適用
-    const nearSeg = (a, b, d, fn) => {
-      const c0 = Math.floor((Math.min(a[0], b[0]) - d - ox) / res), c1 = Math.ceil((Math.max(a[0], b[0]) + d - ox) / res);
-      const r0 = Math.floor((oy - Math.max(a[1], b[1]) - d) / res), r1 = Math.ceil((oy - Math.min(a[1], b[1]) + d) / res);
-      const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1e-9;
-      for (let r = Math.max(0, r0); r <= Math.min(h - 1, r1); r++) {
-        const y = oy - r * res;
-        for (let c = Math.max(0, c0); c <= Math.min(w - 1, c1); c++) {
-          const x = ox + c * res;
-          const t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / L2, 0, 1);
-          const e = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
-          if (e <= d) fn(r * w + c, e);
-        }
+  /** 窓 W 上で、線分 a-b から距離 d 以内のセルに fn(q, 距離) を適用 */
+  function forCellsNearSeg(W, a, b, d, fn) {
+    const { w, h, res, ox, oy } = W;
+    const c0 = Math.floor((Math.min(a[0], b[0]) - d - ox) / res), c1 = Math.ceil((Math.max(a[0], b[0]) + d - ox) / res);
+    const r0 = Math.floor((oy - Math.max(a[1], b[1]) - d) / res), r1 = Math.ceil((oy - Math.min(a[1], b[1]) + d) / res);
+    const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1e-9;
+    for (let r = Math.max(0, r0); r <= Math.min(h - 1, r1); r++) {
+      const y = oy - r * res;
+      for (let c = Math.max(0, c0); c <= Math.min(w - 1, c1); c++) {
+        const x = ox + c * res;
+        const t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / L2, 0, 1);
+        const e = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+        if (e <= d) fn(r * w + c, e);
       }
-    };
+    }
+  }
+
+  /** 多角形・ブラシのエリアを窓 W 上のマスク（1=内側）にする */
+  function rasterizeAreas(W, areas) {
+    const { w, h, res, ox, oy } = W;
+    const mask = new Uint8Array(w * h);
+    const mark = (c, r) => { if (c >= 0 && r >= 0 && c < w && r < h) mask[r * w + c] = 1; };
+    const nearSeg = (a, b, d) => forCellsNearSeg(W, a, b, d, (q) => { mask[q] = 1; });
     for (const ar of areas || []) {
       if (ar.type === 'polygon') {
         let ymin = Infinity, ymax = -Infinity;
@@ -627,14 +631,21 @@
             for (let c = Math.max(0, ca); c <= Math.min(w - 1, cb); c++) mark(c, r);
           }
         }
-        // 細い部分の取りこぼし防止に輪郭線上も禁止
-        for (const ring of ar.rings) for (let i = 0; i < ring.length; i++) nearSeg(ring[i], ring[(i + 1) % ring.length], res * 0.75, (q) => { W.areaMask[q] = 1; });
+        // 細い部分の取りこぼし防止に輪郭線上も含める
+        for (const ring of ar.rings) for (let i = 0; i < ring.length; i++) nearSeg(ring[i], ring[(i + 1) % ring.length], res * 0.75);
       } else if (ar.type === 'brush') {
         const p = ar.pts;
-        if (p.length === 1) nearSeg(p[0], p[0], ar.r, (q) => { W.areaMask[q] = 1; });
-        for (let i = 0; i + 1 < p.length; i++) nearSeg(p[i], p[i + 1], ar.r, (q) => { W.areaMask[q] = 1; });
+        if (p.length === 1) nearSeg(p[0], p[0], ar.r);
+        for (let i = 0; i + 1 < p.length; i++) nearSeg(p[i], p[i + 1], ar.r);
       }
     }
+    return mask;
+  }
+
+  function applyConstraints(W, areas, avoid) {
+    const { w, h, base } = W;
+    W.areaMask = rasterizeAreas(W, areas);
+    const nearSeg = (a, b, d, fn) => forCellsNearSeg(W, a, b, d, fn);
     for (let q = 0; q < w * h; q++) if (W.areaMask[q]) base[q] = Infinity;
     if (avoid && avoid.lines && avoid.lines.length) {
       const near = new Float32Array(w * h);
@@ -1236,6 +1247,199 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * 支線網の自動提案：斜面長間隔の目安ライン（フェーズ3）
+   * ------------------------------------------------------------------ */
+  /**
+   * 対象エリア内に、既設路網・設計済み路線から「斜面長」で spacing ごとの、等高線に沿った目安ラインを引く。
+   *  1) 各セルから最大傾斜方向（落水線）に沿って下り、道に着くまでの斜面長（3次元の距離）F を求める。
+   *     落水線が道に着かない（道がない・窪地や範囲外へ流れる）場合は、対象エリアの最も低い等高線の
+   *     spacing/2 下に仮想の道があるものとして測る（エリアの横の境界に沿った線ができないように）。
+   *  2) F = spacing × k（k=1,2,…）の等値線を引く。落水線に沿って等間隔なので、等高線に平行で、
+   *     傾斜が変わっても斜面長の間隔が保たれる。
+   *  3) 既設の道に近すぎる部分（水平 0.45×spacing 以内）と、短い切れ端（spacing 未満・20m 未満）は除く。
+   * @param opts {spacing, targets:[area], roads:[[[x,y],...]], params}
+   * @returns {ok, lines:[{level, dist, pts, length}], total, areaHa}
+   */
+  function guideLines(A, opts) {
+    const S = clamp(opts.spacing || 30, 10, 200);
+    const P = mergeParams(opts.params);
+    const targets = opts.targets || [];
+    if (!targets.length) return { ok: false, reason: 'noTarget' };
+    const corners = [];
+    for (const a of targets) for (const ring of (a.type === 'polygon' ? a.rings : [a.pts])) for (const p of ring) corners.push(p);
+    const W = buildWindow(A, corners, P);
+    const { w, h, res, z } = W, N = w * h;
+    const inT = rasterizeAreas(W, targets);
+    let nT = 0;
+    for (let q = 0; q < N; q++) if (inT[q] && z[q] === z[q]) nT++; else inT[q] = 0;
+    if (!nT) return { ok: false, reason: 'outside' };
+    // 道のセル（路面は平らなので、落水線が路面の縁で止まっても道に着いたとみなせる幅にする）
+    const road = new Uint8Array(N), roadD = new Float32Array(N), nearRoad = new Uint8Array(N);   // roadD: 中心線からの距離
+    const nearD = 0.45 * S;
+    for (const line of opts.roads || []) {
+      for (let i = 0; i + 1 < line.length; i++) {
+        forCellsNearSeg(W, line[i], line[i + 1], Math.max(3, res * 0.75), (q, e) => {   // 路面の幅（片側3m）
+          if (!road[q] || e < roadD[q]) roadD[q] = e;
+          road[q] = 1;
+        });
+        forCellsNearSeg(W, line[i], line[i + 1], nearD, (q) => { nearRoad[q] = 1; });
+      }
+    }
+    // 1) 標高の低い順に、落水線の下流側から斜面長を積み上げる（窓全体）
+    //    Gr: 道までの斜面長（道に着かなければ Infinity）
+    //    G2: 対象エリアの最低標高の等高線までの斜面長（それより低いセルは 0）
+    //    F = Gr（道に着く場合）／ G2 + S/2（着かない場合）
+    let zminT = Infinity;
+    for (let q = 0; q < N; q++) if (inT[q] && z[q] < zminT) zminT = z[q];
+    const Gr = new Float32Array(N), G2 = new Float32Array(N), F = new Float32Array(N).fill(NaN);
+    let nV = 0;
+    for (let q = 0; q < N; q++) if (z[q] === z[q]) nV++;
+    const idx = new Uint32Array(nV);
+    { let n = 0; for (let q = 0; q < N; q++) if (z[q] === z[q]) idx[n++] = q; }
+    idx.sort((a, b) => z[a] - z[b]);
+    const DC = [1, 1, 0, -1, -1, -1, 0, 1], DR = [0, -1, -1, -1, 0, 1, 1, 1];
+    for (let n = 0; n < nV; n++) {
+      const q = idx[n];
+      const c = q % w, r = (q / w) | 0, zq = z[q];
+      let best = -1, bestS = 0, bestL = 0;
+      for (let d = 0; d < 8; d++) {
+        const c2 = c + DC[d], r2 = r + DR[d];
+        if (c2 < 0 || r2 < 0 || c2 >= w || r2 >= h) continue;
+        const q2 = r2 * w + c2, z2 = z[q2];
+        if (!(z2 < zq)) continue;
+        const L = (d & 1 ? Math.SQRT2 : 1) * res, sl = (zq - z2) / L;
+        if (sl > bestS) { bestS = sl; best = q2; bestL = Math.hypot(L, zq - z2); }
+      }
+      Gr[q] = road[q] ? roadD[q] : best < 0 ? Infinity : Gr[best] + bestL;
+      G2[q] = zq <= zminT || best < 0 ? 0 : G2[best] + bestL;
+      if (inT[q]) F[q] = Gr[q] < Infinity ? Gr[q] : G2[q] + S / 2;
+    }
+    // 2) 等値線（落水線どうしが合流しない尾根などで F が不連続な所は線を引かない）
+    const jump = 4 * res + 0.15 * S;
+    const segs = [];
+    for (let r = 0; r < h - 1; r++) {
+      for (let c = 0; c < w - 1; c++) {
+        const p = r * w + c;
+        const v0 = F[p], v1 = F[p + 1], v2 = F[p + w + 1], v3 = F[p + w];
+        if (v0 !== v0 || v1 !== v1 || v2 !== v2 || v3 !== v3) continue;
+        const lo = Math.min(v0, v1, v2, v3), hi = Math.max(v0, v1, v2, v3);
+        if (hi - lo > jump) continue;
+        for (let k = Math.max(1, Math.ceil(lo / S)); k * S < hi; k++) {
+          const lev = k * S;
+          const code = (v0 > lev ? 1 : 0) | (v1 > lev ? 2 : 0) | (v2 > lev ? 4 : 0) | (v3 > lev ? 8 : 0);
+          if (code === 0 || code === 15) continue;
+          const e = (m) => {
+            switch (m) {
+              case 0: return [c + (lev - v0) / (v1 - v0), r];
+              case 1: return [c + 1, r + (lev - v1) / (v2 - v1)];
+              case 2: return [c + (lev - v3) / (v2 - v3), r + 1];
+              default: return [c, r + (lev - v0) / (v3 - v0)];
+            }
+          };
+          const add = (a, b) => segs.push({ k, a: e(a), b: e(b) });
+          switch (code) {
+            case 1: case 14: add(3, 0); break;
+            case 2: case 13: add(0, 1); break;
+            case 3: case 12: add(3, 1); break;
+            case 4: case 11: add(1, 2); break;
+            case 6: case 9: add(0, 2); break;
+            case 7: case 8: add(3, 2); break;
+            case 5: case 10: { add(3, 0); add(1, 2); break; }
+          }
+        }
+      }
+    }
+    // 線分をつないで折れ線にする（端点を格子座標で照合）
+    const key = (k, p) => `${k}:${Math.round(p[0] * 1000)}:${Math.round(p[1] * 1000)}`;
+    const ends = new Map();
+    segs.forEach((sg, i) => {
+      for (const p of [sg.a, sg.b]) { const kk = key(sg.k, p); const l = ends.get(kk); l ? l.push(i) : ends.set(kk, [i]); }
+    });
+    const used = new Uint8Array(segs.length);
+    const polys = [];
+    const walk = (i, from, out) => {
+      for (;;) {
+        used[i] = 1;
+        const sg = segs[i], nextP = key(sg.k, sg.a) === from ? sg.b : sg.a;
+        out.push(nextP);
+        const kk = key(sg.k, nextP), cand = (ends.get(kk) || []).find((j) => !used[j]);
+        if (cand == null) return;
+        i = cand; from = kk;
+      }
+    };
+    for (let i = 0; i < segs.length; i++) {
+      if (used[i]) continue;
+      const sg = segs[i];
+      const fwd = [sg.a]; walk(i, key(sg.k, sg.a), fwd);
+      // 逆方向へも延ばす
+      const back = [];
+      const kk = key(sg.k, sg.a), cand = (ends.get(kk) || []).find((j) => !used[j]);
+      if (cand != null) walk(cand, kk, back);
+      polys.push({ k: sg.k, pts: back.reverse().concat(fwd) });
+    }
+    // 3) world 座標へ。道に近い部分で切り、短い切れ端を除き、間引いて滑らかに
+    const minLen = Math.max(20, S);
+    const toXY = ([cc, rr]) => [W.ox + cc * res, W.oy - rr * res];
+    const lines = [];
+    for (const pl of polys) {
+      let cur = [];
+      const flush = () => {
+        if (cur.length > 1) {
+          let L = 0; for (let i = 1; i < cur.length; i++) L += Math.hypot(cur[i][0] - cur[i - 1][0], cur[i][1] - cur[i - 1][1]);
+          if (L >= 4 * res) {
+            const sm = chaikin(simplifyDP(cur, res * 0.8), 2);
+            lines.push({ level: pl.k, dist: pl.k * S, pts: sm, length: polyLength(sm) });
+          }
+        }
+        cur = [];
+      };
+      for (const p of pl.pts) {
+        const q = Math.min(h - 1, Math.round(p[1])) * w + Math.min(w - 1, Math.round(p[0]));
+        if (nearRoad[q]) flush(); else cur.push(toXY(p));
+      }
+      flush();
+    }
+    // 同じ段の切れ端どうしで、端が近い（max(8m, 0.3×間隔) 以内）ものはつなぐ
+    const gap = Math.max(8, 0.3 * S);
+    const dEnd = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+    for (let merged = true; merged;) {
+      merged = false;
+      for (let i = 0; i < lines.length && !merged; i++) {
+        for (let j = i + 1; j < lines.length && !merged; j++) {
+          const A1 = lines[i], B1 = lines[j];
+          if (A1.level !== B1.level) continue;
+          const a0 = A1.pts[0], a1 = A1.pts[A1.pts.length - 1], b0 = B1.pts[0], b1 = B1.pts[B1.pts.length - 1];
+          let pts = null;
+          if (dEnd(a1, b0) <= gap) pts = A1.pts.concat(B1.pts);
+          else if (dEnd(a1, b1) <= gap) pts = A1.pts.concat(B1.pts.slice().reverse());
+          else if (dEnd(a0, b1) <= gap) pts = B1.pts.concat(A1.pts);
+          else if (dEnd(a0, b0) <= gap) pts = A1.pts.slice().reverse().concat(B1.pts);
+          if (pts) { lines[i] = { level: A1.level, dist: A1.dist, pts, length: polyLength(pts) }; lines.splice(j, 1); merged = true; }
+        }
+      }
+    }
+    for (let i = lines.length - 1; i >= 0; i--) if (lines[i].length < minLen) lines.splice(i, 1);
+    lines.sort((a, b) => a.level - b.level || b.length - a.length);
+    const total = lines.reduce((t, l) => t + l.length, 0);
+    return { ok: true, spacing: S, lines, total, areaHa: nT * res * res / 10000, gridRes: res };
+  }
+  function polyLength(pts) { let L = 0; for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return L; }
+  /** Douglas-Peucker 法で折れ線を間引く（許容誤差 tol m） */
+  function simplifyDP(pts, tol) {
+    if (pts.length < 3) return pts;
+    const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+    const stack = [[0, pts.length - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop();
+      const [ax, ay] = pts[a], [bx, by] = pts[b], dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1e-9;
+      let md = 0, mi = -1;
+      for (let i = a + 1; i < b; i++) { const d = Math.abs((pts[i][0] - ax) * dy - (pts[i][1] - ay) * dx) / L; if (d > md) { md = d; mi = i; } }
+      if (md > tol) { keep[mi] = 1; stack.push([a, mi], [mi, b]); }
+    }
+    return pts.filter((_, i) => keep[i]);
+  }
+
+  /* ------------------------------------------------------------------ *
    * サンプル地形（架空の山腹斜面 600m×500m, 0.5m メッシュ）
    * ------------------------------------------------------------------ */
   function makeSample() {
@@ -1280,7 +1484,7 @@
   G.SDEngine = {
     Heap, downsample, smooth121, forEachGradient, flowAccumulation,
     buildAnalysis, buildDisplay, buildStreamImage, buildRoadImage, contours,
-    route, evaluate, makeSample, sampleBilinear, sampleNearest,
+    route, evaluate, guideLines, makeSample, sampleBilinear, sampleNearest,
     DEFAULT_PARAMS, SLOPE_CLASSES,
   };
 })(typeof self !== 'undefined' ? self : globalThis);
