@@ -26,7 +26,7 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.13</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.14</span>
       </div>
     </div>
     <div class="top-actions">
@@ -196,6 +196,7 @@
           <div id="routeGroups" class="route-groups"></div>
           <div id="networkTotal" class="net-total small"></div>
           <div class="btn-row result-actions">
+            <button id="btnExport" class="btn btn-small" disabled title="探索した路線を、属性（延長・勾配・スイッチバック・排水施設 等）付きで GeoJSON・KML・GPX に書き出します（QGIS や現場のナビアプリで使えます）">⬇ データ出力</button>
             <button id="btnClear" class="btn btn-small btn-ghost btn-danger" disabled title="幹線・支線・支線（自動）のすべての路線を削除します（エリア・既設路網・目安ラインは残ります）">路線をすべて削除</button>
           </div>
         </section>
@@ -270,7 +271,7 @@
         <div class="layer-panel" id="layerPanel">
           <button class="lp-head" id="btnLayerToggle" aria-expanded="true"><span>🗺 表示・凡例</span><span class="lp-caret">▾</span></button>
           <!-- 一括見え消し：背景（陰影・傾斜・等高線）と路線だけを残す。もう一度押すと元の表示に戻る（パネルをたたんでも出す） -->
-          <div class="lp-focus"><button type="button" id="btnFocus" class="focus-btn" aria-pressed="false" disabled title="背景地図（地理院地図。選んでいなければ淡色地図）と路線（幹線・支線・支線（自動））だけを表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ラインを一時的に隠します（データは消えません）。もう一度押すと元の表示に戻ります。"><span class="fi">◐</span><span class="ft">路網だけ表示</span></button></div>
+          <div class="lp-focus"><button type="button" id="btnFocus" class="focus-btn" aria-pressed="false" disabled title="背景地図（地理院地図。選んでいなければ淡色地図）と路線（幹線・支線・支線（自動））だけを表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ライン・排水施設の印を一時的に隠します（データは消えません）。もう一度押すと元の表示に戻ります。"><span class="fi">◐</span><span class="ft">路網だけ表示</span></button></div>
           <div class="lp-body">
             <div class="lp-group">
               <div class="lp-title"><span>DEMデータ</span><input type="range" id="opDem" min="0" max="100" value="100" class="op" title="DEMから作った表示（陰影・傾斜・等高線・沢筋）全体の濃さ。路網・エリア・路線の表示は変わりません"></div>
@@ -334,6 +335,13 @@
               <div class="legend-col">
                 <span class="wide"><label class="chk lg-chk"><input type="checkbox" id="lyGuide" checked> <i class="ln ln-guide"></i>支線の目安ライン<small class="lg-note">（青緑の帯＝基線）</small></label></span>
                 <span class="wide lg-sb"><i class="sb-badge">SB</i><span class="lg-text">スイッチバック<small>止め線付きの短い線＝踊り場（突っ込み）</small></span></span>
+              </div>
+              <div class="layer-row lg-drain">
+                <label class="chk lg-chk" title="指針・仕様書の排水の考え方から、横断溝・洗い越しを置くとよい位置を路線上に示します（図上の目安）"><input type="checkbox" id="lyDrain" checked> 排水施設（推奨）<span class="dr-ico"><i class="dr-cross"></i>横断溝<i class="dr-ford"></i>洗い越し</span></label>
+                <select id="selDrainSoil" class="mini" title="横断溝の間隔の目安を決める土質。侵食されやすい土質（まさ土・山砂・しらす・火山灰土・粘性土 等）では間隔を短くします">
+                  <option value="normal">標準の土質</option>
+                  <option value="soft">侵食されやすい土質</option>
+                </select>
               </div>
             </div>
             <div class="lp-group">
@@ -403,10 +411,11 @@
             <div class="profile-legend">
               <span class="pl-title">縦断面図</span>
               <span><i class="ln ln-ground"></i>地盤高</span>
-              <span><i class="ln ln-ok"></i>路面（目安）標準以内</span>
+              <span><i class="ln ln-ok"></i>路面 標準以内</span>
               <span><i class="ln ln-warn"></i>標準超〜上限</span>
               <span><i class="ln ln-ng"></i>上限超</span>
-              <span><i class="sq sq-water"></i>沢筋横断</span>
+              <span title="沢筋・水みちの横断"><i class="sq sq-water"></i>沢筋</span>
+              <span title="排水施設の推奨位置"><i class="dr-cross"></i>横断溝<i class="dr-ford"></i>洗い越し</span>
               <span><i class="sb-badge">SB</i>スイッチバック</span>
             </div>
             <div class="profile-body">
@@ -435,6 +444,34 @@
       </div>
     </form>
   </dialog>
+  <dialog id="dlgExport" class="dialog dialog-sm">
+    <form method="dialog">
+      <h2>データ出力</h2>
+      <div class="exp-sec">
+        <div class="exp-h">出力する路線</div>
+        <label class="exp-opt"><input type="radio" name="expScope" value="all" checked> すべての路線（<b id="expNAll"></b> 本）</label>
+        <label class="exp-opt"><input type="radio" name="expScope" value="sel" id="expScopeSel"> 選択中の路線だけ <span id="expSelName" class="muted"></span></label>
+      </div>
+      <div class="exp-sec">
+        <div class="exp-h">形式</div>
+        <label class="exp-opt"><input type="radio" name="expFmt" value="geojson-plane" checked> <b>GeoJSON</b>（平面直角座標系のまま）<small>QGIS などの GIS で、DEM と重ねて使う</small></label>
+        <label class="exp-opt"><input type="radio" name="expFmt" value="geojson-wgs"> <b>GeoJSON</b>（緯度経度 WGS84）<small>Web 地図・ほかのアプリと受け渡す</small></label>
+        <label class="exp-opt"><input type="radio" name="expFmt" value="kml"> <b>KML</b><small>Google Earth・地図アプリ</small></label>
+        <label class="exp-opt"><input type="radio" name="expFmt" value="gpx"> <b>GPX</b><small>現場の GPS・ナビアプリ（路線＝トラック、印＝ウェイポイント）</small></label>
+        <p id="expNoCrs" class="note warn-text" hidden>座標系が分からないため、緯度経度の形式（KML・GPX 等）は出力できません。画面上部の「座標系」を選んでください。</p>
+      </div>
+      <div class="exp-sec">
+        <div class="exp-h">一緒に出力するもの</div>
+        <label class="exp-opt"><input type="checkbox" id="expSb" checked> スイッチバックの踊り場（線）</label>
+        <label class="exp-opt"><input type="checkbox" id="expDrain" checked> 排水施設の推奨位置（横断溝・洗い越しの点）</label>
+      </div>
+      <p class="muted small">路線ごとに、種類・延長・平均／最大縦断勾配・スイッチバックの箇所数・踊り場の延長・排水施設の数などの属性が付きます。ファイルには次の注意書きも入ります：<br>「本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと」</p>
+      <div class="dlg-btns">
+        <button value="cancel" class="btn">キャンセル</button>
+        <button value="export" class="btn btn-primary" autofocus>⬇ 出力する</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="dlgHelp" class="dialog">
     <form method="dialog">
       <h2>作業道NAVI の使い方</h2>
@@ -460,10 +497,12 @@
         <li><b>評価を確認</b>：画面下の評価表と縦断面図で、勾配の超過やヘアピン、沢の横断箇所などを確認します。緑・橙・赤の色や ⚠ は図上の<b>目安・注意</b>で、「通行不可」「失敗」の意味ではありません（橙＝指針が認める範囲だが配慮が必要、赤・⚠＝指針の上限・目安を超えるので現地で要確認）。</li>
         <li><b>路線の色</b>：幹線は黒、支線は青、支線（自動）は紫です。選んだ路線は縦断勾配で色分けされます（「表示・凡例」の「縦断勾配で色分け」をオンにすると全路線）。</li>
         <li><b>スイッチバック</b>：急斜面などでヘアピンカーブが指針の基準に合わない場所では、自動で「スイッチバック（切り返し）」に切り替わります。地図では「SB」マークと、止め線付きの行き止まりの踊り場で表示されます。「③ 探索条件」の「路線探索の方針」で「標準（自動切替）」「緩斜面・カーブ優先」「急斜面・切り返し優先」を選べます。方針によって、折り返し方だけでなく道が通る場所そのものが変わります。</li>
+        <li><b>排水施設（推奨）</b>：路線の上に、排水施設を置くとよい位置を青い印で示します（<b>横断溝</b>＝路線を横切る短い線、<b>洗い越し</b>＝ひし形）。洗い越しは沢筋・水みちを横断する所、横断溝はヘアピン・スイッチバックの上側の入口手前、縦断の凹部（水の集まる所）、下って終わる起点（既設の道・親の路線との接続部）や終点の手前、それに長い下り区間の途中に置きます（指針 第2-3・仕様書 第4条・第6条6）。指針は間隔の数値を決めていないため、間隔は本アプリの目安です（標準の土質 30m、侵食されやすい土質 20m。縦断勾配が5°未満なら1.5倍、標準を超える所は0.7倍）。土質は「表示・凡例」の「排水施設（推奨）」の横で切り替えられ、路線は変わりません。評価表の「排水施設（推奨）」にマウスを重ねると内訳が出ます。</li>
+        <li><b>データ出力</b>：「② 探索結果」の「<b>⬇ データ出力</b>」で、路線を <b>GeoJSON</b>（平面直角座標系のまま／緯度経度 WGS84）・<b>KML</b>・<b>GPX</b> に書き出せます。すべての路線か選択中の路線を選べ、スイッチバックの踊り場と排水施設の推奨位置も一緒に出力できます。路線ごとに種類・延長・勾配・スイッチバックの数と踊り場の延長・排水施設の数などの属性が付き、ファイルには注意書き（現地踏査の確認）も入ります。QGIS や Google Earth、現場の GPS・ナビアプリで使えます。</li>
       </ol>
       <h3>地図の操作</h3>
       <ul class="help-list">
-        <li>「表示・凡例」の一番上の「<b>◐ 路網だけ表示</b>」を押すと、背景地図（地理院地図。選んでいなければ淡色地図）の上に路線（幹線・支線・支線（自動））だけを重ねて表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ラインを一時的に隠します（データは消えません。背景地図にはインターネット接続と座標系の指定が必要です）。もう一度押す（「↩ 元の表示に戻す」）と、押す前の表示に戻ります。</li>
+        <li>「表示・凡例」の一番上の「<b>◐ 路網だけ表示</b>」を押すと、背景地図（地理院地図。選んでいなければ淡色地図）の上に路線（幹線・支線・支線（自動））だけを重ねて表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ライン・排水施設の印を一時的に隠します（データは消えません。背景地図にはインターネット接続と座標系の指定が必要です）。もう一度押す（「↩ 元の表示に戻す」）と、押す前の表示に戻ります。</li>
         <li>ドラッグで移動、マウスホイールで拡大・縮小。「⤢」でデータ全体を表示。右上の「表示・凡例」で表示の切り替えと濃さを調整できます（見出しのクリックで折りたたみ）。</li>
         <li>点はドラッグで移動、右クリックで削除。ほかの路線の線や点にマウスを重ねると指差しのカーソルになって線が光り、クリックで選択できます。</li>
         <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>

@@ -240,7 +240,7 @@ button, select, input { font: inherit; color: inherit; }
 .eval-pane.muted { display: grid; place-items: center; text-align: center; line-height: 1.6; }
 .eval-pane .result-msg { margin: 0; }
 .profile-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.profile-legend { display: flex; gap: 4px 14px; font-size: 11px; color: var(--ink-2); flex-wrap: wrap; padding: 5px 12px 0; flex: none; }
+.profile-legend { display: flex; gap: 4px 11px; font-size: 11px; color: var(--ink-2); flex-wrap: wrap; padding: 5px 12px 0; flex: none; }
 .profile-legend span { display: flex; align-items: center; gap: 5px; }
 .ln { width: 18px; height: 3px; display: inline-block; border-radius: 2px; }
 .ln-ground { background: #9aa59f; height: 2px; }
@@ -414,6 +414,13 @@ button, select, input { font: inherit; color: inherit; }
 .legend-col .lg-text { display: flex; flex-direction: column; align-items: flex-start; gap: 0; line-height: 1.35; }
 .lg-text small { font-size: 10.5px; color: var(--muted); }
 .layer-panel .note { margin: 4px 0 0; font-size: 10.5px; }
+/* 排水施設（推奨）の凡例：横断溝＝路線を横切る青い短い線、洗い越し＝青いひし形 */
+.lg-drain { margin-top: 3px; font-size: 11px; }
+.lg-drain .lg-chk { font-size: 11px; white-space: nowrap; }
+.dr-ico { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; color: var(--muted); font-size: 10.5px; }
+.dr-cross { display: inline-block; width: 10px; height: 3px; background: #1971c2; border-radius: 2px; transform: rotate(90deg); margin: 0 1px 0 2px; }
+.dr-ford { display: inline-block; width: 7px; height: 7px; background: #1971c2; transform: rotate(45deg); margin: 0 2px 0 6px; }
+.lg-drain select.mini { max-width: 9.5em; }
 
 /* ---------- 地図：エリア描画中の操作バー ---------- */
 .draw-bar {
@@ -524,6 +531,13 @@ button, select, input { font: inherit; color: inherit; }
 .dialog-sm { max-width: 460px; }
 .dialog-sm p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.6; }
 .dlg-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+/* データ出力 */
+.exp-sec { margin: 0 0 12px; }
+.exp-h { font-size: 12px; font-weight: 700; color: var(--ink-2); margin-bottom: 4px; }
+.exp-opt { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 13px; padding: 3px 0; cursor: pointer; }
+.exp-opt small { flex-basis: 100%; padding-left: 22px; color: var(--muted); font-size: 11.5px; }
+.exp-opt:has(input:disabled) { opacity: .45; cursor: default; }
+.result-actions { justify-content: space-between; }
 
 /* ---------- v0.8.0：上部の「元に戻す」「全リセット」 ---------- */
 .top-tools { display: flex; gap: 6px; margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(255,255,255,.18); }

@@ -1,11 +1,11 @@
 /*
  * 作業道NAVI 縦断面図
- *  地盤高（灰）と路面高の目安（勾配区分で色分け）、地盤傾斜の帯、沢筋横断位置を表示する。
+ *  地盤高（灰）と路面高の目安（勾配区分で色分け）、地盤傾斜の帯、沢筋横断位置、排水施設の推奨位置を表示する。
  */
 (function (G) {
   'use strict';
 
-  const COLORS = { ground: '#9aa59f', ok: '#2e9d5b', warn: '#f08c00', ng: '#d6336c', water: 'rgba(28,110,232,.18)', sb: '#343a40', grid: '#e6ebe8', axis: '#4c5a52' };
+  const COLORS = { ground: '#9aa59f', ok: '#2e9d5b', warn: '#f08c00', ng: '#d6336c', water: 'rgba(28,110,232,.18)', sb: '#343a40', drain: '#1971c2', grid: '#e6ebe8', axis: '#4c5a52' };
   const M = { l: 56, r: 18, t: 14, b: 44 };
   const BAND = 10; // 地盤傾斜帯の高さ
 
@@ -20,13 +20,13 @@
     constructor(canvas) {
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
-      this.p = null; this.stats = null; this.hover = -1;
+      this.p = null; this.stats = null; this.drains = null; this.hover = -1;
       this.onHover = null; // (index | -1)
       new ResizeObserver(() => this.render()).observe(canvas);
       canvas.addEventListener('pointermove', (e) => this._move(e));
       canvas.addEventListener('pointerleave', () => this.setHover(-1, true));
     }
-    setData(p, stats) { this.p = p; this.stats = stats; this.hover = -1; this.render(); }
+    setData(p, stats, drains) { this.p = p; this.stats = stats; this.drains = drains || null; this.hover = -1; this.render(); }
     setHover(i, notify) {
       if (i === this.hover) return;
       this.hover = i;
@@ -141,6 +141,21 @@
         ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - 11, M.t + 2, 22, 13, 6.5) : ctx.rect(x - 11, M.t + 2, 22, 13); ctx.fill();
         ctx.fillStyle = '#fff'; ctx.fillText('SB', x, M.t + 9);
       }
+      // 排水施設の推奨位置（横断溝＝路面を横切る青い短線、洗い越し＝青いひし形）
+      const drains = this.drains ? this.drains.points : [];
+      const roadAt = (d) => {
+        let lo = 0, hi = n - 1;
+        while (hi - lo > 1) { const m = (lo + hi) >> 1; if (p.dist[m] < d) lo = m; else hi = m; }
+        const t = (d - p.dist[lo]) / ((p.dist[hi] - p.dist[lo]) || 1);
+        return p.road[lo] + (p.road[hi] - p.road[lo]) * t;
+      };
+      for (const q of drains) {
+        const x = X(q.d), y = Y(roadAt(q.d));
+        ctx.beginPath();
+        if (q.type === 'ford') { ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath(); }
+        else { ctx.rect(x - 1.5, y - 5, 3, 10); }
+        ctx.fillStyle = COLORS.drain; ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = '#fff'; ctx.stroke();
+      }
       // 枠
       ctx.strokeStyle = '#c9d2cc'; ctx.lineWidth = 1;
       ctx.strokeRect(M.l + 0.5, M.t + 0.5, pw, ph);
@@ -162,6 +177,8 @@
         ];
         if (p.stream[h] >= 0.45) lines.push('沢筋・水みちを横断');
         if (sbs.some((d) => Math.abs(d - p.dist[h]) <= 8)) lines.push('スイッチバック（切り返し）地点');
+        const dq = drains.find((q) => Math.abs(q.d - p.dist[h]) <= 3);
+        if (dq) lines.push(`推奨：${dq.label}`);
         ctx.font = '12px system-ui, sans-serif';
         const tw = Math.max(...lines.map((s) => ctx.measureText(s).width)) + 16, th = lines.length * 17 + 10;
         let tx = x + 12; if (tx + tw > W - 4) tx = x - 12 - tw;

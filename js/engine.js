@@ -1292,6 +1292,138 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * 排水施設（洗い越し・横断溝）の推奨位置（フェーズ4）
+   * ------------------------------------------------------------------ */
+  /**
+   * 横断溝の間隔の目安 m。指針（第2-3(1)）・仕様書（第6条6(1)）は「縦断勾配・区間延長・集水区域・渓流横断を考慮し、
+   * 路面水がまとまった流量とならない間隔」とするだけで数値を示さないため、本アプリの目安として
+   * 基準の間隔 base（標準の土質 30m・侵食されやすい土質 20m）を、縦断勾配が緩い所（5°未満）は 1.5倍、
+   * 急な所（標準の上限超）は 0.7倍にする（急勾配ほど流速が速く侵食されやすい：解説 P15②）。
+   */
+  const DRAIN_BASE = { normal: 30, soft: 20 };
+  function drainSpacing(g, base, gradeStd) { return g < 5 ? base * 1.5 : g <= gradeStd ? base : base * 0.7; }
+  const DRAIN_TYPE = {
+    ford: '洗い越し（沢・水みちの横断）',
+    curve: '横断溝（カーブの上側の入口手前）',
+    sag: '横断溝（縦断の凹部・水の集まる所）',
+    junction: '横断溝（起点の接続部の手前）',
+    end: '横断溝（終点の手前）',
+    interval: '横断溝（流下距離の区切り）',
+  };
+
+  /**
+   * 路線の縦断プロファイル（evaluate の profile）から、排水施設の推奨位置を求める。
+   *  1) 洗い越し：沢筋・水みちを横断する区間ごとに、集水の最も強い所（指針 第2-3(4)・仕様書 第6条6(4)）
+   *  2) 横断溝：ヘアピン・スイッチバックの上側の入口手前（指針 第2-3(7)・仕様書 第4条9・解説 P23③）
+   *  3) 横断溝：縦断の凹部（下り→上りに変わる所。路面水が集まり滞水しやすい：解説 P20②）
+   *  4) 横断溝：下って終わる端（起点の接続部・終点）の手前（取付口付近は洗掘されやすい：解説 P17③）
+   *  5) 横断溝：上記と峠（凸部）で区切った下り区間が、間隔の目安より長ければ等分して追加（分散排水：指針 第2-3(1)(2)）
+   * @param p      profile { dist, x, y, road, grade, stream, sbDist }
+   * @param opts   { soil: 'normal'|'soft', gradeStd }
+   * @returns { points: [{ d, x, y, type, label, ang }], counts, flat }  ang＝路線の向き（rad。横断溝の記号用）
+   */
+  function drainPlan(p, opts = {}) {
+    const n = p.dist.length, ds = p.dist, road = p.road, grade = p.grade;
+    const empty = { points: [], counts: { ford: 0, cross: 0 }, flat: 0 };
+    if (n < 3) return empty;
+    const total = ds[n - 1], step = total / (n - 1) || 1;
+    const base = DRAIN_BASE[opts.soil] || DRAIN_BASE.normal, gStd = opts.gradeStd || 10;
+    const at = (d) => {                       // 距離 d に最も近いサンプル番号
+      let lo = 0, hi = n - 1;
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ds[m] < d) lo = m; else hi = m; }
+      return d - ds[lo] < ds[hi] - d ? lo : hi;
+    };
+    const fixed = [];                         // [i, type]
+    // 1) 洗い越し
+    for (let i = 0; i < n; i++) {
+      if (!(p.stream[i] >= 0.45)) continue;
+      let j = i, best = i;
+      while (j + 1 < n && p.stream[j + 1] >= 0.45) { j++; if (p.stream[j] > p.stream[best]) best = j; }
+      fixed.push([best, 'ford']);
+      i = j;
+    }
+    // 2) カーブの上側の入口手前：ヘアピン（30m で 135°以上曲がる区間）とスイッチバック（分岐点の前後 8m）
+    const head = new Float32Array(n);
+    const hw = Math.max(1, Math.round(5 / step));
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(0, i - hw), b = Math.min(n - 1, i + hw);
+      head[i] = Math.atan2(p.y[b] - p.y[a], p.x[b] - p.x[a]);
+    }
+    const dh = (i) => { let d = head[i + 1] - head[i]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+    const curves = [];
+    const sbIdx = Array.from(p.sbDist || [], (d) => at(d));
+    const nearSb = (i) => sbIdx.some((k) => Math.abs(k - i) * step <= 15);
+    const win = Math.max(2, Math.round(30 / step));
+    for (let i = 0; i < n - win - 1;) {
+      let s = 0;
+      for (let j = i; j < i + win; j++) s += dh(j);
+      if (Math.abs(s) >= 135 * RAD && !nearSb(i + (win >> 1))) {
+        // 曲がりの中心付近だけを曲線部とする（向きの変化の 15%〜85% の範囲）
+        let c = 0, a = i, b = i + win;
+        for (let j = i; j < i + win; j++) { c += dh(j); if (Math.abs(c) < 0.15 * Math.abs(s)) a = j + 1; if (Math.abs(c) <= 0.85 * Math.abs(s)) b = j + 1; }
+        curves.push([a, b]); i += win;
+      } else i++;
+    }
+    for (const k of sbIdx) curves.push([Math.max(0, k - Math.round(8 / step)), Math.min(n - 1, k + Math.round(8 / step))]);
+    const off = Math.max(1, Math.round(3 / step));
+    for (const [a, b] of curves) {
+      if (Math.abs(road[a] - road[b]) < 0.2) continue;  // ほぼ水平のカーブは水が流れ込まない
+      fixed.push(road[a] > road[b] ? [Math.max(0, a - off), 'curve'] : [Math.min(n - 1, b + off), 'curve']);
+    }
+    // 3) 凹部・凸部：縦断勾配の符号の変わり目（±0.3°以内はどちらでもない）。前後とも 6m 以上・高低差 0.2m 以上のものだけ
+    const sg = new Int8Array(n);
+    let last = 0;
+    for (let i = 0; i < n; i++) { if (grade[i] > 0.3) last = 1; else if (grade[i] < -0.3) last = -1; sg[i] = last; }
+    const runs = [];                           // 同じ向きの区間 [i0, i1, sign]
+    for (let i = 0; i < n;) { let j = i; while (j + 1 < n && sg[j + 1] === sg[i]) j++; runs.push([i, j, sg[i]]); i = j + 1; }
+    const crests = [];
+    for (let k = 0; k + 1 < runs.length; k++) {
+      const A = runs[k], B = runs[k + 1];
+      if (!A[2] || !B[2] || (ds[A[1]] - ds[A[0]]) < 6 || (ds[B[1]] - ds[B[0]]) < 6) continue;
+      const i = B[0];
+      if (A[2] < 0 && B[2] > 0 && road[A[0]] - road[i] >= 0.2 && road[B[1]] - road[i] >= 0.2) fixed.push([i, 'sag']);
+      if (A[2] > 0 && B[2] < 0) crests.push(i);
+    }
+    // 4) 下って終わる端の手前 5m（起点＝既設の道・親の路線への接続部。終点も水を道の外へ出す）
+    const e5 = Math.max(1, Math.round(5 / step)), e15 = Math.max(2, Math.round(15 / step));
+    if (n > e15 + 1) {
+      if (road[e15] - road[0] >= 15 * Math.tan(2 * RAD)) fixed.push([e5, 'junction']);
+      if (road[n - 1 - e15] - road[n - 1] >= 15 * Math.tan(2 * RAD)) fixed.push([n - 1 - e5, 'end']);
+    }
+    // 近い点はまとめる（優先：洗い越し＞カーブ＞凹部＞接続部）
+    const PRI = { ford: 0, curve: 1, sag: 2, junction: 3, end: 3, interval: 4 };
+    fixed.sort((a, b) => PRI[a[1]] - PRI[b[1]]);
+    const pts = [];
+    const near = (i, m) => pts.some((q) => Math.abs(ds[q[0]] - ds[i]) < m);
+    // 洗い越しどうしは 15m 以内なら1か所（同じ沢の分かれ筋）、そのほかは 8m 以内をまとめる
+    for (const f of fixed) if (!near(f[0], 8) && !(f[1] === 'ford' && pts.some((q) => q[1] === 'ford' && Math.abs(ds[q[0]] - ds[f[0]]) < 15))) pts.push(f);
+    // 5) 流下距離の区切り：排水点・峠・端で区切った区間が間隔の目安より長ければ等分して追加。平均勾配 2°未満は水が流れにくいので除く
+    const cuts = Array.from(new Set([0, n - 1].concat(pts.map((q) => q[0]), crests))).sort((a, b) => a - b);
+    for (let k = 0; k + 1 < cuts.length; k++) {
+      const a = cuts[k], b = cuts[k + 1], L = ds[b] - ds[a];
+      if (L <= 0) continue;
+      const g = Math.atan(Math.abs(road[b] - road[a]) / L) * DEG;
+      if (g < 2) continue;
+      const m = Math.ceil(L / drainSpacing(g, base, gStd)) - 1;
+      for (let t = 1; t <= m; t++) { const i = at(ds[a] + L * t / (m + 1)); if (!near(i, 6)) pts.push([i, 'interval']); }
+    }
+    // 長い平坦区間（縦断勾配 1°未満が 40m 以上続く）：波形勾配で分散排水できず、滞水しやすい（指針 第1-2(2)・第2-3）
+    let flat = 0;
+    for (let i = 0; i < n;) {
+      let j = i;
+      while (j + 1 < n && Math.abs(grade[j + 1]) < 1 && Math.abs(grade[i]) < 1) j++;
+      if (Math.abs(grade[i]) < 1 && ds[j] - ds[i] >= 40) flat += ds[j] - ds[i];
+      i = j + 1;
+    }
+    pts.sort((a, b) => a[0] - b[0]);
+    const points = pts.map(([i, type]) => ({ d: ds[i], x: p.x[i], y: p.y[i], type, label: DRAIN_TYPE[type], ang: head[i] }));
+    const ford = points.filter((q) => q.type === 'ford').length;
+    const by = {};
+    for (const q of points) by[q.type] = (by[q.type] || 0) + 1;
+    return { points, counts: { ford, cross: points.length - ford, by }, flat, base };
+  }
+
+  /* ------------------------------------------------------------------ *
    * 支線網の自動提案：斜面長間隔の目安ライン（フェーズ3）
    * ------------------------------------------------------------------ */
   /**
@@ -1674,7 +1806,7 @@
   G.SDEngine = {
     Heap, downsample, smooth121, forEachGradient, flowAccumulation,
     buildAnalysis, buildDisplay, buildStreamImage, buildRoadImage, contours,
-    route, evaluate, guideLines, branchPlan, makeSample, sampleBilinear, sampleNearest,
+    route, evaluate, drainPlan, DRAIN_TYPE, guideLines, branchPlan, makeSample, sampleBilinear, sampleNearest,
     DEFAULT_PARAMS, SLOPE_CLASSES,
   };
 })(typeof self !== 'undefined' ? self : globalThis);

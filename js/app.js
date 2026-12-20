@@ -490,8 +490,45 @@
     }
     if (sel && sel.partial) drawPartial(ctx, v, sel.partial, '#d6336c');
     if (sel && sel.result) drawSelected(ctx, v, sel);
+    // 排水施設の推奨位置（横断溝・洗い越し）
+    if ($('lyDrain').checked) for (const r of S.routes) if (r.result && shown(r)) drawDrains(ctx, v, r, r === sel);
     // スイッチバック（踊り場・突っ込み＋SB 記号）は全路線について最前面に
     for (const r of S.routes) if (r.result && shown(r)) drawSwitchbacks(ctx, v, r, r === sel);
+  }
+  /* 排水施設の推奨位置（フェーズ4）。探索条件ではない（線形は変わらない）ので、土質を変えてもすぐ描き直す */
+  const DRAIN_COLOR = '#1971c2';
+  const drainMemo = new WeakMap();
+  const DRAIN_SOIL_KEY = 'sagyodo-navi.drainSoil';
+  const drainSoil = () => ($('selDrainSoil').value === 'soft' ? 'soft' : 'normal');
+  function drainsOf(r) {
+    const res = r && r.result;
+    if (!res) return null;
+    const soil = drainSoil();
+    let m = drainMemo.get(res);
+    if (!m || m.soil !== soil) { m = { soil, plan: E.drainPlan(res.profile, { soil, gradeStd: res.stats.gradeStd }) }; drainMemo.set(res, m); }
+    return m.plan;
+  }
+  /** 横断溝＝路線を横切る青い短い線、洗い越し＝青いひし形 */
+  function drawDrains(ctx, v, r, isSel) {
+    const plan = drainsOf(r);
+    if (!plan || !plan.points.length) return;
+    const k = isSel ? 1 : 0.75;
+    ctx.lineCap = 'round';
+    for (const q of plan.points) {
+      const [sx, sy] = v.toScreen(q.x, q.y);
+      if (q.type === 'ford') {
+        const a = 7 * k;
+        ctx.beginPath(); ctx.moveTo(sx, sy - a); ctx.lineTo(sx + a, sy); ctx.lineTo(sx, sy + a); ctx.lineTo(sx - a, sy); ctx.closePath();
+        ctx.fillStyle = DRAIN_COLOR; ctx.fill(); ctx.lineWidth = 1.8; ctx.strokeStyle = '#fff'; ctx.stroke();
+        continue;
+      }
+      // 画面上の路線の向き（y は画面で下向き）に直交する短い線
+      const [ax, ay] = v.toScreen(q.x + Math.cos(q.ang), q.y + Math.sin(q.ang));
+      const L = Math.hypot(ax - sx, ay - sy) || 1, nx = -(ay - sy) / L * 8 * k, ny = (ax - sx) / L * 8 * k;
+      ctx.beginPath(); ctx.moveTo(sx - nx, sy - ny); ctx.lineTo(sx + nx, sy + ny);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = isSel ? 6 : 4.5; ctx.stroke();
+      ctx.strokeStyle = DRAIN_COLOR; ctx.lineWidth = isSel ? 3 : 2.2; ctx.stroke();
+    }
   }
   const SB_COLOR = '#343a40';
   /** スイッチバック: 分岐点 J から進入方向の先へ延びる行き止まりの踊り場（路線の色の太線＋端の止め線）と「SB」記号 */
@@ -1200,7 +1237,7 @@
    * 押す前のチェックと背景地図の状態を覚えておき、もう一度押すとそのとおりに戻す（データは消さない）。
    * 座標系が分からず背景地図を重ねられないときは、地形が分かるよう陰影起伏図だけ残す。
    */
-  const FOCUS_HIDE = ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyNetwork', 'lyRoads', 'lyAvoid', 'lyTarget', 'lyGuide'];
+  const FOCUS_HIDE = ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyNetwork', 'lyRoads', 'lyAvoid', 'lyTarget', 'lyGuide', 'lyDrain'];
   const FOCUS_SHOW = ['lyMain', 'lyBranch', 'lyAuto'];
   function setBase(v) {
     const sel = $('selBase');
@@ -1658,6 +1695,7 @@
     $('networkTotal').innerHTML = networkSummary();
     $('btnDeselect').disabled = !sel;
     $('btnClear').disabled = !S.routes.length || S.busy;
+    $('btnExport').disabled = !S.routes.some((r) => r.result) || S.busy;
     renderPointList();
     showRouteResult();
   }
@@ -1979,10 +2017,171 @@
       const A = targetUnionArea(), L = lengthInTargets(ok);
       html += `<br>${T.length ? '対象エリア' : 'DEM全域'} ${fmtArea(A)} の路網密度 <b>${A > 0 ? fmt(L / (A / 10000)) : '-'} m/ha</b>`;
     }
+    if ($('lyDrain').checked) {
+      let cross = 0, ford = 0;
+      for (const x of ok) { const d = drainsOf(x); cross += d.counts.cross; ford += d.counts.ford; }
+      if (cross + ford) html += `<br>排水施設（推奨） 横断溝 ${cross}・洗い越し ${ford} 箇所`;
+    }
     const nx = countCrossings();
     if (nx) html += `<br><span class="warn-text">路線どうしの交差 ${nx} 箇所（再探索するか、点を動かしてください）</span>`;
     return html;
   }
+  /* ------------------------------------------------------------------ *
+   * データ出力（GeoJSON・KML・GPX。フェーズ4）
+   * ------------------------------------------------------------------ */
+  const DISCLAIMER = '本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと';
+  /** 出力する路線（探索済みのもの）。scope: 'all' | 'sel' */
+  const exportRoutes = (scope) => (scope === 'sel' ? [selRoute()] : S.routes).filter((r) => r && r.result);
+  /** 路線の属性（GeoJSON の properties・KML の ExtendedData・GPX の desc 共通） */
+  function routeProps(r) {
+    const s = r.result.stats, d = drainsOf(r), r1 = (v) => Math.round(v * 10) / 10;
+    return {
+      name: r.name, kind: r.kind, kindLabel: KIND[r.kind].label,
+      length: r1(s.length), length3D: r1(s.length3D), elevStart: r1(s.elevStart), elevEnd: r1(s.elevEnd),
+      avgGrade: r1(s.avgGrade), maxGrade: r1(s.maxGrade), overStd: r1(s.over10), overMax: r1(s.over14),
+      gradeStd: s.gradeStd, gradeMax: s.gradeMax, steep35: r1(s.steep35), maxCut: r1(s.maxCut), cutOver: r1(s.cutOver),
+      hairpins: s.hairpins, sbCount: s.switchbacks, sbSpurLength: r1(s.sbSpur),
+      drainCross: d.counts.cross, drainFord: d.counts.ford, drainSoil: drainSoil() === 'soft' ? '侵食されやすい土質' : '標準の土質',
+      width: s.width, policy: MODE_LABEL[s.sbMode] || MODE_LABEL.auto, note: DISCLAIMER,
+    };
+  }
+  const PROP_LABEL = {
+    kindLabel: '種類', length: '延長 m', length3D: '斜距離 m', elevStart: '起点標高 m', elevEnd: '終点標高 m', avgGrade: '平均縦断勾配 °',
+    maxGrade: '最大縦断勾配 °', overStd: '標準超の区間 m', overMax: '上限超の区間 m', steep35: '傾斜35°以上の通過 m', maxCut: '想定切土高（最大） m',
+    hairpins: 'ヘアピンカーブ 箇所', sbCount: 'スイッチバック 箇所', sbSpurLength: '踊り場（突っ込み）延長 m', drainCross: '横断溝（推奨） 箇所',
+    drainFord: '洗い越し（推奨） 箇所', width: '幅員 m', policy: '探索方針',
+  };
+  /** 路線の点列：縦断プロファイルを約 2m おきに間引き、地盤高を付ける（[x, y, z]） */
+  function routeXYZ(r) {
+    const p = r.result.profile, n = p.dist.length, out = [];
+    let last = -Infinity;
+    for (let i = 0; i < n; i++) {
+      if (i === n - 1 || p.dist[i] - last >= 2) { out.push([p.x[i], p.y[i], p.elev[i]]); last = p.dist[i]; }
+    }
+    return out;
+  }
+  /** 出力用の地物（座標は平面直角座標系のまま） */
+  function exportFeatures(routes, opt) {
+    const F = [];
+    for (const r of routes) {
+      const props = routeProps(r);
+      F.push({ kind: 'route', r, name: r.name, coords: routeXYZ(r), props: Object.assign({ featureType: 'route' }, props) });
+      if (opt.sb) {
+        (r.result.switchbacks || []).forEach((b, k) => F.push({
+          kind: 'sb', r, name: `${r.name} SB${k + 1}`, coords: [b.at, b.end],
+          props: { featureType: 'switchback', route: r.name, no: k + 1, landingLength: Math.round(b.len * 10) / 10, dist: Math.round(b.dist || 0), note: '踊り場（突っ込み）。始点＝分岐点、終点＝行き止まり' },
+        }));
+      }
+      if (opt.drain) {
+        for (const q of drainsOf(r).points) F.push({
+          kind: 'drain', r, name: q.type === 'ford' ? '洗い越し' : '横断溝', coords: [[q.x, q.y]],
+          props: { featureType: 'drain', route: r.name, facility: q.type === 'ford' ? '洗い越し' : '横断溝', reason: q.label, dist: Math.round(q.d), note: '推奨位置（図上の目安）' },
+        });
+      }
+    }
+    return F;
+  }
+  const xmlEsc = (v) => String(v).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
+  /** fmt: 'geojson-plane' | 'geojson-wgs' | 'kml' | 'gpx' */
+  function buildExport(fmtKey, routes, opt) {
+    const F = exportFeatures(routes, opt);
+    const epsg = S.epsg, ll = (c) => CRS.toLonLat(epsg, c[0], c[1]);
+    const crsName = epsg ? CRS.BY_EPSG[epsg].label : '座標系不明';
+    const meta = `作業道NAVI ${$('brandVer').textContent} で作成（${new Date().toLocaleString('ja-JP')}）`;
+    if (fmtKey.startsWith('geojson')) {
+      const wgs = fmtKey === 'geojson-wgs';
+      const pt = (c) => {
+        const [x, y] = wgs ? ll(c) : c, k = wgs ? 1e8 : 1e3;
+        const a = [Math.round(x * k) / k, Math.round(y * k) / k];
+        if (c.length > 2 && c[2] === c[2]) a.push(Math.round(c[2] * 100) / 100);
+        return a;
+      };
+      const gj = {
+        type: 'FeatureCollection', name: 'sagyodo-navi',
+        description: `${meta}。座標系：${wgs ? 'WGS84（緯度経度）' : crsName}。`, disclaimer: DISCLAIMER,
+        features: F.map((f) => ({
+          type: 'Feature', properties: f.props,
+          geometry: f.kind === 'drain' ? { type: 'Point', coordinates: pt(f.coords[0]) } : { type: 'LineString', coordinates: f.coords.map(pt) },
+        })),
+      };
+      if (!wgs && epsg) gj.crs = { type: 'name', properties: { name: `urn:ogc:def:crs:EPSG::${epsg}` } };
+      return { text: JSON.stringify(gj), ext: 'geojson', mime: 'application/geo+json' };
+    }
+    if (fmtKey === 'kml') {
+      const co = (c) => { const [lon, lat] = ll(c); return `${lon.toFixed(8)},${lat.toFixed(8)}${c.length > 2 && c[2] === c[2] ? ',' + c[2].toFixed(2) : ''}`; };
+      const kmlColor = (hex, a = 'ff') => { const h = hex.replace('#', ''); return a + h.slice(4, 6) + h.slice(2, 4) + h.slice(0, 2); };
+      const ext = (props) => `<ExtendedData>${Object.entries(props).map(([k, v]) => `<Data name="${xmlEsc(k)}">${PROP_LABEL[k] ? `<displayName>${xmlEsc(PROP_LABEL[k])}</displayName>` : ''}<value>${xmlEsc(v)}</value></Data>`).join('')}</ExtendedData>`;
+      const styles = KINDS.map((k) => `<Style id="k-${k}"><LineStyle><color>${kmlColor(KIND[k].color)}</color><width>${k === 'main' ? 4 : 3}</width></LineStyle></Style>`).join('') +
+        `<Style id="sb"><LineStyle><color>${kmlColor(SB_COLOR)}</color><width>5</width></LineStyle></Style>` +
+        `<Style id="drain"><IconStyle><color>${kmlColor(DRAIN_COLOR)}</color><scale>0.7</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle></Style>`;
+      const folder = (name, list) => (list.length ? `<Folder><name>${xmlEsc(name)}</name>${list.join('')}</Folder>` : '');
+      const pm = (f) => {
+        const geom = f.kind === 'drain' ? `<Point><coordinates>${co(f.coords[0])}</coordinates></Point>`
+          : `<LineString><tessellate>1</tessellate><coordinates>${f.coords.map(co).join(' ')}</coordinates></LineString>`;
+        const st = f.kind === 'route' ? `k-${f.r.kind}` : f.kind;
+        const desc = f.kind === 'drain' ? `${f.props.reason}（${f.props.route}・起点から ${f.props.dist} m）` : f.kind === 'sb' ? `${f.props.note}・長さ ${f.props.landingLength} m` : DISCLAIMER;
+        return `<Placemark><name>${xmlEsc(f.name)}</name><description>${xmlEsc(desc)}</description><styleUrl>#${st}</styleUrl>${ext(f.props)}${geom}</Placemark>`;
+      };
+      const text = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>作業道NAVI 路線案</name>` +
+        `<description>${xmlEsc(`${meta}。${DISCLAIMER}`)}</description>${styles}` +
+        folder('路線', F.filter((f) => f.kind === 'route').map(pm)) + folder('スイッチバック（踊り場）', F.filter((f) => f.kind === 'sb').map(pm)) +
+        folder('排水施設（推奨位置）', F.filter((f) => f.kind === 'drain').map(pm)) + '</Document></kml>\n';
+      return { text, ext: 'kml', mime: 'application/vnd.google-earth.kml+xml' };
+    }
+    // GPX：路線＝トラック（標高付き）、スイッチバック・排水施設＝ウェイポイント
+    const lat = (c) => { const [lo, la] = ll(c); return `lat="${la.toFixed(8)}" lon="${lo.toFixed(8)}"`; };
+    const wpts = F.filter((f) => f.kind !== 'route').map((f) => {
+      const c = f.coords[0];   // スイッチバックは分岐点、排水施設はその位置
+      const desc = f.kind === 'drain' ? `${f.props.reason}（${f.props.route}・起点から ${f.props.dist} m）` : `${f.props.route} スイッチバック（踊り場 ${f.props.landingLength} m）`;
+      return `<wpt ${lat(c)}><name>${xmlEsc(f.name)}</name><desc>${xmlEsc(desc)}</desc><type>${f.kind === 'drain' ? 'drain' : 'switchback'}</type></wpt>`;
+    }).join('\n');
+    const trks = F.filter((f) => f.kind === 'route').map((f) => {
+      const pr = f.props;
+      const desc = `${pr.kindLabel}・延長 ${pr.length} m・平均縦断勾配 ${pr.avgGrade}°・最大 ${pr.maxGrade}°・スイッチバック ${pr.sbCount} 箇所（踊り場 ${pr.sbSpurLength} m）・横断溝 ${pr.drainCross}・洗い越し ${pr.drainFord}（推奨）。${DISCLAIMER}`;
+      const pts = f.coords.map((c) => `<trkpt ${lat(c)}>${c[2] === c[2] ? `<ele>${c[2].toFixed(2)}</ele>` : ''}</trkpt>`).join('');
+      return `<trk><name>${xmlEsc(f.name)}</name><desc>${xmlEsc(desc)}</desc><type>${xmlEsc(pr.kindLabel)}</type><trkseg>${pts}</trkseg></trk>`;
+    }).join('\n');
+    const text = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="作業道NAVI" xmlns="http://www.topografix.com/GPX/1/1">` +
+      `<metadata><name>作業道NAVI 路線案</name><desc>${xmlEsc(`${meta}。${DISCLAIMER}`)}</desc></metadata>\n${wpts}\n${trks}\n</gpx>\n`;
+    return { text, ext: 'gpx', mime: 'application/gpx+xml' };
+  }
+  function download(text, name, mime) {
+    const url = URL.createObjectURL(new Blob([text], { type: mime }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  /** 「⬇ データ出力」の小窓 */
+  function openExport() {
+    const all = exportRoutes('all').length, sel = selRoute();
+    if (!all) { toast('出力できる路線がありません。先にルートを探索してください。', true); return; }
+    $('expNAll').textContent = all;
+    const selOk = !!(sel && sel.result);
+    $('expScopeSel').disabled = !selOk;
+    $('expSelName').textContent = selOk ? `（${sel.name}）` : '（路線を選んでいません）';
+    document.querySelector(`input[name="expScope"][value="${selOk ? 'sel' : 'all'}"]`).checked = true;
+    // 緯度経度への変換には座標系が要る
+    for (const v of ['geojson-wgs', 'kml', 'gpx']) document.querySelector(`input[name="expFmt"][value="${v}"]`).disabled = !S.epsg;
+    $('expNoCrs').hidden = !!S.epsg;
+    if (!S.epsg) document.querySelector('input[name="expFmt"][value="geojson-plane"]').checked = true;
+    $('dlgExport').returnValue = '';
+    $('dlgExport').showModal();
+  }
+  function doExport() {
+    const scope = document.querySelector('input[name="expScope"]:checked').value;
+    const fmtKey = document.querySelector('input[name="expFmt"]:checked').value;
+    const routes = exportRoutes(scope);
+    if (!routes.length) return;
+    const out = buildExport(fmtKey, routes, { sb: $('expSb').checked, drain: $('expDrain').checked });
+    const d = new Date(), pad = (v) => String(v).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+    const tag = scope === 'sel' ? routes[0].name.replace(/[\\/:*?"<>|（）() ]/g, '') : 'routes';
+    const suffix = fmtKey === 'geojson-plane' ? `_EPSG${S.epsg || 'unknown'}` : fmtKey === 'geojson-wgs' ? '_WGS84' : '';
+    download(out.text, `sagyodo-navi_${tag}${suffix}_${stamp}.${out.ext}`, out.mime);
+    toast(`${routes.length} 路線を ${out.ext.toUpperCase()} で出力しました。${DISCLAIMER}。`);
+  }
+
   /** 画面下のドック：選んだ路線の評価（左）と縦断面図（右） */
   function showRouteResult() {
     const box = $('resultBox');
@@ -2017,7 +2216,7 @@
       view.requestRender();
       return;
     }
-    const s = res.stats;
+    const s = res.stats, drains = drainsOf(r);
     const pct = (v) => (s.length ? ` <small>(${fmt(v / s.length * 100)}%)</small>` : '');
     // 評価の札：緑＝基準どおり、橙＝指針が認める範囲だが配慮が要る点、赤＝指針の上限・目安を超える点（要確認）。
     // いずれも図上の目安で、「通行不可」「失敗」の意味ではない（画面の「ⓘ 色の意味」と凡例に明記）
@@ -2032,7 +2231,8 @@
       ['傾斜30〜35°の通過', `${fmt(s.steep30)} m`],
       ['傾斜35°以上の通過', `${fmt(s.steep35)} m` + (s.steep35 >= MIN_LEN ? tag('ng', '構造物検討') : tag('ok', 'なし'))],
       ['想定切土高（最大）', `${fmt(s.maxCut, 1)} m` + (s.cutOver >= MIN_LEN ? tag('warn', `超過 ${fmt(s.cutOver)}m`) : tag('ok', 'OK'))],
-      ['沢筋・水みちの横断', `${s.crossings} 箇所` + (s.crossings > 0 ? tag('warn', '洗い越し等') : '')],
+      [`<span title="${escapeHtml(drainTip(drains))}">排水施設（推奨）</span>`, `<span title="${escapeHtml(drainTip(drains))}">横断溝 ${drains.counts.cross}・洗い越し ${drains.counts.ford}</span>` +
+        (drains.flat >= 40 ? tag('warn', `平坦 ${fmt(drains.flat)}m`) : '')],
       ['ヘアピンカーブ', `${s.hairpins} 箇所` + (s.hairpins > 0 ? tag('warn', '地盤を確認') : '')],
       ['スイッチバック', s.switchbacks ? `${s.switchbacks} 箇所` + tag('warn', '踊り場の地盤を確認') : '0 箇所'],
       ['急勾配とカーブの重なり', `${fmt(s.steepCurve)} m` + (s.steepCurve >= MIN_LEN ? tag('warn', '拡幅・減速') : tag('ok', 'なし'))],
@@ -2042,9 +2242,20 @@
       `<div class="result-head"><span class="big">${fmt(s.length)} m</span><span class="muted small">延長（斜距離 ${fmt(s.length3D)} m${s.sbSpur ? `・別に踊り場 ${fmt(s.sbSpur)} m` : ''}）</span>` +
       `<span class="info-dot" title="${escapeHtml(COLOR_NOTE)}">ⓘ 色の意味</span><span class="info-dot sub" title="${escapeHtml(note)}">ⓘ 算出方法</span></div>` +
       `<div class="stat-grid">${rows.map(([k, v]) => `<div class="st"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('')}</div>`;
-    chart.setData(res.profile, s);
+    chart.setData(res.profile, s, $('lyDrain').checked ? drains : null);
     $('profileEmpty').hidden = true;
     view.requestRender();
+  }
+
+  /** 「排水施設（推奨）」の内訳と考え方（評価表の吹き出し） */
+  function drainTip(plan) {
+    const by = plan.counts.by || {};
+    const T = E.DRAIN_TYPE, line = (t) => (by[t] ? `・${T[t]}：${by[t]} 箇所\n` : '');
+    return `地図・縦断面図の青い印の位置に、排水施設を置くことをおすすめします（図上の目安）。\n` +
+      line('ford') + line('curve') + line('sag') + line('junction') + line('end') + line('interval') +
+      `横断溝の間隔の目安：${plan.base} m（縦断勾配 5°未満は ${fmt(plan.base * 1.5)} m、標準超は ${fmt(plan.base * 0.7)} m）。土質は「表示・凡例」で切り替えられます。\n` +
+      (plan.flat >= 40 ? `縦断勾配 1°未満が 40m 以上続く平坦区間が計 ${fmt(plan.flat)} m あります。波形勾配にならず滞水しやすいので、路面の高さに緩い起伏を付けるか、側溝・横断溝を検討してください。\n` : '') +
+      '根拠：指針 第2-3（排水施設）・仕様書 第4条・第6条6。指針は間隔の数値を示していないため、間隔は本アプリの目安です。現地の土質・湧水・集水を確認して決めてください。';
   }
 
   /** 評価・縦断勾配の色の意味（「ⓘ 色の意味」） */
@@ -2113,6 +2324,13 @@
     ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyRoads', 'lyNetwork', 'lyAvoid', 'lyTarget', 'lyGuide', 'lyGrade',
       'opDem', 'opShade', 'opSlope', 'opStream', 'opRoads', 'opNetwork'].forEach((id) => $(id).addEventListener('input', () => view.requestRender()));
     $('btnFocus').onclick = toggleFocus;
+    // 排水施設（推奨）：表示と土質（線形は変わらないので、確かめずにすぐ描き直す。土質はブラウザに保存）
+    try { const v = localStorage.getItem(DRAIN_SOIL_KEY); if (v) $('selDrainSoil').value = v; } catch (e) { /* 保存不可 */ }
+    $('lyDrain').addEventListener('change', () => { renderRoutePanel(); view.requestRender(); });
+    $('selDrainSoil').onchange = (e) => {
+      try { localStorage.setItem(DRAIN_SOIL_KEY, e.target.value); } catch (er) { /* 保存不可 */ }
+      renderRoutePanel(); view.requestRender();
+    };
     $('selContour').onchange = () => loadContours().catch((e) => toast(e.message, true));
     $('selBase').onchange = (e) => {
       tiles.source = e.target.value || null;
@@ -2186,7 +2404,7 @@
     $('btnResetAll').onclick = () => {
       if (S.busy) return;
       if (!confirm('すべてのデータを消去して初期状態に戻しますか？\n読み込んだDEM・既設路網・エリア・路線・目安ライン・探索条件がすべて消え、起動直後の状態に戻ります（元に戻せません）。')) return;
-      try { localStorage.removeItem(PARAM_KEY); } catch (e) { /* 無視 */ }
+      try { localStorage.removeItem(PARAM_KEY); localStorage.removeItem(DRAIN_SOIL_KEY); } catch (e) { /* 無視 */ }
       location.reload();
     };
     $('btnGuideClear').onclick = clearGuides;
@@ -2207,6 +2425,8 @@
     $('routeGroups').onmouseover = (e) => { const li = e.target.closest('li[data-route]'); setHover(li ? +li.dataset.route : null, false); };
     $('routeGroups').onmouseleave = () => setHover(null, false);
     $('btnDeselect').onclick = deselect;
+    $('btnExport').onclick = openExport;
+    $('dlgExport').addEventListener('close', () => { if ($('dlgExport').returnValue === 'export') doExport(); });
     $('btnClear').onclick = () => {
       if (S.busy || !S.routes.length) return;
       const orphan = S.guides && !S.networks.length;   // 基線が既設路網なしなら、目安ラインも意味がなくなる
@@ -2268,8 +2488,8 @@
       $('btnProfileToggle').textContent = p.classList.contains('collapsed') ? '▴' : '▾';
     };
     document.addEventListener('keydown', (e) => {
-      // 文字を入力する欄ではキー操作を横取りしない（チェックボックス・ラジオ・スライダーは対象外）
-      if ($('dlgHelp').open || e.target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea')) return;
+      // 小窓（使い方・探索条件の変更・データ出力）を開いている間と、文字を入力する欄ではキー操作を横取りしない
+      if (document.querySelector('dialog[open]') || e.target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea')) return;
       const poly = S.draft && S.draft.type === 'polygon';
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo(); return; }
       if (e.key === 'Escape') { if (S.mode) setMode(null); else if (S.sel) deselect(); }
