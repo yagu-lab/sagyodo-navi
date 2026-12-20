@@ -144,6 +144,24 @@
         <details class="acc acc-panel" id="paramBox">
           <summary><span class="acc-ico">⚙</span><span class="acc-title">探索条件（指針準拠）</span></summary>
           <div class="acc-body">
+            <div class="sb-block">
+              <div class="sb-head">路線探索の方針 <small>選んだ方針で線形そのものが変わります</small></div>
+              <div class="seg" role="radiogroup" aria-label="路線探索の方針">
+                <label class="seg-opt" title="基本はカーブで線形を引き、急斜面で切土が大きくなる折り返しだけスイッチバックにします"><input type="radio" name="pSb" value="auto" checked><span><b>標準</b><small>自動切替</small></span></label>
+                <label class="seg-opt" title="スイッチバックを使わず、大回りしてでも緩やかな場所でカーブを切る線形を探します"><input type="radio" name="pSb" value="off"><span><b>緩斜面・<wbr>カーブ優先</b><small>切り返しなし</small></span></label>
+                <label class="seg-opt" title="急斜面での大きなカーブを避け、スイッチバックを積極的に使って土工量の少ない線形を探します"><input type="radio" name="pSb" value="only"><span><b>急斜面・<wbr>切り返し優先</b><small>土工量抑制</small></span></label>
+              </div>
+              <p class="sb-desc" id="sbDesc"></p>
+              <div class="param-grid sb-grid">
+                <span class="sb-sub sb-cond">スイッチバックへの切替条件（標準のとき）</span>
+                <label for="pSbSlope" class="sb-cond">地盤傾斜</label>
+                <div class="unit sb-cond"><input type="number" id="pSbSlope" min="20" max="35" step="1" value="30"> ° 以上</div>
+                <label for="pSbCut" class="sb-cond">カーブの切盛高</label>
+                <div class="unit sb-cond"><input type="number" id="pSbCut" min="0.5" max="2" step="0.1" value="1.5"> m 超</div>
+                <label for="pSbLanding" class="sb-land" title="スイッチバックで前進して入る、行き止まりの平らな区間（突っ込み）の長さ">踊り場（突っ込み）</label>
+                <div class="unit sb-land"><input type="number" id="pSbLanding" min="8" max="20" step="1" value="12"> m</div>
+              </div>
+            </div>
             <div class="param-grid">
               <label for="pWidth">幅員</label>
               <select id="pWidth">
@@ -167,24 +185,6 @@
                 <option value="normal" selected>標準</option>
                 <option value="strong">強</option>
               </select>
-            </div>
-            <div class="sb-block">
-              <div class="sb-head">急斜面の<wbr>折り返し方法</div>
-              <div class="seg" role="radiogroup" aria-label="急斜面の折り返し方法">
-                <label class="seg-opt" title="まずヘアピンカーブで検討し、急斜面・高い切土になる場所だけ自動でスイッチバックにします"><input type="radio" name="pSb" value="auto" checked><span><b>自動</b><small>おすすめ</small></span></label>
-                <label class="seg-opt" title="スイッチバックは使わず、折り返しはすべてヘアピンカーブにします"><input type="radio" name="pSb" value="off"><span><b>ヘアピン<wbr>のみ</b><small>切り返しなし</small></span></label>
-                <label class="seg-opt" title="ヘアピンカーブは使わず、折り返しはすべてスイッチバック（切り返し）にします"><input type="radio" name="pSb" value="only"><span><b>スイッチ<wbr>バックのみ</b><small>すべて切り返し</small></span></label>
-              </div>
-              <p class="sb-desc" id="sbDesc"></p>
-              <div class="param-grid sb-grid">
-                <span class="sb-sub sb-cond">切替の条件（自動のとき）</span>
-                <label for="pSbSlope" class="sb-cond">地盤傾斜</label>
-                <div class="unit sb-cond"><input type="number" id="pSbSlope" min="20" max="35" step="1" value="30"> ° 以上</div>
-                <label for="pSbCut" class="sb-cond">カーブの切盛高</label>
-                <div class="unit sb-cond"><input type="number" id="pSbCut" min="0.5" max="2" step="0.1" value="1.5"> m 超</div>
-                <label for="pSbLanding" class="sb-land" title="スイッチバックで前進して入る、行き止まりの平らな区間（突っ込み）の長さ">踊り場（突っ込み）</label>
-                <div class="unit sb-land"><input type="number" id="pSbLanding" min="8" max="20" step="1" value="12"> m</div>
-              </div>
             </div>
             <p class="note">標準値は「森林作業道作設指針」「同 作設仕様書」に基づきます（縦断勾配 概ね10°以下・やむを得ない短区間は14°程度、作設箇所は傾斜35°未満、切土高 1.5m程度以内 等）。土質が悪い場所（マサ土・火山灰土 等）では勾配をより緩く設定してください。</p>
             <button id="btnResetParams" class="btn btn-small btn-ghost">初期値に戻す</button>
@@ -357,7 +357,7 @@
         <li><b>ルートを探索</b>：指針の基準（縦断勾配・地盤傾斜・切土高・沢筋・カーブ）を満たすよう自動で線形案を作ります。</li>
         <li><b>支線を追加</b>：「＋ 支線を追加」を押し、幹線などの上の分岐させたい場所をクリック、続けて支線の終点をクリックします。</li>
         <li><b>評価を確認</b>：評価表と画面下の縦断面図で、勾配の超過やヘアピン、沢の横断箇所などを確認します。</li>
-        <li><b>スイッチバック</b>：急斜面などでヘアピンカーブが指針の基準に合わない場所では、自動で「スイッチバック（切り返し）」に切り替わります。地図では紫の「SB」マークと、行き止まりの踊り場（紫の太線）で表示されます。「探索条件」の「急斜面の折り返し方法」で「自動」「ヘアピンのみ」「スイッチバックのみ」を選べます。</li>
+        <li><b>スイッチバック</b>：急斜面などでヘアピンカーブが指針の基準に合わない場所では、自動で「スイッチバック（切り返し）」に切り替わります。地図では紫の「SB」マークと、行き止まりの踊り場（紫の太線）で表示されます。「探索条件」の「路線探索の方針」で「標準（自動切替）」「緩斜面・カーブ優先」「急斜面・切り返し優先」を選べます。方針によって、折り返し方だけでなく道が通る場所そのものが変わります。</li>
       </ol>
       <h3>地図の操作</h3>
       <ul class="help-list">

@@ -131,8 +131,9 @@ button, select, input { font: inherit; color: inherit; }
 .param-grid > select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 
 /* 探索条件：急斜面の折り返し方法 */
-.sb-block { margin-top: 12px; padding: 10px 10px 11px; border: 1px solid var(--line); border-radius: 8px; background: #fafcfb; }
+.sb-block { margin-bottom: 12px; padding: 10px 10px 11px; border: 1px solid var(--line); border-radius: 8px; background: #fafcfb; }
 .sb-head { font-size: 12.5px; font-weight: 700; color: var(--ink-2); margin-bottom: 7px; }
+.sb-head small { display: block; margin-top: 1px; font-size: 10.5px; font-weight: 400; color: var(--muted); }
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid #c9d4cd; border-radius: 8px; overflow: hidden; background: #fff; }
 .seg-opt { position: relative; cursor: pointer; display: flex; }
 .seg-opt + .seg-opt { border-left: 1px solid #c9d4cd; }

@@ -511,7 +511,7 @@
     water: 'normal',     // 沢筋回避 'weak' | 'normal' | 'strong'
     cutMax: 1.5,         // 切土高の目安 m 指針 第2-4(1)
     cutSlope: 0.6,       // 切土のり勾配（6分）
-    sbMode: 'auto',      // 折り返し方法: auto=基準外のヘアピンはスイッチバックへ / off=ヘアピンのみ / only=すべてスイッチバック
+    sbMode: 'auto',      // 路線探索の方針: auto=標準（基準外のヘアピンはスイッチバックへ） / off=緩斜面・カーブ優先 / only=急斜面・切り返し優先（POLICY 参照）
     sbSlope: 30,         // この地盤傾斜（度）以上の折り返しはカーブをやめスイッチバックへ
     sbCut: 1.5,          // ヘアピンの切盛高がこれ（m）を超える折り返しはスイッチバックへ
     sbLanding: 12,       // 踊り場（突っ込み）の長さ m
@@ -539,6 +539,18 @@
   const SB_MAX_SLOPE = 40;      // これ以上の地盤傾斜には踊り場を置かない
   const SB_COST = 80;           // スイッチバック1箇所の基本付加コスト（m 相当。切り返し操作の手間）。良いカーブよりやや不利
   const BAD_HAIRPIN_COST = 80;  // 基準を外れたカーブ（スイッチバックへ切り替えるべきもの）を次善で使うときの付加コスト
+  /**
+   * 路線探索の方針（sbMode）ごとの重み。折り返しの種類だけでなく、どの地形を好むか（＝線形そのもの）を変える。
+   *  auto（標準）     : 基準どおり。基準外のヘアピンだけスイッチバックへ
+   *  off （緩斜面・カーブ優先）: スイッチバックなし。急傾斜地を強く嫌い、大回りしてでも緩い所でカーブを切る
+   *  only（急斜面・切り返し優先）: 折り返しは切り返しを優先（踊り場が置けない所だけヘアピン）。切土を重く見て、土工量の少ない線形にする
+   *   slopeW: 地盤傾斜コストの倍率 / cutW: 切土高超過コストの倍率 / sbCost: スイッチバック1箇所の付加 / hairSite: ヘアピン地盤係数の強さ
+   */
+  const POLICY = {
+    auto: { slopeW: 1.0, cutW: 1.0, sbCost: SB_COST, hairSite: 3 },
+    off: { slopeW: 2.0, cutW: 1.0, sbCost: SB_COST, hairSite: 6 },
+    only: { slopeW: 1.0, cutW: 1.6, sbCost: 40, hairSite: 3 },
+  };
 
   function mergeParams(p) {
     const P = Object.assign({}, DEFAULT_PARAMS, p || {});
@@ -661,7 +673,7 @@
         const q = r * w + c, p = (j0 + r * k) * A.w + (i0 + c * k);
         const zz = A.z[p];
         z[q] = zz; gx[q] = A.gx[p]; gy[q] = A.gy[p]; slope[q] = A.slope[p];
-        base[q] = zz !== zz ? Infinity : slopeCost(A.slope[p], P) + wv * A.stream[p] + wn * A.near[p];
+        base[q] = zz !== zz ? Infinity : POLICY[P.sbMode].slopeW * slopeCost(A.slope[p], P) + wv * A.stream[p] + wn * A.near[p];
       }
     }
     const res = A.res * k;
@@ -783,7 +795,8 @@
     const closed = new Uint8Array(NS);
     const heap = new Heap(1 << 18);
     const tanMax = Math.tan(P.gradeMax * RAD);
-    // 「スイッチバックのみ」では、通常の前進を緩いカーブ（1区間 22.5° まで）に限り、急な折り返しはすべて切り返しで行う
+    const pol = POLICY[P.sbMode];
+    // 「急斜面・切り返し優先」では、通常の前進を緩いカーブ（1区間 22.5° まで）に限り、急な折り返しは切り返しで行う（踊り場が置けない所だけヘアピン）
     const maxDk = P.sbMode === 'only' ? 1 : Math.max(1, Math.floor((R * res / P.minRadius) / (2 * Math.PI / ND) + 1e-6));
     const gc = goalQ % w, gr = (goalQ / w) | 0, gz = z[goalQ];
     const heur = (c, r, zz) => Math.max(Math.hypot(c - gc, r - gr) * res, Math.abs(zz - gz) / tanMax);
@@ -885,7 +898,7 @@
           Math.abs(-gx[mid] * pr.uy + gy[mid] * pr.ux),
           Math.abs(-gx[q2] * pr.uy + gy[q2] * pr.ux));
         const hc = cutHeight(cross, P);
-        const cutPen = hc > P.cutMax ? Math.min(40, 2.5 * (hc - P.cutMax) / 0.5) : 0;
+        const cutPen = hc > P.cutMax ? pol.cutW * Math.min(40, 2.5 * (hc - P.cutMax) / 0.5) : 0;
         let cost = L * (1 + sum / pr.n + gradeCost(t, P) + cutPen);
         if (d !== 0) {
           const ad = d < 0 ? -d : d;
@@ -900,13 +913,13 @@
       //  ヘアピン一式を左右それぞれ試し、指針の基準に照らして「良いカーブ」なら採用。
       //  良くない（円弧部の平均地盤傾斜 ≥ sbSlope、または平均切盛高 > sbCut）か作れない場合は、
       //  スイッチバックが作れればそちらに切り替える（作れなければ、基準内のヘアピンを次善として残す）。
-      //  sbMode: off=ヘアピンのみ（常に「良い」扱い） / only=ヘアピンは使わずスイッチバックだけで折り返す。
+      //  sbMode: off=ヘアピンのみ（常に「良い」扱い） / only=ヘアピンは常に「次善」扱い（踊り場が置けない所だけ使う）。
       if (bq < SB_MAX_SLOPE) {
         const k2 = (k + ND / 2) % ND;
         let land;   // 踊り場は左右共通。必要になったときに一度だけ探す
         for (let side = 0; side < 2; side++) {
           let hairMove = null, hairGood = false;
-          if (bq < HAIRPIN_MAX_SLOPE && P.sbMode !== 'only') {
+          if (bq < HAIRPIN_MAX_SLOPE) {
             const hp = hair[k * 2 + side];
             const c2 = c + hp.dc, r2 = r + hp.dr;
             if (c2 >= 0 && r2 >= 0 && c2 < w && r2 < h) {
@@ -928,10 +941,10 @@
                   }
                 }
                 if (ok && bMax < HAIRPIN_MAX_SLOPE) {
-                  const siteF = 1 + 3 * clamp((bMax - 15) / 15, 0, 1);
+                  const siteF = 1 + pol.hairSite * clamp((bMax - 15) / 15, 0, 1);   // 緩い地盤ほど有利（チェックリスト(2)-⑥）
                   hairMove = { s2: q2 * ND + k2, c2, r2, z2, cost: hp.len * (1 + sum / hp.n + gradeCost(t, P) + dev / hp.n) + HAIRPIN_COST * siteF };
                   // 判定は円弧部の平均（0.5m DEM の局所ノイズで1セルだけ急な所に振り回されないように）
-                  hairGood = P.sbMode === 'off' || (aSlope / aN < P.sbSlope && aDev / aN <= P.sbCut);
+                  hairGood = P.sbMode === 'off' || (P.sbMode === 'auto' && aSlope / aN < P.sbSlope && aDev / aN <= P.sbCut);
                 }
               }
             }
@@ -963,8 +976,8 @@
               if (!ok) continue;
               const cross = Math.abs(-gx[q2] * sp.vy + gy[q2] * sp.vx);
               const hc = cutHeight(cross, P);
-              const cutPen = hc > P.cutMax ? Math.min(40, 2.5 * (hc - P.cutMax) / 0.5) : 0;
-              const cost = SB_LEG * (1 + gsum / G.n + gradeCost(t, P) + cutPen) + land.L.Ls * (1 + land.sum + land.dev) + SB_COST;
+              const cutPen = hc > P.cutMax ? pol.cutW * Math.min(40, 2.5 * (hc - P.cutMax) / 0.5) : 0;
+              const cost = SB_LEG * (1 + gsum / G.n + gradeCost(t, P) + cutPen) + land.L.Ls * (1 + land.sum + land.dev) + pol.sbCost;
               relax(s2, gs + cost, k, type, c2, r2, z2);
               sbUsed = true;
             }
@@ -1210,7 +1223,7 @@
       maxGrade, avgGrade: total ? sumAbsGrade / total : 0,
       over10, over14, steep30, steep35, maxCut, cutOver, maxDev,
       crossings, hairpins, steepCurve,
-      switchbacks: SBL.length, sbSpur: SBL.reduce((t, b) => t + b.len, 0),
+      switchbacks: SBL.length, sbSpur: SBL.reduce((t, b) => t + b.len, 0), sbMode: P.sbMode,
       gradeStd: P.gradeStd, gradeMax: P.gradeMax, cutMax: P.cutMax, width: P.width,
     };
     return {

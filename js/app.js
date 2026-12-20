@@ -1144,11 +1144,12 @@
     $('pSbSlope').value = P.sbSlope; $('pSbCut').value = P.sbCut; $('pSbLanding').value = P.sbLanding;
     syncSbParams();
   }
+  const MODE_LABEL = { auto: '標準（自動切替）', off: '緩斜面・カーブ優先', only: '急斜面・切り返し優先' };
   function sbModeValue() { const el = document.querySelector('input[name="pSb"]:checked'); return el ? el.value : null; }
   const SB_DESC = {
-    auto: 'まず<b>ヘアピンカーブ</b>で折り返し、下の条件に当てはまる急斜面・高い切土の場所だけ、自動で<b>スイッチバック</b>にします。迷ったらこれを選んでください。',
-    off: 'スイッチバックは使わず、折り返しはすべて<b>ヘアピンカーブ</b>にします。ヘアピンを造れない急斜面は迂回するため、道が長くなったり、ルートが見つからなかったりすることがあります。',
-    only: '折り返しはすべて<b>スイッチバック</b>（踊り場で切り返し）にします。潰れ地・土工は減りますが、毎回<b>車両の後進</b>が必要です。半径13m程度以上の緩いカーブは通常どおり使います。',
+    auto: '基本は<b>カーブ</b>で線形を引き、下の条件に当てはまる急斜面・高い切土の折り返しだけ<b>スイッチバック</b>にして探索します。迷ったらこれを選んでください。',
+    off: 'スイッチバックを使わず、<b>大回りしてでも緩やかな場所</b>でカーブを切る線形を探します。急な斜面を強く避けるため、道は長くなりがちで、ルートが見つからない場合もあります。',
+    only: '急斜面での大きなカーブを避け、<b>スイッチバックを積極的に</b>使って<b>切土の少ない</b>線形を探します。切り返しのたびに車両の後進が必要です（踊り場を造れない所だけヘアピンにします）。',
   };
   /** 選んだ折り返し方法の説明を出し、関係のない設定欄を淡色・入力不可にする */
   function syncSbParams() {
@@ -1285,7 +1286,7 @@
     box.innerHTML = head +
       `<div class="result-head"><span class="big">${fmt(s.length)} m</span><span class="muted small">${escapeHtml(r.name)} の延長（斜距離 ${fmt(s.length3D)} m${s.sbSpur ? `、別に踊り場 ${fmt(s.sbSpur)} m` : ''}）</span></div>` +
       `<div class="stat-grid">${rows.map(([k, v]) => `<div>${k}</div><div class="v">${v}</div>`).join('')}</div>` +
-      `<p class="note">縦断勾配は地盤高を路線に沿って約15mで均した「路面高の目安」から算出しています。想定切土高は幅員 ${fmt(s.width, 1)} m・片切片盛・切土のり勾配6分での概算です。探索格子 ${fmt(res.gridRes, 1)} m。</p>`;
+      `<p class="note">縦断勾配は地盤高を路線に沿って約15mで均した「路面高の目安」から算出しています。想定切土高は幅員 ${fmt(s.width, 1)} m・片切片盛・切土のり勾配6分での概算です。探索格子 ${fmt(res.gridRes, 1)} m。探索方針：${MODE_LABEL[s.sbMode] || '標準（自動切替）'}。</p>`;
     chart.setData(res.profile, s);
     $('profileEmpty').hidden = true;
     view.requestRender();
