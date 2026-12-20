@@ -26,7 +26,7 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.0.10.1</span>
+        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.0.11.0</span>
       </div>
     </div>
     <div class="top-actions">
@@ -156,7 +156,7 @@
               <ol id="pointList" class="point-list"></ol>
               <div class="search-row">
                 <button id="btnRoute" class="btn btn-primary" disabled>ルートを探索</button>
-                <label class="chk auto-chk" title="オンの間は、点を置いたり動かしたり、探索条件を変えたりすると、すぐに自動で探索します"><input type="checkbox" id="chkAuto" checked><span>自動で探索<small>点の配置・移動ですぐ探索</small></span></label>
+                <label class="chk auto-chk" title="オンの間は、点を置いたり動かしたりすると、すぐに自動で探索します（探索条件を変えたときは、探索し直すかを確認します）"><input type="checkbox" id="chkAuto" checked><span>自動で探索<small>点の配置・移動ですぐ探索</small></span></label>
               </div>
             </div>
           </div>
@@ -212,6 +212,7 @@
               </div>
               <p class="sb-desc" id="sbDesc"></p>
               <button id="btnRerunAll" class="btn btn-small btn-block rerun-btn" disabled title="今の探索条件（方針・勾配など）で、すべての路線を探索し直します">↻ この条件ですべての路線を再探索</button>
+              <p class="rerun-note" id="rerunNote" hidden>探索条件が変わっています。今の路線は前の条件のままです。押すと新しい条件で探索し直します。</p>
               <div class="param-grid sb-grid">
                 <span class="sb-sub sb-cond">スイッチバックへの切替条件（標準のとき）</span>
                 <label for="pSbSlope" class="sb-cond">地盤傾斜</label>
@@ -419,6 +420,18 @@
     <div class="disclaimer">⚠ 本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと</div>
   </footer>
 
+  <dialog id="dlgParam" class="dialog dialog-sm">
+    <form method="dialog">
+      <h2>探索条件を変更しました</h2>
+      <p>今の路線（<b id="dlgParamN"></b> 本）を、新しい条件で探索し直しますか？</p>
+      <p class="muted small">探索し直すと、地図の路線の線形が変わります（「↶ 元に戻す」で取り消せます）。<br>「条件だけ変える」を選ぶと、路線はそのままで、あとから「この条件ですべての路線を再探索」で反映できます。</p>
+      <div class="dlg-btns">
+        <button value="revert" class="btn" autofocus>元の条件に戻す</button>
+        <button value="later" class="btn">条件だけ変える</button>
+        <button value="rerun" class="btn btn-primary">再探索する</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="dlgHelp" class="dialog">
     <form method="dialog">
       <h2>作業道NAVI の使い方</h2>

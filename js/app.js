@@ -1560,6 +1560,7 @@
     $('btnDeselect').disabled = !sel;
     $('btnClear').disabled = !S.routes.length || S.busy;
     $('btnRerunAll').disabled = !S.routes.some((r) => r.pts.start && r.pts.goal) || S.busy;
+    renderRerunNote();
     renderPointList();
     showRouteResult();
   }
@@ -1587,6 +1588,28 @@
     if ($('chkAuto').checked && r.pts.start && r.pts.goal) requestRoutes([r.id]);
   }
   /** 起点・終点のそろった路線（ids 省略時はすべて）を探索し直す */
+  /** すべての路線を今の探索条件で探索し直す（路線の線形が今の条件にそろう） */
+  function rerunAllNow() {
+    S.paramsUsed = JSON.stringify(readParams());
+    rerunRoutes();
+    renderRerunNote();
+  }
+  /** 条件を変えたのに路線をまだ探索し直していないとき、再探索ボタンを目立たせて知らせる */
+  function renderRerunNote() {
+    const dirty = !!S.paramsUsed && S.paramsUsed !== S.paramsSet && S.routes.some((r) => r.result || r.fail);
+    $('btnRerunAll').classList.toggle('btn-primary', dirty);
+    $('rerunNote').hidden = !dirty;
+  }
+  /** 探索条件を変えたときの確認の小窓。'rerun' / 'later' / それ以外（元に戻す） */
+  function askParamRerun(n) {
+    return new Promise((res) => {
+      const d = $('dlgParam');
+      $('dlgParamN').textContent = n;
+      d.returnValue = '';
+      d.addEventListener('close', () => res(d.returnValue), { once: true });
+      d.showModal();
+    });
+  }
   function rerunRoutes(filter = () => true) {
     const ids = S.routes.filter((r) => r.pts.start && r.pts.goal && filter(r)).map((r) => r.id);
     if (ids.length) requestRoutes(ids);
@@ -2043,7 +2066,7 @@
     $('routeGroups').onmouseover = (e) => { const li = e.target.closest('li[data-route]'); setHover(li ? +li.dataset.route : null, false); };
     $('routeGroups').onmouseleave = () => setHover(null, false);
     $('btnDeselect').onclick = deselect;
-    $('btnRerunAll').onclick = () => { if (S.busy) return; remember('すべての路線を再探索'); rerunRoutes(); };
+    $('btnRerunAll').onclick = () => { if (S.busy) return; remember('すべての路線を再探索'); rerunAllNow(); };
     $('btnClear').onclick = () => {
       if (S.busy || !S.routes.length) return;
       const orphan = S.guides && !S.networks.length;   // 基線が既設路網なしなら、目安ラインも意味がなくなる
@@ -2060,20 +2083,39 @@
     const saveParams = () => { try { localStorage.setItem(PARAM_KEY, JSON.stringify(readParams())); } catch (e) { /* 保存不可 */ } };
     const paramInputs = ['pWidth', 'pGradeStd', 'pGradeMax', 'pRadius', 'pSteep', 'pWater', 'pCrossNet', 'pSbSlope', 'pSbCut', 'pSbLanding'].map($)
       .concat([...document.querySelectorAll('input[name="pSb"]')]);
-    paramInputs.forEach((el) => el.addEventListener('change', () => {
+    /**
+     * 探索条件の変更：路線があるときは、すぐには探索し直さず、小窓で確かめる（誤操作で路線が変わらないように）。
+     *  再探索する … すべての路線を新しい条件で探索し直す（「元に戻す」で取り消せる）
+     *  条件だけ変える … 路線はそのまま。「この条件ですべての路線を再探索」を押すまで反映しない
+     *  元の条件に戻す（Esc も同じ） … 変更を取り消す
+     */
+    const onParamChange = async () => {
       syncSbParams();
-      saveParams();
-      if (!S.routes.some((r) => r.result || r.fail)) return;
-      if ($('chkAuto').checked) { rerunRoutes(); toast('探索条件を変更したため、すべての路線を探索し直します。'); }
-      else toast('探索条件を変更しました。「この条件ですべての路線を再探索」で、新しい条件の線形に更新できます。');
-    }));
-    $('btnResetParams').onclick = () => { writeParams(E.DEFAULT_PARAMS); saveParams(); };
+      const now = JSON.stringify(readParams());
+      if (now === S.paramsSet) return;
+      const n = S.routes.filter((r) => r.pts.start && r.pts.goal).length;
+      if (!n || !S.routes.some((r) => r.result || r.fail)) { S.paramsSet = S.paramsUsed = now; saveParams(); return; }
+      const ans = await askParamRerun(n);
+      if (ans === 'rerun' || ans === 'later') {
+        S.paramsSet = now;
+        saveParams();
+        if (ans === 'rerun') { remember('探索条件の変更と再探索'); rerunAllNow(); }
+        else { renderRerunNote(); toast('探索条件だけを変更しました。路線はそのままです。「この条件ですべての路線を再探索」で反映できます。'); }
+      } else {
+        writeParams(JSON.parse(S.paramsSet));
+        syncSbParams();
+        toast('探索条件を元に戻しました。路線は変わっていません。');
+      }
+    };
+    paramInputs.forEach((el) => el.addEventListener('change', onParamChange));
+    $('btnResetParams').onclick = () => { writeParams(E.DEFAULT_PARAMS); onParamChange(); };
     try {
       const saved = JSON.parse(localStorage.getItem(PARAM_KEY));
       if (saved && saved.sbMode == null && saved.sbAllow === false) saved.sbMode = 'off';   // v0.4.0 の保存値「ヘアピンカーブのみ」を引き継ぐ
       if (saved) writeParams(Object.assign({}, E.DEFAULT_PARAMS, saved));
     } catch (e) { /* 無視 */ }
     syncSbParams();
+    S.paramsSet = S.paramsUsed = JSON.stringify(readParams());
 
     $('zoomIn').onclick = () => view.zoomAt(view.w / 2, view.h / 2, 1.5);
     $('zoomOut').onclick = () => view.zoomAt(view.w / 2, view.h / 2, 1 / 1.5);
