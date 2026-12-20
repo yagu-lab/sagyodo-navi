@@ -192,12 +192,14 @@ button, select, input { font: inherit; color: inherit; }
 .map-tools { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px; }
 .map-btn { width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--line); background: #fff; box-shadow: var(--shadow); cursor: pointer; font-size: 17px; font-weight: 700; color: var(--ink); }
 .map-btn:hover { background: var(--forest-3); }
-.map-credit { position: absolute; left: 12px; bottom: 44px; max-width: 340px; background: rgba(255,255,255,.72); padding: 3px 7px; border-radius: 5px; font-size: 10px; line-height: 1.5; color: #333; pointer-events: none; }
-.map-credit a { pointer-events: auto; }   /* 出典は表示だけ（地図のクリックを妨げない）。リンクだけ押せる */
-.map-credit a, .info-credit a, .help-credit a { color: inherit; }
-.info-credit { margin-top: 8px; padding: 6px 8px; background: #f4f6f2; border-radius: 6px; font-size: 11px; line-height: 1.55; color: #444; }
+/* 地図の下端：縮尺と出典を同じ高さ・同じ見た目で横に並べる（地図のクリックは下へ通す。出典のリンクだけ押せる） */
+.map-foot { position: absolute; left: 12px; bottom: 12px; display: flex; align-items: stretch; gap: 6px; pointer-events: none; }
+.map-credit { display: flex; flex-direction: column; justify-content: center; background: rgba(255,255,255,.85); padding: 3px 10px; border-radius: 6px; box-shadow: var(--shadow); font-size: 10.5px; line-height: 1.45; color: var(--muted); white-space: nowrap; }
+.map-credit[hidden] { display: none; }
+.map-credit a { color: inherit; pointer-events: auto; text-underline-offset: 2px; }
+.info-table a, .help-credit a { color: inherit; }
 .help-credit { font-size: 12.5px; line-height: 1.6; padding: 8px 10px; background: #f4f6f2; border-radius: 8px; }
-.scale-bar { position: absolute; left: 12px; bottom: 12px; background: rgba(255,255,255,.85); padding: 3px 8px 4px; border-radius: 6px; font-size: 11px; box-shadow: var(--shadow); }
+.scale-bar { background: rgba(255,255,255,.85); padding: 3px 8px 4px; border-radius: 6px; font-size: 11px; box-shadow: var(--shadow); }
 .scale-line { height: 6px; border: 2px solid var(--ink); border-top: none; margin-bottom: 2px; }
 .attribution { position: absolute; right: 8px; bottom: 6px; font-size: 11px; background: rgba(255,255,255,.85); padding: 2px 6px; border-radius: 4px; }
 .attribution a { color: var(--ink-2); }

@@ -26,7 +26,7 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.0.12.0</span>
+        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.0.12.1</span>
       </div>
     </div>
     <div class="top-actions">
@@ -349,8 +349,11 @@
           </div>
         </div>
 
-        <div id="mapCredit" class="map-credit" hidden></div>
-        <div id="scaleBar" class="scale-bar"><div class="scale-line"></div><span></span></div>
+        <!-- 地図の下端：縮尺と、サンプル表示中の出典を1列に並べる -->
+        <div class="map-foot" id="mapFoot">
+          <div id="scaleBar" class="scale-bar"><div class="scale-line"></div><span></span></div>
+          <div id="mapCredit" class="map-credit" hidden></div>
+        </div>
         <div id="attribution" class="attribution" hidden>背景：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a></div>
 
         <!-- エリア描画中の操作バー -->

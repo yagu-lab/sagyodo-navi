@@ -32,11 +32,13 @@
     toWorld(sx, sy) { return [(sx - this.w / 2) / this.scale + this.cx, this.cy - (sy - this.h / 2) / this.scale]; }
 
     /** 範囲全体を表示。right は右側に重なるパネル等の幅（その分を避けて収める） */
-    fit(x0, y0, x1, y1, pad = 30, right = 0) {
+    /** 範囲全体を表示。right：右にかぶるパネルの幅、bottom：下端にかぶる部品（縮尺・出典）の高さ */
+    fit(x0, y0, x1, y1, pad = 30, right = 0, bottom = 0) {
       const bw = Math.abs(x1 - x0) || 1, bh = Math.abs(y1 - y0) || 1;
       if (this.w - right < this.w * 0.5) right = 0; // 画面が狭いときはパネルを無視
-      this.scale = Math.min((this.w - right - 2 * pad) / bw, (this.h - 2 * pad) / bh);
-      this.cx = (x0 + x1) / 2 + right / 2 / this.scale; this.cy = (y0 + y1) / 2;
+      if (this.h - bottom < this.h * 0.7) bottom = 0;
+      this.scale = Math.min((this.w - right - 2 * pad) / bw, (this.h - bottom - 2 * pad) / bh);
+      this.cx = (x0 + x1) / 2 + right / 2 / this.scale; this.cy = (y0 + y1) / 2 - bottom / 2 / this.scale;
       this._changed();
     }
     zoomAt(sx, sy, factor) {

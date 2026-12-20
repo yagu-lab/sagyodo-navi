@@ -851,7 +851,9 @@
     const m = S.meta;
     if (!m) return;
     const lp = $('layerPanel');
-    view.fit(m.x0, m.y0, m.x1, m.y1, 30, lp.classList.contains('collapsed') ? 0 : lp.offsetWidth + 12);
+    showCredit();
+    // 下端の縮尺・出典（高さ＋余白）には地形がかからないようにする
+    view.fit(m.x0, m.y0, m.x1, m.y1, 30, lp.classList.contains('collapsed') ? 0 : lp.offsetWidth + 12, Math.max(0, $('mapFoot').offsetHeight + 12 - 30 + 8));
   }
   async function loadContours() {
     if (!S.meta) return;
@@ -883,13 +885,18 @@
     toast('DEMデータを削除しました。');
   }
 
-  /** サンプルDEMの出典（CC BY 4.0 の表示。地図の左下・DEMデータ欄・使い方に出す） */
-  const SAMPLE_CREDIT = 'このサンプルは、以下の著作物を改変して利用しています。<br>兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県' +
-    '（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）';
+  /** サンプルDEMの出典（CC BY 4.0 の表示。地図の下端に出す。DEMデータ欄は「出典」の行、使い方にも記載） */
+  const SAMPLE_CREDIT = '<span>このサンプルは、以下の著作物を改変して利用しています。</span><span>兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県' +
+    '（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）</span>';
+  /** 地図の下端（縮尺の右）の出典：サンプルを表示している間だけ */
+  function showCredit() {
+    const c = $('mapCredit'), on = !!(S.meta && S.meta.sample === 'real');
+    c.hidden = !on;
+    if (on && !c.innerHTML) c.innerHTML = SAMPLE_CREDIT;
+  }
   function renderDemInfo() {
     const m = S.meta;
-    $('mapCredit').hidden = !(m && m.sample === 'real');
-    $('mapCredit').innerHTML = SAMPLE_CREDIT;
+    showCredit();
     if (!m) {
       $('demInfo').className = 'muted small';
       $('demInfo').innerHTML = 'まだ読み込まれていません。上の「DEMデータを開く」から GeoTIFF（.tif）を選ぶか、地図エリアにファイルをドラッグしてください。';
@@ -903,9 +910,9 @@
       ['標高', `${fmt(m.zmin, 1)} 〜 ${fmt(m.zmax, 1)} m`],
       ['解析格子', `${fmt(m.analysisRes, 2)} m（平滑化して勾配・水系を解析）`],
     ];
+    if (m.sample === 'real') rows.push(['出典', '兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）を改変して利用']);
     let html = '<table class="info-table">' + rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('') + '</table>';
-    if (m.sample === 'real') html += `<div class="info-credit">${SAMPLE_CREDIT}</div>`;
-    else if (m.sample) html += '<div class="info-warn">サンプルDEMを取得できなかったため（オフラインなど）、架空の地形で表示しています。</div>';
+    if (m.sample === 'synthetic') html += '<div class="info-warn">サンプルDEMを取得できなかったため（オフラインなど）、架空の地形で表示しています。</div>';
     if (m.decimated > 1) html += `<div class="info-warn">データが大きいため、${m.decimated} セルごとに間引いて読み込みました（${fmt(m.res, 2)} m メッシュ相当）。範囲を絞ると元の精度で解析できます。</div>`;
     if (!S.epsg) html += '<div class="info-warn">座標系を自動認識できませんでした。画面上部の「座標系」で、データの平面直角座標系（系番号）を選んでください。ルート探索は座標系を選ばなくても使えます。</div>';
     $('demInfo').className = 'small';
