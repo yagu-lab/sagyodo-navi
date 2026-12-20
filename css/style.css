@@ -20,7 +20,7 @@
   --radius: 10px;
   --shadow: 0 2px 10px rgba(20, 40, 30, .12);
   --sidebar-w: 330px;
-  --profile-h: 252px;
+  --profile-h: 260px;
   --eval-w: 540px;
   --c-main: #1f2328; --c-branch: #1c64d6; --c-auto: #7b3fe4;
   font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
@@ -157,7 +157,7 @@ button, select, input { font: inherit; color: inherit; }
 
 /* 評価（画面下のドック左側。項目を2列に並べる） */
 .stat-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; font-size: 12px; }
-.stat-grid .st { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 3px 0; border-bottom: 1px solid #eef1ef; min-width: 0; }
+.stat-grid .st { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 2.5px 0; border-bottom: 1px solid #eef1ef; min-width: 0; }
 .stat-grid .k { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat-grid .v { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stat-grid .tag { margin-left: 4px; }
@@ -220,7 +220,7 @@ button, select, input { font: inherit; color: inherit; }
 .dock-route .rsw { width: 16px; height: 5px; border-radius: 3px; flex: none; }
 .pl-title { font-weight: 700; color: var(--forest); }
 .dock-body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--eval-w) minmax(0, 1fr); }
-.eval-pane { overflow-y: auto; padding: 8px 14px 8px 12px; border-right: 1px solid var(--line); }
+.eval-pane { overflow-y: auto; overflow-x: hidden; padding: 8px 14px 8px 12px; border-right: 1px solid var(--line); }
 .eval-pane.muted { display: grid; place-items: center; text-align: center; line-height: 1.6; }
 .eval-pane .result-msg { margin: 0; }
 .profile-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -328,33 +328,39 @@ button, select, input { font: inherit; color: inherit; }
 .ln-main { background: var(--c-main); height: 5px; }
 .ln-branch { background: var(--c-branch); height: 4px; }
 .ln-auto { background: var(--c-auto); height: 4px; }
-.legend-kinds { grid-template-columns: 1fr 1fr 1.3fr !important; margin-bottom: 6px; }
+.legend-kinds { grid-template-columns: auto auto auto !important; justify-content: space-between; margin-bottom: 6px; }
+.legend-kinds .chk { gap: 4px; }
+.legend-kinds .ln { flex: none; }
 .legend-grade { border: 1px solid #e6ece8; border-radius: 7px; padding: 5px 7px; margin-bottom: 6px; background: #fbfcfb; }
 .legend-grade .legend-col { grid-template-columns: 1fr 1.2fr 1fr; margin-top: 3px; }
 .legend-grade .lg-chk { display: flex; align-items: center; flex-wrap: wrap; }
 
 /* ---------- 地図：表示・凡例パネル（右上に常時表示） ---------- */
 .layer-panel {
-  position: absolute; top: 12px; right: 12px; z-index: 3; width: 268px; max-height: calc(100% - 60px);
-  display: flex; flex-direction: column; background: rgba(255,255,255,.96); border: 1px solid var(--line);
-  border-radius: 12px; box-shadow: var(--shadow); font-size: 12.5px; overflow: hidden;
+  /* 地図の右端に上下いっぱいで収まるサイドパネル（左パネルと対になる）。たたむと右上の小さな見出しだけになる */
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 3; width: 286px;
+  display: flex; flex-direction: column; background: #fff; border-left: 1px solid var(--line);
+  box-shadow: -2px 0 10px rgba(20, 40, 30, .07); font-size: 12.5px; overflow: hidden;
+}
+.layer-panel.collapsed {
+  top: 12px; right: 12px; bottom: auto; width: auto; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
 }
 .lp-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: none;
-  background: transparent; font-weight: 700; color: var(--forest); cursor: pointer; font-size: 13px; flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px; height: 44px; border: none;
+  background: #f8faf9; border-bottom: 1px solid var(--line); font-weight: 700; color: var(--forest); cursor: pointer; font-size: 13px; flex: none;
 }
 .lp-head:hover { background: #f3f7f4; }
 .lp-caret { color: var(--muted); }
-.layer-panel.collapsed { width: auto; }
+.layer-panel.collapsed .lp-head { height: 38px; border-bottom: none; background: #fff; }
 .layer-panel.collapsed .lp-body { display: none; }
-.lp-body { overflow-y: auto; padding: 0 12px 8px; border-top: 1px solid #eef1ef; }
+.lp-body { overflow-y: auto; padding: 2px 14px 10px; flex: 1; min-height: 0; }
 .lp-group { padding: 8px 0 6px; }
 .lp-group + .lp-group { border-top: 1px dashed var(--line); }
 .lp-title { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 700; color: var(--ink-2); margin-bottom: 2px; letter-spacing: .03em; }
 .layer-panel .layer-row { min-height: 27px; }
 .layer-panel .chk { gap: 5px; }
 .layer-panel .op { width: 84px; }
-.layer-panel .legend-grid { margin-left: 20px; grid-template-columns: repeat(2, 1fr); }
+.layer-panel .legend-grid { margin-left: 22px; grid-template-columns: repeat(3, auto); justify-content: start; gap: 3px 10px; }
 .legend-col { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; font-size: 11px; color: var(--ink-2); }
 .legend-col span { display: flex; align-items: center; gap: 5px; }
 .legend-col .wide { grid-column: 1 / -1; }
@@ -478,3 +484,29 @@ button, select, input { font: inherit; color: inherit; }
 
 /* ③ 探索条件：方針のすぐ下の「すべての路線を再探索」 */
 .rerun-btn { margin: 2px 0 10px; padding: 7px 10px; font-size: 12.5px; }
+
+/* ---------- v0.8.0：上部の「元に戻す」「全リセット」 ---------- */
+.top-tools { display: flex; gap: 6px; margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(255,255,255,.18); }
+.top-tools .btn { padding: 7px 11px; gap: 5px; }
+.top-tools .ico { font-size: 14px; line-height: 1; }
+
+/* 支線（自動）の「自動で作成」「まとめて削除」：同じ幅・高さで横に並べる */
+.pair-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pair-btns .btn { height: 34px; padding: 0 8px; font-size: 12.5px; gap: 5px; }
+.pair-btns .ico { font-size: 13px; line-height: 1; }
+.btn-danger-soft { color: #a51140; border-color: #f0c5d3; background: #fff7f9; }
+.btn-danger-soft:hover:not(:disabled) { border-color: var(--ng); background: #ffeef3; }
+
+/* 支線（手動）は任意 */
+.opt-tag { display: inline-block; font-size: 10.5px; font-weight: 700; color: #0b5563; background: #dff1f4; border-radius: 99px; padding: 0 7px; margin-right: 4px; line-height: 1.6; }
+.link-btn { border: none; background: none; padding: 0; color: #0b7285; font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link-btn:hover { color: #08525f; }
+
+/* ② 探索結果：グループ見出しの表示切替・まとめて削除 */
+.rg-btn { border: 1px solid transparent; background: none; border-radius: 6px; width: 24px; height: 22px; padding: 0; cursor: pointer; font-size: 12px; line-height: 1; opacity: .75; }
+.rg-btn:hover { border-color: var(--line); background: #fff; opacity: 1; }
+.rg-btn.del:hover { border-color: #f0c5d3; background: #fff1f5; }
+.rgroup.off .route-list { opacity: .5; }
+.rgroup.off .rg-name::after { content: '（非表示）'; font-weight: 500; color: var(--muted); }
+.legend-kinds .chk { white-space: nowrap; font-size: 11px; }
+.legend-kinds .ln { width: 14px; }

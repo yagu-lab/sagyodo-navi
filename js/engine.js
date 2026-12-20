@@ -640,15 +640,42 @@
 
   /** 路線どうしの交差禁止：ほかの道の中心線からこの距離以内は通れない（格子が粗いときは広げ、すり抜けを防ぐ） */
   const crossBlockDist = (res) => Math.max(3, 1.6 * res);
-  /** 自分の起点・経由点・終点のまわり（この半径）は、接続・分岐のため通行禁止から外す */
-  const KEEP_R = 12;
-  /** 線群 lines の近く（d 以内）を通行禁止にする。keep の各点から KEEP_R 以内は除く */
+  /** 点 p から折れ線 pts までの距離 */
+  function distToLine(pts, p) {
+    let best = Infinity;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1e-9;
+      const t = clamp(((p[0] - ax) * dx + (p[1] - ay) * dy) / L2, 0, 1);
+      best = Math.min(best, Math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy));
+    }
+    if (pts.length === 1) best = Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]);
+    return best;
+  }
+  /**
+   * 線群 lines の近く（d 以内）を通行禁止にする。
+   * 例外は「その線の上（d 以内）にある自分の点（keep：起点・経由点・終点）」のまわり、半径 d+6m だけ
+   * （＝接続・分岐する相手の道から出入りするための最小限の口）。接続していない道は、点の近くでも横切れない。
+   */
   function blockNearLines(W, lines, keep, d) {
-    const { base } = W;
-    const kept = (q) => { const [x, y] = W.cellXY(q); return keep.some(([kx, ky]) => Math.hypot(x - kx, y - ky) < KEEP_R); };
+    const { base } = W, rho = d + 6;
     for (const line of lines) {
+      const att = keep.filter((k) => distToLine(line, k) <= d + W.res);
+      const kept = att.length ? (q) => { const [x, y] = W.cellXY(q); return att.some(([kx, ky]) => Math.hypot(x - kx, y - ky) < rho); } : () => false;
       for (let i = 0; i + 1 < line.length; i++) forCellsNearSeg(W, line[i], line[i + 1], d, (q) => { if (base[q] !== Infinity && !kept(q)) base[q] = Infinity; });
     }
+  }
+  /**
+   * 目安ラインに沿わせる（支線（自動）の経由点→終点の区間）：ライン pts から離れるほど通りにくくする。
+   * 3m 以内は付加なし、width で最大（1m あたり +CORRIDOR_W）。勾配などでやむを得ないときは離れてよい。
+   */
+  const CORRIDOR_W = 1.0;
+  function addCorridor(W, pts, width) {
+    const { w, h, base } = W, N = w * h, wd = Math.max(6, width);
+    const pen = new Float32Array(N).fill(CORRIDOR_W);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      forCellsNearSeg(W, pts[i], pts[i + 1], wd, (q, e) => { const v = CORRIDOR_W * clamp((e - 3) / (wd - 3), 0, 1); if (v < pen[q]) pen[q] = v; });
+    }
+    for (let q = 0; q < N; q++) if (base[q] !== Infinity) base[q] += pen[q];
   }
 
   /**
@@ -1098,6 +1125,7 @@
     const switchbacks = [];
     for (let i = 0; i < qs.length - 1; i++) {
       progress && progress(`ルートを探索中…（区間 ${i + 1}/${qs.length - 1}）`, i / (qs.length - 1));
+      if (o.corridor && o.corridor.seg === i) addCorridor(W, o.corridor.pts, o.corridor.width);
       const res = routeSegment(W, PR, qs[i], qs[i + 1], lastK, P, deadline);
       expanded += res.expanded;
       if (!res.ok) {
@@ -1354,7 +1382,21 @@
     }
     // 3) 等値線。V を少し均して（半径 約 0.12×間隔）、本数が変わる所や最大傾斜線が分かれる所の小さな段差をなだらかにする。
     //    それでも大きく不連続な所は線を引かない
-    const Vs = boxBlur(V, w, h, Math.max(1, Math.round(0.12 * S / res)));
+    //    均すと段差が急な坂に化けて、段差に沿って何本もの線が束になって走るので、均す前の V で段差（隣のセルとの差が
+    //    なだらかな変化ではあり得ない大きさ）を見つけ、その周り（均す半径＋1セル）を「線を引かない所」にする
+    const rb = Math.max(1, Math.round(0.12 * S / res));
+    const Vs = boxBlur(V, w, h, rb);
+    const thr = Math.max(0.5, 6 * res / S), jumpM = new Float32Array(N);
+    for (let r = 0; r < h; r++) {
+      for (let c = 0; c < w; c++) {
+        const q = r * w + c, v = V[q];
+        if (v !== v) continue;
+        if (c + 1 < w && Math.abs(V[q + 1] - v) > thr) jumpM[q] = jumpM[q + 1] = 1;
+        if (r + 1 < h && Math.abs(V[q + w] - v) > thr) jumpM[q] = jumpM[q + w] = 1;
+      }
+    }
+    const jumpD = boxBlur(jumpM, w, h, rb + 1);
+    for (let q = 0; q < N; q++) if (jumpD[q] > 0) Vs[q] = NaN;
     const polys = isoPolylines(Vs, w, h, 1, (4 * res + 0.15 * S) / S, 1, Infinity);
     // 4) world 座標へ。道に近い部分で切り、短い切れ端を除き、間引いて滑らかに
     const minLen = Math.max(20, S);
@@ -1409,7 +1451,7 @@
   }
 
   /**
-   * 目安ラインを支線（自動）にする計画（app の「支線（自動）を作成」）。lines の順に、既設の道・路線（roads）と
+   * 目安ラインを支線（自動）にする計画（app の「自動で作成」）。lines の順に、既設の道・路線（roads）と
    * 先に計画した別の段のラインのうち、無理なく登り降りできる所から分岐させる。
    * 分岐点 P は道の上で、ラインの端 E と高さが近く（高低差 ÷ tan(縦断勾配の目安) が直線距離以下）、
    * 短くつなげる点を選ぶ。急斜面で高さの違う道どうしを緩くつなぐと、親の道に沿った長い並走路になるため
@@ -1429,8 +1471,12 @@
       }
       return out;
     };
-    const cands = (opts.roads || []).map((r) => ({ pts: resample(r.pts, 2), ref: r.ref, level: null }));
+    const cands = (opts.roads || []).map((r) => ({ pts: resample(r.pts, 2), ref: r.ref, level: null, ends: [] }));
     const plans = [];
+    // 分岐点どうし・ほかのラインの端（＝その支線の経由点・終点）の近くには分岐点を置かない（分岐が1か所に重なり、
+    // 短い区間で折り返して交差するのを防ぐ）。接続の道は最低 MIN_D の長さを持たせる
+    const SEP = 15, MIN_D = 6, used = [];
+    const far = (p, list) => list.every((u) => Math.hypot(p[0] - u[0], p[1] - u[1]) >= SEP);
     opts.lines.forEach((l, i) => {
       const pts = l.pts, n = pts.length;
       let best = null;
@@ -1442,8 +1488,9 @@
           if (c.level != null && c.level === l.level) continue;   // 同じ段どうしは結ばない
           for (const p of c.pts) {
             const dx = E[0] - p[0], dy = E[1] - p[1], d = Math.hypot(dx, dy);
+            if (d < MIN_D || !far(p, c.ends) || !far(p, used)) continue;
             const zp = zAt(p);
-            if (d < 1 || zp !== zp || zE !== zE) continue;
+            if (zp !== zp || zE !== zE) continue;
             // 接続の道の長さ L＝max(直線距離, 高低差を勾配の目安で登る長さ)。直線距離より長く要る分は、親の道に
             // 沿って並走する無駄な道になるので強く避ける（＝ラインと同じくらいの高さを通る道、たとえば登っていく
             // 幹線から T字で分かれる所を選ぶ）。E でラインの向きと逆から入る（E で折り返す）形も避ける
@@ -1457,7 +1504,8 @@
       plans.push(best
         ? { start: best.start.slice(), via: best.via.slice(), goal: best.goal.slice(), ref: best.ref }
         : { start: pts[0].slice(), via: null, goal: pts[n - 1].slice(), ref: null });
-      cands.push({ pts: resample(pts, 2), ref: { plan: i }, level: l.level });
+      if (best) used.push(best.start);
+      cands.push({ pts: resample(pts, 2), ref: { plan: i }, level: l.level, ends: [pts[0], pts[n - 1]] });
     });
     return plans;
   }

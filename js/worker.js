@@ -50,7 +50,7 @@ const handlers = {
   },
   route(msg, progress) {
     need();
-    const r = SDEngine.route(AN, msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid });
+    const r = SDEngine.route(AN, msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid, corridor: msg.corridor });
     const transfer = r.profile ? Object.values(r.profile).map((a) => a.buffer) : [];
     return { value: r, transfer };
   },

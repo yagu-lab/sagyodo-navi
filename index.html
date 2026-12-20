@@ -39,7 +39,11 @@
         <select id="selCrs"></select>
         <span id="crsBadge" class="badge" hidden></span>
       </label>
-      <button id="btnHelp" class="btn btn-ghost">使い方</button>
+      <div class="top-tools">
+        <button id="btnUndo" class="btn btn-ghost" disabled title="元に戻せる操作はありません"><span class="ico">↶</span>元に戻す</button>
+        <button id="btnResetAll" class="btn btn-ghost" title="読み込んだデータ・エリア・路線・目安ライン・探索条件をすべて消し、起動直後の状態に戻します"><span class="ico">⟲</span>全リセット</button>
+        <button id="btnHelp" class="btn btn-ghost">使い方</button>
+      </div>
     </div>
   </header>
 
@@ -156,9 +160,9 @@
 
           <!-- 支線（自動）：目安ラインから支線を一括作成 -->
           <div class="auto-box" id="autoBox">
-            <div class="btn-row tight">
-              <button id="btnGuideRoutes" class="btn btn-small btn-primary" disabled title="目安ラインごとに、近くの道から浅い角度で分岐する支線を作って探索します">🌿 支線（自動）を作成</button>
-              <button id="btnGuideRoutesClear" class="btn btn-small btn-ghost btn-danger" disabled title="自動で作った支線だけを削除します（幹線・支線は残ります）">支線（自動）を削除</button>
+            <div class="pair-btns">
+              <button id="btnGuideRoutes" class="btn btn-small btn-primary" disabled title="目安ラインごとに、近くの道から浅い角度で分岐し、ラインに沿う支線（自動）を作って探索します"><span class="ico">🌿</span>自動で作成</button>
+              <button id="btnGuideRoutesClear" class="btn btn-small btn-danger-soft" disabled title="支線（自動）だけをまとめて削除します（幹線・支線は残ります）"><span class="ico">🗑</span>まとめて削除</button>
             </div>
           </div>
 
@@ -166,7 +170,7 @@
           <div class="edit-box" id="editBox">
             <div class="edit-head">
               <span class="edit-title" id="editTitle"></span>
-              <button id="btnNewRoute" class="btn btn-small" disabled>＋ 新しい支線</button>
+              <button id="btnNewRoute" class="btn btn-small" disabled>＋ 新しい幹線</button>
             </div>
             <div class="tool-row" id="pointTools" role="group" aria-label="地図に置く点">
               <button class="tool" data-mode="start"><span class="dot dot-start"></span>起点</button>
@@ -308,11 +312,11 @@
               </div>
             </div>
             <div class="lp-group">
-              <div class="lp-title"><span>路線</span></div>
-              <div class="legend-col legend-kinds">
-                <span><i class="ln ln-main"></i>幹線</span>
-                <span><i class="ln ln-branch"></i>支線</span>
-                <span><i class="ln ln-auto"></i>支線（自動）</span>
+              <div class="lp-title"><span>路線<small class="lg-note">（チェックで表示／非表示）</small></span></div>
+              <div class="legend-col legend-kinds" title="チェックを外すと、その種類の路線を地図から一時的に隠します（データは消えません）">
+                <label class="chk lg-chk"><input type="checkbox" id="lyMain" checked><i class="ln ln-main"></i>幹線</label>
+                <label class="chk lg-chk"><input type="checkbox" id="lyBranch" checked><i class="ln ln-branch"></i>支線</label>
+                <label class="chk lg-chk"><input type="checkbox" id="lyAuto" checked><i class="ln ln-auto"></i>支線（自動）</label>
               </div>
               <div class="legend-grade">
                 <label class="chk lg-chk"><input type="checkbox" id="lyGrade"> 縦断勾配で色分け<small class="lg-note">（オフでも選択中の路線は色分け）</small></label>
@@ -425,12 +429,12 @@
       <h3>2 ルート設計</h3>
       <p class="help-lead">上から <b>① 探索</b>（路線をつくる）→ <b>② 探索結果</b>（路線一覧）→ <b>③ 探索条件</b> の順に並んでいます。選んだ路線の評価は画面下に出ます。</p>
       <ol class="help-steps">
-        <li><b>種類を選ぶ</b>：「① 探索」の上のタブで「幹線」「支線」「支線（自動）」を選びます。</li>
-        <li><b>点を置く（全種類共通のルール）</b>：起点のない路線をつくるときは、最初から「起点」待ちになっています。地図をクリックすると起点が置かれ、自動で「終点」待ちに進みます。2本目からは「＋ 新しい幹線」「＋ 新しい支線」を押してから置きます。既設路網・設計済みの路線の近くでは点が線の上に吸い付きます（白い輪が目印）。支線の起点を幹線の上に置くと、そこから分岐します。必要なら「経由点」を追加します。</li>
+        <li><b>種類を選ぶ</b>：「① 探索」の上のタブで「幹線」「支線」「支線（自動）」を選びます。幹線は必須です。<b>支線（手動）は任意</b>で、自分で引きたい支線がある場合だけ「＋ 支線を追加」で作ります（支線（自動）だけを使ってもかまいません）。</li>
+        <li><b>点を置く（全種類共通のルール）</b>：幹線がまだないときは、最初から「起点」待ちになっています。地図をクリックすると起点が置かれ、自動で「終点」待ちに進みます。2本目の幹線や支線は「＋ 新しい幹線」「＋ 支線を追加」を押してから置きます。既設路網・設計済みの路線の近くでは点が線の上に吸い付きます（白い輪が目印）。支線の起点を幹線の上に置くと、そこから分岐します。必要なら「経由点」を追加します。</li>
         <li><b>探索</b>：「自動で探索」がオンなら、点を置いた・動かした時点ですぐ探索します（このとき「ルートを探索」ボタンは押す必要がないので薄く表示されます）。オフにすると「ルートを探索」を押したときだけ探索します。</li>
         <li><b>目安ライン</b>（支線・支線（自動）のタブ）：幹線・支線・既設路網を基線にして、対象エリアの中に斜面長で一定間隔のガイド（青緑の破線）を引きます。刻み方は「均等割り」（上下の道の間を等分し、間隔を設定値以下にする）「下の道から」「上の道から」の3通りです。「👁 表示中」で一時的に隠せます。「ラインを消去」しても、作成済みの路線は消えません。</li>
-        <li><b>支線（自動）</b>：目安ラインを引いてから「支線（自動）を作成」を押すと、ラインごとに近くの道から浅い角度で分岐する支線を自動で作って探索します。「支線（自動）を削除」で自動作成分だけを消せます。</li>
-        <li><b>探索結果</b>：「幹線」「支線」「支線（自動）」に分けて一覧になります。クリックで選択、「選択解除」（Esc キー）で選択なしに戻ります。「路線をすべて削除」で全路線を消去します。</li>
+        <li><b>支線（自動）</b>：目安ラインを引いてから「自動で作成」を押すと、ラインごとに近くの道から分岐し、ラインに沿う支線を自動で作って探索します。ほかの路線と交差しない形が見つからないラインは作りません。「まとめて削除」で自動作成分だけを消せます。</li>
+        <li><b>探索結果</b>：「幹線」「支線」「支線（自動）」に分けて一覧になります。クリックで選択、「選択解除」（Esc キー）で選択なしに戻ります。見出しの「👁」でその種類を地図から一時的に隠し（データは残ります）、「🗑」でその種類だけをまとめて削除します。「路線をすべて削除」で全路線を消去します（基線の道がなくなると目安ラインも消えます）。</li>
         <li><b>探索条件</b>：方針や勾配などを変えたら、「路線探索の方針」のすぐ下の「この条件ですべての路線を再探索」で全路線を引き直します（「自動で探索」がオンなら自動で引き直します）。</li>
         <li><b>交差しない路線</b>：計画した路線どうしは、分岐点（T字・Y字）を除いて交差・重なりません。後から探索する路線が、先にある路線を避けます。既設路網を横切ってよいかは「③ 探索条件」の「既設路網との交差」で選べます。</li>
         <li><b>評価を確認</b>：画面下の評価表と縦断面図で、勾配の超過やヘアピン、沢の横断箇所などを確認します。</li>
@@ -443,6 +447,7 @@
         <li>点はドラッグで移動、右クリックで削除。ほかの路線の線や点にマウスを重ねると指差しのカーソルになって線が光り、クリックで選択できます。</li>
         <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>
         <li>エリアの上で右クリックすると、そのエリアを削除できます。</li>
+        <li>画面右上の「<b>↶ 元に戻す</b>」（Ctrl+Z / ⌘Z）で、点の配置・路線の削除・目安ライン・エリアなどの操作を1手ずつ（最大30手）取り消せます。「<b>⟲ 全リセット</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
       </ul>
       <p class="warn-box">本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと。DEM から推定した沢筋・傾斜・切土高・既設路網は目安です。</p>
       <div class="dialog-actions"><span class="credit">作業道NAVI <b>by YAGU-LAB</b></span><button class="btn btn-primary" value="close">閉じる</button></div>
