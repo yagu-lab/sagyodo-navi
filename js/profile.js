@@ -5,7 +5,7 @@
 (function (G) {
   'use strict';
 
-  const COLORS = { ground: '#9aa59f', ok: '#2e9d5b', warn: '#f08c00', ng: '#d6336c', water: 'rgba(28,110,232,.18)', grid: '#e6ebe8', axis: '#4c5a52' };
+  const COLORS = { ground: '#9aa59f', ok: '#2e9d5b', warn: '#f08c00', ng: '#d6336c', water: 'rgba(28,110,232,.18)', sb: '#6741d9', grid: '#e6ebe8', axis: '#4c5a52' };
   const M = { l: 56, r: 18, t: 14, b: 44 };
   const BAND = 10; // 地盤傾斜帯の高さ
 
@@ -130,6 +130,17 @@
         ctx.stroke();
         i0 = i1;
       }
+      // スイッチバック位置（紫の縦線と「SB」記号）
+      const sbs = p.sbDist || [];
+      ctx.font = 'bold 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (let k = 0; k < sbs.length; k++) {
+        const x = Math.round(X(sbs[k])) + 0.5;
+        ctx.strokeStyle = COLORS.sb; ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]);
+        ctx.beginPath(); ctx.moveTo(x, M.t + 14); ctx.lineTo(x, M.t + ph); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = COLORS.sb;
+        ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - 11, M.t + 2, 22, 13, 6.5) : ctx.rect(x - 11, M.t + 2, 22, 13); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.fillText('SB', x, M.t + 9);
+      }
       // 枠
       ctx.strokeStyle = '#c9d2cc'; ctx.lineWidth = 1;
       ctx.strokeRect(M.l + 0.5, M.t + 0.5, pw, ph);
@@ -150,6 +161,7 @@
           `地盤傾斜 ${p.slope[h] === p.slope[h] ? p.slope[h].toFixed(0) : '-'}°　想定切土高 ${p.cut[h].toFixed(1)} m`,
         ];
         if (p.stream[h] >= 0.45) lines.push('沢筋・水みちを横断');
+        if (sbs.some((d) => Math.abs(d - p.dist[h]) <= 8)) lines.push('スイッチバック（切り返し）地点');
         ctx.font = '12px system-ui, sans-serif';
         const tw = Math.max(...lines.map((s) => ctx.measureText(s).width)) + 16, th = lines.length * 17 + 10;
         let tx = x + 12; if (tx + tw > W - 4) tx = x - 12 - tw;

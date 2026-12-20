@@ -193,6 +193,10 @@
         const mx = (p.x[i] + p.x[i - 1]) / 2, my = (p.y[i] + p.y[i - 1]) / 2;
         if (T.some((a) => pointInArea(a, mx, my))) L += Math.hypot(p.x[i] - p.x[i - 1], p.y[i] - p.y[i - 1]);
       }
+      // スイッチバックの踊り場（突っ込み）も作設する道なので含める（中点で内外を判定）
+      for (const b of r.result.switchbacks || []) {
+        if (T.some((a) => pointInArea(a, (b.at[0] + b.end[0]) / 2, (b.at[1] + b.end[1]) / 2))) L += b.len;
+      }
     }
     return L;
   }
@@ -359,9 +363,38 @@
       ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 6.5; ctx.stroke();
       ctx.strokeStyle = r.color; ctx.lineWidth = 3.5; ctx.stroke();
     }
-    if (!sel) return;
-    if (sel.partial) drawPartial(ctx, v, sel.partial, '#d6336c');
-    if (!sel.result) return;
+    if (sel && sel.partial) drawPartial(ctx, v, sel.partial, '#d6336c');
+    if (sel && sel.result) drawSelected(ctx, v, sel);
+    // スイッチバック（踊り場・突っ込み＋SB 記号）は全路線について最前面に
+    for (const r of S.routes) if (r.result) drawSwitchbacks(ctx, v, r, r === sel);
+  }
+  const SB_COLOR = '#6741d9';
+  /** スイッチバック: 分岐点 J から進入方向の先へ延びる行き止まりの踊り場（紫の太線＋端の止め線）と「SB」記号 */
+  function drawSwitchbacks(ctx, v, r, isSel) {
+    const list = r.result.switchbacks;
+    if (!list || !list.length) return;
+    ctx.lineCap = 'butt';
+    for (const b of list) {
+      const [jx, jy] = v.toScreen(b.at[0], b.at[1]), [ex, ey] = v.toScreen(b.end[0], b.end[1]);
+      const L = Math.hypot(ex - jx, ey - jy) || 1, nx = -(ey - jy) / L, ny = (ex - jx) / L;
+      const bar = isSel ? 6 : 4.5;
+      ctx.beginPath(); ctx.moveTo(jx, jy); ctx.lineTo(ex, ey);
+      ctx.moveTo(ex + nx * bar, ey + ny * bar); ctx.lineTo(ex - nx * bar, ey - ny * bar);
+      ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = isSel ? 10 : 7.5; ctx.stroke();
+      ctx.strokeStyle = SB_COLOR; ctx.lineWidth = isSel ? 6 : 4; ctx.stroke();
+      // 記号は踊り場の行き止まりのさらに先（道のない側）に置き、線形を隠さない
+      const off = isSel ? 16 : 12, bx = ex + (ex - jx) / L * off, by = ey + (ey - jy) / L * off;
+      const w = isSel ? 24 : 19, h = isSel ? 15 : 12;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(bx - w / 2, by - h / 2, w, h, h / 2) : ctx.rect(bx - w / 2, by - h / 2, w, h);
+      ctx.fillStyle = SB_COLOR; ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = 3; ctx.fill(); ctx.shadowBlur = 0;
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.font = `bold ${isSel ? 10 : 8.5}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff'; ctx.fillText('SB', bx, by + 0.5);
+    }
+    ctx.lineCap = 'round';
+  }
+  function drawSelected(ctx, v, sel) {
     const p = sel.result.profile, n = p.x.length, st = sel.result.stats;
     ctx.beginPath();
     for (let i = 0; i < n; i++) { const [sx, sy] = v.toScreen(p.x[i], p.y[i]); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); }
@@ -1046,7 +1079,7 @@
     const sel = selRoute();
     $('routeList').innerHTML = S.routes.map((r) => {
       let meta;
-      if (r.result) meta = `${fmt(r.result.stats.length)} m` + (r.result.stats.over14 >= MIN_LEN ? ' <span class="ng" title="縦断勾配の上限を超える区間があります">⚠</span>' : '');
+      if (r.result) meta = `${fmt(r.result.stats.length)} m` + (r.result.stats.switchbacks ? ` <span class="sb-badge" title="スイッチバック ${r.result.stats.switchbacks} 箇所">SB${r.result.stats.switchbacks}</span>` : '') + (r.result.stats.over14 >= MIN_LEN ? ' <span class="ng" title="縦断勾配の上限を超える区間があります">⚠</span>' : '');
       else if (r.fail) meta = '<span class="ng">作成できず</span>';
       else if (routeQueue.has(r.id)) meta = '<span class="wait">探索待ち…</span>';
       else meta = `<span class="wait">${r.pts.start ? (r.pts.goal ? '未探索' : '終点未設定') : '起点未設定'}</span>`;
@@ -1093,6 +1126,10 @@
       minRadius: num('pRadius', 6),
       steep35: $('pSteep').value,
       water: $('pWater').value,
+      sbAllow: $('pSb').value !== 'off',
+      sbSlope: num('pSbSlope', 30),
+      sbCut: num('pSbCut', 1.5),
+      sbLanding: Math.min(20, Math.max(8, num('pSbLanding', 12))),
     };
     if (P.gradeMax < P.gradeStd) P.gradeMax = P.gradeStd;
     return P;
@@ -1101,6 +1138,15 @@
     $('pWidth').value = Number(P.width).toFixed(1);
     $('pGradeStd').value = P.gradeStd; $('pGradeMax').value = P.gradeMax;
     $('pRadius').value = P.minRadius; $('pSteep').value = P.steep35; $('pWater').value = P.water;
+    $('pSb').value = P.sbAllow === false ? 'off' : 'auto';
+    $('pSbSlope').value = P.sbSlope; $('pSbCut').value = P.sbCut; $('pSbLanding').value = P.sbLanding;
+    syncSbParams();
+  }
+  /** 「ヘアピンカーブのみ」のときはスイッチバックの切替条件を淡色・入力不可に */
+  function syncSbParams() {
+    const off = $('pSb').value === 'off';
+    $('pSb').closest('.param-grid').classList.toggle('sb-off', off);
+    ['pSbSlope', 'pSbCut', 'pSbLanding'].forEach((id) => ($(id).disabled = off));
   }
 
   /* ---------- 探索キュー（一覧の順＝親→子の順に1本ずつ処理） ---------- */
@@ -1166,8 +1212,10 @@
     const ok = S.routes.filter((x) => x.result);
     const T = areasOf('target');
     if (!(ok.length > 1 || (ok.length && T.length))) return '';
-    const total = ok.reduce((s, x) => s + x.result.stats.length, 0);
-    let html = `路線網 全体：<b>${fmt(ok.length)}</b> 路線・総延長 <b>${fmt(total)} m</b>`;
+    const spur = ok.reduce((s, x) => s + x.result.stats.sbSpur, 0), sbN = ok.reduce((s, x) => s + x.result.stats.switchbacks, 0);
+    const total = ok.reduce((s, x) => s + x.result.stats.length, 0) + spur;
+    let html = `路線網 全体：<b>${fmt(ok.length)}</b> 路線・総延長 <b>${fmt(total)} m</b>` +
+      (sbN ? `<br><small>（うちスイッチバック ${sbN} 箇所の踊り場 ${fmt(spur)} m を含む）</small>` : '');
     if (T.length) {
       const A = targetUnionArea(), L = lengthInTargets(ok);
       html += `<br>対象エリア ${fmtArea(A)} 内の延長 <b>${fmt(L)} m</b> → 路網密度 <b>${A > 0 ? fmt(L / (A / 10000)) : '-'} m/ha</b>`;
@@ -1217,11 +1265,14 @@
       ['想定切土高（最大）', `${fmt(s.maxCut, 1)} m` + (s.cutOver >= MIN_LEN ? tag('warn', `1.5m超 ${fmt(s.cutOver)}m`) : tag('ok', 'OK'))],
       ['沢筋・水みちの横断', `${s.crossings} 箇所` + (s.crossings > 0 ? tag('warn', '洗い越し等') : '')],
       ['ヘアピンカーブ', `${s.hairpins} 箇所` + (s.hairpins > 0 ? tag('warn', '地盤を確認') : '')],
+      ['スイッチバック', s.switchbacks
+        ? `${s.switchbacks} 箇所 <small>(踊り場 計 ${fmt(s.sbSpur)} m)</small>` + tag('warn', '踊り場の地盤を確認')
+        : '0 箇所'],
       ['急勾配とカーブの重なり', `${fmt(s.steepCurve)} m` + (s.steepCurve >= MIN_LEN ? tag('warn', '拡幅・減速') : tag('ok', 'なし'))],
       ['路面と地盤の差（最大）', `${fmt(s.maxDev, 2)} m`],
     ];
     box.innerHTML = head +
-      `<div class="result-head"><span class="big">${fmt(s.length)} m</span><span class="muted small">${escapeHtml(r.name)} の延長（斜距離 ${fmt(s.length3D)} m）</span></div>` +
+      `<div class="result-head"><span class="big">${fmt(s.length)} m</span><span class="muted small">${escapeHtml(r.name)} の延長（斜距離 ${fmt(s.length3D)} m${s.sbSpur ? `、別に踊り場 ${fmt(s.sbSpur)} m` : ''}）</span></div>` +
       `<div class="stat-grid">${rows.map(([k, v]) => `<div>${k}</div><div class="v">${v}</div>`).join('')}</div>` +
       `<p class="note">縦断勾配は地盤高を路線に沿って約15mで均した「路面高の目安」から算出しています。想定切土高は幅員 ${fmt(s.width, 1)} m・片切片盛・切土のり勾配6分での概算です。探索格子 ${fmt(res.gridRes, 1)} m。</p>`;
     chart.setData(res.profile, s);
@@ -1300,6 +1351,10 @@
       if (tiles.source && !S.epsg) toast(S.meta ? '背景地図を重ねるには、画面上部で座標系を選んでください。' : 'DEMデータを読み込むと背景地図が表示されます。', true);
       view.requestRender();
     };
+    // 起動時の案内は、右上の「表示・凡例」パネルを除いた範囲の中央に置く（折りたたみ・画面幅の変化にも追従）
+    const lpSpace = () => $('mapWrap').style.setProperty('--lp-space', `${$('layerPanel').offsetWidth + 12}px`);
+    if (window.ResizeObserver) new ResizeObserver(lpSpace).observe($('layerPanel'));
+    lpSpace();
     $('btnLayerToggle').onclick = () => {
       const p = $('layerPanel');
       const collapsed = p.classList.toggle('collapsed');
@@ -1355,7 +1410,8 @@
 
     // 探索条件（ブラウザに保存）
     const saveParams = () => { try { localStorage.setItem(PARAM_KEY, JSON.stringify(readParams())); } catch (e) { /* 保存不可 */ } };
-    ['pWidth', 'pGradeStd', 'pGradeMax', 'pRadius', 'pSteep', 'pWater'].forEach((id) => $(id).addEventListener('change', () => {
+    ['pWidth', 'pGradeStd', 'pGradeMax', 'pRadius', 'pSteep', 'pWater', 'pSb', 'pSbSlope', 'pSbCut', 'pSbLanding'].forEach((id) => $(id).addEventListener('change', () => {
+      syncSbParams();
       saveParams();
       if (S.routes.some((r) => r.result || r.fail)) toast('探索条件を変更しました。「ルートを探索」で選択中の路線を再計算できます。');
     }));

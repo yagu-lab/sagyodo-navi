@@ -155,8 +155,12 @@ button, select, input { font: inherit; color: inherit; }
 .attribution { position: absolute; right: 8px; bottom: 6px; font-size: 11px; background: rgba(255,255,255,.85); padding: 2px 6px; border-radius: 4px; }
 .attribution a { color: var(--ink-2); }
 
-.empty-state { position: absolute; inset: 0; display: grid; place-items: center; background: linear-gradient(160deg, #eef3ef, #dfe8e2); }
-.empty-card { background: #fff; border-radius: 16px; padding: 30px 36px; max-width: 520px; text-align: center; box-shadow: var(--shadow); }
+.empty-state {
+  position: absolute; inset: 0; display: grid; place-items: center; background: linear-gradient(160deg, #eef3ef, #dfe8e2);
+  /* 右上の「表示・凡例」パネルと重ならないよう、その幅（--lp-space：app.js が監視して設定）を除いた範囲の中央へ */
+  padding: 16px calc(16px + var(--lp-space, 0px)) 6vh 16px; transition: padding .15s ease;
+}
+.empty-card { background: #fff; border-radius: 16px; padding: 30px 36px; max-width: 520px; box-sizing: border-box; text-align: center; box-shadow: var(--shadow); }
 .empty-card h3 { margin: 6px 0 8px; color: var(--forest); }
 .empty-card p { color: var(--ink-2); line-height: 1.7; font-size: 13px; }
 .empty-icon { font-size: 44px; }
@@ -305,7 +309,14 @@ button, select, input { font: inherit; color: inherit; }
 .layer-panel .legend-grid { margin-left: 20px; grid-template-columns: repeat(2, 1fr); }
 .legend-col { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; font-size: 11px; color: var(--ink-2); }
 .legend-col span { display: flex; align-items: center; gap: 5px; }
-.legend-col span:last-child { grid-column: 1 / -1; }
+.legend-col .wide { grid-column: 1 / -1; }
+.ln-sb { background: #6741d9; height: 5px; }
+.sb-badge {
+  display: inline-grid; place-items: center; min-width: 20px; height: 14px; padding: 0 3px; border-radius: 7px; box-sizing: border-box;
+  background: #6741d9; color: #fff; font: 700 9px/1 system-ui, sans-serif; font-style: normal; letter-spacing: .02em;
+}
+.param-grid .sb-opt { font-size: 12px; color: var(--ink-2); }
+.param-grid.sb-off .sb-opt { opacity: .45; }
 .layer-panel .note { margin: 4px 0 0; font-size: 10.5px; }
 
 /* ---------- 地図：エリア描画中の操作バー ---------- */

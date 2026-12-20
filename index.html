@@ -162,7 +162,19 @@
                 <option value="normal" selected>標準</option>
                 <option value="strong">強</option>
               </select>
+              <label for="pSb">急斜面の折り返し</label>
+              <select id="pSb" title="ヘアピンカーブが指針の基準に照らして厳しい場所では、自動でスイッチバック（切り返し）に切り替えます">
+                <option value="auto">自動（必要時スイッチバック）</option>
+                <option value="off">ヘアピンカーブのみ</option>
+              </select>
+              <label for="pSbSlope" class="sb-opt">└ 切替：地盤傾斜</label>
+              <div class="unit sb-opt"><input type="number" id="pSbSlope" min="20" max="35" step="1" value="30"> ° 以上</div>
+              <label for="pSbCut" class="sb-opt">└ 切替：カーブの切盛高</label>
+              <div class="unit sb-opt"><input type="number" id="pSbCut" min="0.5" max="2" step="0.1" value="1.5"> m 超</div>
+              <label for="pSbLanding" class="sb-opt">└ 踊り場（突っ込み）長</label>
+              <div class="unit sb-opt"><input type="number" id="pSbLanding" min="8" max="20" step="1" value="12"> m</div>
             </div>
+            <p class="note">「自動」のときは、折り返し地点の地盤傾斜（カーブ部分の平均）が設定値以上、またはヘアピンカーブを造ると切土・盛土の高さ（平均）が設定値を超える場合に、平らな踊り場（突っ込み）を設けたスイッチバックへ切り替えます。地図・縦断面図では紫の「SB」で表示します。</p>
             <p class="note">標準値は「森林作業道作設指針」「同 作設仕様書」に基づきます（縦断勾配 概ね10°以下・やむを得ない短区間は14°程度、作設箇所は傾斜35°未満、切土高 1.5m程度以内 等）。土質が悪い場所（マサ土・火山灰土 等）では勾配をより緩く設定してください。</p>
             <button id="btnResetParams" class="btn btn-small btn-ghost">初期値に戻す</button>
           </div>
@@ -237,7 +249,8 @@
                 <span><i class="ln ln-ok"></i>標準勾配以内</span>
                 <span><i class="ln ln-warn"></i>標準超〜上限</span>
                 <span><i class="ln ln-ng"></i>上限超</span>
-                <span><i class="ln ln-other"></i>選択していない路線（路線ごとの色）</span>
+                <span class="wide"><i class="ln ln-other"></i>選択していない路線（路線ごとの色）</span>
+                <span class="wide"><i class="sb-badge">SB</i><i class="ln ln-sb"></i>スイッチバック（紫の太線＝踊り場・突っ込み）</span>
               </div>
             </div>
             <div class="lp-group">
@@ -299,6 +312,7 @@
             <span><i class="ln ln-warn"></i>標準超〜上限</span>
             <span><i class="ln ln-ng"></i>上限超</span>
             <span><i class="sq sq-water"></i>沢筋横断</span>
+            <span><i class="sb-badge">SB</i>スイッチバック</span>
           </div>
           <button id="btnProfileToggle" class="btn btn-small btn-ghost" title="縦断面図の表示/非表示">▾</button>
         </header>
@@ -332,6 +346,7 @@
         <li><b>ルートを探索</b>：指針の基準（縦断勾配・地盤傾斜・切土高・沢筋・カーブ）を満たすよう自動で線形案を作ります。</li>
         <li><b>支線を追加</b>：「＋ 支線を追加」を押し、幹線などの上の分岐させたい場所をクリック、続けて支線の終点をクリックします。</li>
         <li><b>評価を確認</b>：評価表と画面下の縦断面図で、勾配の超過やヘアピン、沢の横断箇所などを確認します。</li>
+        <li><b>スイッチバック</b>：急斜面などでヘアピンカーブが指針の基準に合わない場所では、自動で「スイッチバック（切り返し）」に切り替わります。地図では紫の「SB」マークと、行き止まりの踊り場（紫の太線）で表示されます。切替の条件は「探索条件」で変更・停止できます。</li>
       </ol>
       <h3>地図の操作</h3>
       <ul class="help-list">

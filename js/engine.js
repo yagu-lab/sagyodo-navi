@@ -511,6 +511,10 @@
     water: 'normal',     // 沢筋回避 'weak' | 'normal' | 'strong'
     cutMax: 1.5,         // 切土高の目安 m 指針 第2-4(1)
     cutSlope: 0.6,       // 切土のり勾配（6分）
+    sbAllow: true,       // スイッチバック（切り返し）を使う
+    sbSlope: 30,         // この地盤傾斜（度）以上の折り返しはカーブをやめスイッチバックへ
+    sbCut: 1.5,          // ヘアピンの切盛高がこれ（m）を超える折り返しはスイッチバックへ
+    sbLanding: 12,       // 踊り場（突っ込み）の長さ m
   };
   const WATER_W = { weak: [1.5, 0.3], normal: [4, 0.8], strong: [10, 2] };
   const ND = 16;                // 進行方向の数（22.5°刻み）
@@ -526,6 +530,15 @@
   const HAIRPIN_DEV_MAX = 2.0;  // 許容する切盛高 m
   const HAIRPIN_COST = 25;      // ヘアピン1箇所の基本付加コスト（m 相当。潰れ地・土工の増加）
   const HAIRPIN_MAX_SLOPE = 35; // これ以上の地盤傾斜にはヘアピンを置かない
+  // スイッチバック（切り返し）: 分岐点 J まで来た車両が、進行方向の先に設けた水平な「踊り場（突っ込み）」へ前進し、
+  // 後進で鋭角（22.5°/45°）に折り返す次の区間へ入る Y 字形。ヘアピンの大きな円弧が要らず、急傾斜地で土工量が少ない。
+  // 踊り場は J の高さで水平に造るものとし、地盤との差（切盛）が SB_DEV_MAX 以内であること。
+  const SB_LEG = 10;            // 折り返し後の直線区間 m（この区間の勾配も上限以内）
+  const SB_ANGLES = [1, 2];     // 折り返しの開き角（進入区間との角度）: 1=22.5°（急傾斜地のZ字）, 2=45°
+  const SB_DEV_MAX = 2.0;       // 踊り場の切盛高の上限 m
+  const SB_MAX_SLOPE = 40;      // これ以上の地盤傾斜には踊り場を置かない
+  const SB_COST = 80;           // スイッチバック1箇所の基本付加コスト（m 相当。切り返し操作の手間）。良いカーブよりやや不利
+  const BAD_HAIRPIN_COST = 80;  // 基準を外れたカーブ（スイッチバックへ切り替えるべきもの）を次善で使うときの付加コスト
 
   function mergeParams(p) { return Object.assign({}, DEFAULT_PARAMS, p || {}); }
 
@@ -703,15 +716,63 @@
         hair.push({ dc: sc[n - 1], dr: sr[n - 1], sc, sr, sd: new Float32Array(dist), onArc: new Uint8Array(onArc), n, pts, len: 2 * LG + Math.PI * Rh });
       }
     }
-    return { R, prims, hair, Rh };
+    // スイッチバック一式（side: 0=左へ折り返す, 1=右へ。開き角 a）。索引 k*4 + side*2 + ai（ai は SB_ANGLES の添字）
+    const sb = [];
+    const Ls = Math.max(4, P.sbLanding);
+    const cellsAlong = (ux, uy, L) => {
+      const n = Math.max(2, Math.round(L / res)), sc = new Int32Array(n), sr = new Int32Array(n), sd = new Float32Array(n);
+      for (let s = 1; s <= n; s++) { const d = L * s / n; sc[s - 1] = Math.round(ux * d / res); sr[s - 1] = -Math.round(uy * d / res); sd[s - 1] = d; }
+      return { sc, sr, sd, n };
+    };
+    const land = [];   // 踊り場（方向ごと）
+    for (let k = 0; k < ND; k++) {
+      const th = k * 2 * Math.PI / ND, ux = Math.cos(th), uy = Math.sin(th);
+      land.push(Object.assign(cellsAlong(ux, uy, Ls), { ux, uy, Ls }));
+    }
+    for (let k = 0; k < ND; k++) {
+      for (let side = 0; side < 2; side++) {
+        const sg = side === 0 ? 1 : -1;
+        for (const a of SB_ANGLES) {
+          const kOut = (k + ND / 2 - sg * a + ND) % ND;
+          const ph = kOut * 2 * Math.PI / ND, vx = Math.cos(ph), vy = Math.sin(ph);
+          const leg = cellsAlong(vx, vy, SB_LEG);
+          sb.push({ k, side, a, kOut, leg, dc: leg.sc[leg.n - 1], dr: leg.sr[leg.n - 1], vx, vy });
+        }
+      }
+    }
+    return { R, prims, hair, sb, land, Rh };
   }
 
-  // prev[] の符号化: 下位4bit=直前の進行方向, 上位=移動種別(0通常 1左ヘアピン 2右ヘアピン), 255=始点
+  /**
+   * 分岐点 (c,r)（標高 zq・進入方向 k）に置ける踊り場を探す。進入方向とその左右 22.5° の3方向から、
+   * 水平に造るための切盛（地盤との差）が最も小さいものを選ぶ。置けなければ null。
+   */
+  function findLanding(W, PR, c, r, k, zq) {
+    const { w, h, z, base, slope } = W;
+    let best = null;
+    for (const dk of [0, -1, 1]) {
+      const kk = (k + dk + ND) % ND, L = PR.land[kk];
+      let sum = 0, dev = 0, ok = true;
+      for (let m = 0; m < L.n; m++) {
+        const cc = c + L.sc[m], rr = r + L.sr[m];
+        if (cc < 0 || rr < 0 || cc >= w || rr >= h) { ok = false; break; }
+        const qq = rr * w + cc, b = base[qq], zz = z[qq];
+        if (b === Infinity || zz !== zz || slope[qq] >= SB_MAX_SLOPE) { ok = false; break; }
+        const dv = Math.abs(zz - zq);
+        if (dv > SB_DEV_MAX) { ok = false; break; }
+        sum += b; dev += dv;
+      }
+      if (ok && (!best || dev < best.dev)) best = { L, sum: sum / L.n, dev: dev / L.n };
+    }
+    return best;
+  }
+
+  // prev[] の符号化: 下位4bit=直前の進行方向, 上位=移動種別(0通常 1左ヘアピン 2右ヘアピン 3〜6スイッチバック), 255=始点
   const PREV_START = 255;
 
   function routeSegment(W, PR, startQ, goalQ, startK, P, deadline) {
     const { w, h, res, z, gx, gy, slope, base } = W;
-    const { R, prims, hair } = PR;
+    const { R, prims, hair, sb } = PR;
     const NS = w * h * ND;
     const g = new Float32Array(NS).fill(Infinity);
     const prev = new Uint8Array(NS);
@@ -765,10 +826,14 @@
           out.push({ q, hair: null });
           const pr = prims[k];
           s = (q - pr.dr * w - pr.dc) * ND + pk;
-        } else {
+        } else if (type <= 2) {
           const hp = hair[pk * 2 + type - 1];
           out.push({ q, hair: { k: pk, side: type - 1 } });
           s = (q - hp.dr * w - hp.dc) * ND + pk;
+        } else {
+          const sp = sb[pk * 4 + type - 3];
+          out.push({ q, sb: sp });
+          s = (q - sp.dr * w - sp.dc) * ND + pk;
         }
       }
       return out.reverse();
@@ -826,34 +891,81 @@
         relax(s2, gs + cost, k, 0, c2, r2, z2);
       }
 
-      // (2) ヘアピン一式（180°転回）: 地盤傾斜35°未満、緩斜面ほど有利（チェックリスト(2)-⑥）
-      if (bq < HAIRPIN_MAX_SLOPE) {
+      // (2) 折り返し（180°転回）
+      //  ヘアピン一式を左右それぞれ試し、指針の基準に照らして「良いカーブ」なら採用。
+      //  良くない（円弧部の平均地盤傾斜 ≥ sbSlope、または平均切盛高 > sbCut）か作れない場合は、
+      //  スイッチバックが作れればそちらに切り替える（作れなければ、基準内のヘアピンを次善として残す）。
+      if (bq < SB_MAX_SLOPE) {
         const k2 = (k + ND / 2) % ND;
+        let land;   // 踊り場は左右共通。必要になったときに一度だけ探す
         for (let side = 0; side < 2; side++) {
-          const hp = hair[k * 2 + side];
-          const c2 = c + hp.dc, r2 = r + hp.dr;
-          if (c2 < 0 || r2 < 0 || c2 >= w || r2 >= h) continue;
-          const q2 = r2 * w + c2, s2 = q2 * ND + k2;
-          if (closed[s2]) continue;
-          const z2 = z[q2];
-          if (z2 !== z2) continue;
-          const rise = z2 - zq, t = Math.abs(rise) / hp.len;
-          if (t > tanMax) continue;
-          let sum = 0, dev = 0, bMax = bq, ok = true;
-          for (let m = 0; m < hp.n; m++) {
-            const cc = c + hp.sc[m], rr = r + hp.sr[m];
-            if (cc < 0 || rr < 0 || cc >= w || rr >= h) { ok = false; break; }
-            const qq = rr * w + cc, b = base[qq], zz = z[qq];
-            if (b === Infinity || zz !== zz) { ok = false; break; }
-            const dv = Math.abs(zz - (zq + rise * hp.sd[m] / hp.len));
-            if (dv > HAIRPIN_DEV_MAX) { ok = false; break; }
-            sum += b; dev += dv;
-            if (hp.onArc[m] && slope[qq] > bMax) bMax = slope[qq];
+          let hairMove = null, hairGood = false;
+          if (bq < HAIRPIN_MAX_SLOPE) {
+            const hp = hair[k * 2 + side];
+            const c2 = c + hp.dc, r2 = r + hp.dr;
+            if (c2 >= 0 && r2 >= 0 && c2 < w && r2 < h) {
+              const q2 = r2 * w + c2, z2 = z[q2];
+              const rise = z2 - zq, t = Math.abs(rise) / hp.len;
+              if (z2 === z2 && t <= tanMax && !closed[q2 * ND + k2]) {
+                let sum = 0, dev = 0, bMax = bq, ok = true, aDev = 0, aSlope = 0, aN = 0;
+                for (let m = 0; m < hp.n; m++) {
+                  const cc = c + hp.sc[m], rr = r + hp.sr[m];
+                  if (cc < 0 || rr < 0 || cc >= w || rr >= h) { ok = false; break; }
+                  const qq = rr * w + cc, b = base[qq], zz = z[qq];
+                  if (b === Infinity || zz !== zz) { ok = false; break; }
+                  const dv = Math.abs(zz - (zq + rise * hp.sd[m] / hp.len));
+                  if (dv > HAIRPIN_DEV_MAX) { ok = false; break; }
+                  sum += b; dev += dv;
+                  if (hp.onArc[m]) {
+                    if (slope[qq] > bMax) bMax = slope[qq];
+                    aDev += dv; aSlope += slope[qq]; aN++;
+                  }
+                }
+                if (ok && bMax < HAIRPIN_MAX_SLOPE) {
+                  const siteF = 1 + 3 * clamp((bMax - 15) / 15, 0, 1);
+                  hairMove = { s2: q2 * ND + k2, c2, r2, z2, cost: hp.len * (1 + sum / hp.n + gradeCost(t, P) + dev / hp.n) + HAIRPIN_COST * siteF };
+                  // 判定は円弧部の平均（0.5m DEM の局所ノイズで1セルだけ急な所に振り回されないように）
+                  hairGood = !P.sbAllow || (aSlope / aN < P.sbSlope && aDev / aN <= P.sbCut);
+                }
+              }
+            }
           }
-          if (!ok || bMax >= HAIRPIN_MAX_SLOPE) continue;
-          const siteF = 1 + 3 * clamp((bMax - 15) / 15, 0, 1);
-          const cost = hp.len * (1 + sum / hp.n + gradeCost(t, P) + dev / hp.n) + HAIRPIN_COST * siteF;
-          relax(s2, gs + cost, k, side + 1, c2, r2, z2);
+          let sbUsed = false;
+          if (!hairGood && P.sbAllow && land === undefined) land = findLanding(W, PR, c, r, k, zq);
+          if (!hairGood && land) {
+            for (let ai = 0; ai < SB_ANGLES.length; ai++) {
+              const type = 3 + side * 2 + ai;
+              const sp = sb[k * 4 + side * 2 + ai];
+              const c2 = c + sp.dc, r2 = r + sp.dr;
+              if (c2 < 0 || r2 < 0 || c2 >= w || r2 >= h) continue;
+              const q2 = r2 * w + c2, s2 = q2 * ND + sp.kOut;
+              if (closed[s2]) continue;
+              const z2 = z[q2];
+              if (z2 !== z2) continue;
+              const t = Math.abs(z2 - zq) / SB_LEG;
+              if (t > tanMax) continue;
+              let ok = true;
+              const G = sp.leg;
+              let gsum = 0;
+              for (let m = 0; m < G.n; m++) {
+                const cc = c + G.sc[m], rr = r + G.sr[m];
+                if (cc < 0 || rr < 0 || cc >= w || rr >= h) { ok = false; break; }
+                const b = base[rr * w + cc];
+                if (b === Infinity) { ok = false; break; }
+                gsum += b;
+              }
+              if (!ok) continue;
+              const cross = Math.abs(-gx[q2] * sp.vy + gy[q2] * sp.vx);
+              const hc = cutHeight(cross, P);
+              const cutPen = hc > P.cutMax ? Math.min(40, 2.5 * (hc - P.cutMax) / 0.5) : 0;
+              const cost = SB_LEG * (1 + gsum / G.n + gradeCost(t, P) + cutPen) + land.L.Ls * (1 + land.sum + land.dev) + SB_COST;
+              relax(s2, gs + cost, k, type, c2, r2, z2);
+              sbUsed = true;
+            }
+          }
+          if (hairMove && (hairGood || !sbUsed)) {
+            relax(hairMove.s2, gs + hairMove.cost + (hairGood ? 0 : BAD_HAIRPIN_COST), k, side + 1, hairMove.c2, hairMove.r2, hairMove.z2);
+          }
         }
       }
     }
@@ -865,9 +977,12 @@
     return { ok: true, steps, cost: finalCost, expanded, lastK: found % ND };
   }
 
-  /** trace 結果を world 座標の折れ線へ（ヘアピンは円弧で補間） */
+  /**
+   * trace 結果を world 座標の折れ線へ（ヘアピンは円弧で補間）
+   * → {pts, sbs:[{idx, sp}]}  idx はスイッチバックの分岐点（鋭角の頂点）の pts 上の位置
+   */
   function stepsToLine(W, PR, steps) {
-    const pts = [];
+    const pts = [], sbs = [];
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i];
       if (st.hair && i > 0) {
@@ -875,9 +990,28 @@
         const hp = PR.hair[st.hair.k * 2 + st.hair.side];
         for (let m = 0; m < hp.n - 1; m++) pts.push([px + hp.pts[m][0], py + hp.pts[m][1]]);
       }
+      if (st.sb && i > 0) {
+        const q0 = steps[i - 1].q, c0 = q0 % W.w, r0 = (q0 / W.w) | 0;
+        const land = findLanding(W, PR, c0, r0, st.sb.k, W.z[q0]);
+        sbs.push({ idx: pts.length - 1, sp: st.sb, L: land ? land.L : PR.land[st.sb.k] });
+      }
       pts.push(W.cellXY(st.q));
     }
-    return pts;
+    return { pts, sbs };
+  }
+
+  /** Chaikin 法で角を丸める（端点と keep に含む頂点は保持＝スイッチバックの鋭角を残す） */
+  function chaikinKeep(pts, iter, keep) {
+    if (!keep || !keep.length) return chaikin(pts, iter);
+    const out = [];
+    let from = 0;
+    for (const k of [...keep].sort((a, b) => a - b).concat([pts.length - 1])) {
+      if (k <= from) continue;
+      const part = chaikin(pts.slice(from, k + 1), iter);
+      out.push(...(out.length ? part.slice(1) : part));
+      from = k;
+    }
+    return out;
   }
 
   /** Chaikin 法で角を丸める（端点は保持） */
@@ -916,23 +1050,30 @@
     const deadline = Date.now() + TIME_LIMIT_MS;
     let line = [];
     let lastK = null, expanded = 0;
+    const switchbacks = [];
     for (let i = 0; i < qs.length - 1; i++) {
       progress && progress(`ルートを探索中…（区間 ${i + 1}/${qs.length - 1}）`, i / (qs.length - 1));
       const res = routeSegment(W, PR, qs[i], qs[i + 1], lastK, P, deadline);
       expanded += res.expanded;
       if (!res.ok) {
-        const part = res.partial ? chaikin(stepsToLine(W, PR, res.partial), 2) : [];
+        const pl = res.partial ? stepsToLine(W, PR, res.partial) : null;
+        const part = pl ? chaikinKeep(pl.pts, 2, pl.sbs.map((b) => b.idx)) : [];
         return { ok: false, reason: res.reason, segment: i, expanded, partial: line.concat(part) };
       }
       lastK = res.lastK;
-      const seg = stepsToLine(W, PR, res.steps);
+      const { pts: seg, sbs } = stepsToLine(W, PR, res.steps);
       seg[0] = points[i].slice(); seg[seg.length - 1] = points[i + 1].slice();
-      const sm = chaikin(seg, 2);
+      const sm = chaikinKeep(seg, 2, sbs.map((b) => b.idx));
+      // スイッチバック: 分岐点 J と、進入方向の先に延びる踊り場（突っ込み）の終点
+      for (const b of sbs) {
+        const [jx, jy] = seg[b.idx];
+        switchbacks.push({ at: [jx, jy], end: [jx + b.L.ux * b.L.Ls, jy + b.L.uy * b.L.Ls], len: b.L.Ls, side: b.sp.side ? 'right' : 'left', angle: b.sp.a * 360 / ND });
+      }
       line = line.length ? line.concat(sm.slice(1)) : sm;
     }
     progress && progress('路線を評価中…', 0.95);
-    const ev = evaluate(A, line, P);
-    return Object.assign({ ok: true, line, gridRes: W.res, expanded }, ev);
+    const ev = evaluate(A, line, P, switchbacks);
+    return Object.assign({ ok: true, line, switchbacks, gridRes: W.res, expanded }, ev);
   }
 
   /* ------------------------------------------------------------------ *
@@ -965,7 +1106,10 @@
   }
   const ROAD_SMOOTH = 15; // 計画路面高の均し幅 m
 
-  function evaluate(A, line, params) {
+  /**
+   * @param switchbacks [{at:[x,y], end, len}]  スイッチバック（鋭角の折り返し）。周辺はカーブの集計から除外する
+   */
+  function evaluate(A, line, params, switchbacks) {
     const P = mergeParams(params);
     // 1) 等間隔に再サンプリング
     const step = Math.max(1, A.res);
@@ -1026,20 +1170,32 @@
       if (s && !inStream) crossings++;
       inStream = s;
     }
-    // ヘアピン: 30m 区間内で進行方向が 120°以上変化
+    // スイッチバック: 分岐点に最も近いサンプル位置。前後15mは鋭角の折り返しなのでカーブの集計から除く
+    const SBL = switchbacks || [];
+    const nearSb = new Uint8Array(n), sbDist = new Float32Array(SBL.length);
+    const ex = Math.max(1, Math.round(15 / step));
+    SBL.forEach((b, k) => {
+      let bi = 0, bd = Infinity;
+      for (let i = 0; i < n; i++) { const d = Math.hypot(xs[i] - b.at[0], ys[i] - b.at[1]); if (d < bd) { bd = d; bi = i; } }
+      sbDist[k] = ds[bi];
+      b.dist = ds[bi];
+      for (let i = Math.max(0, bi - ex); i <= Math.min(n - 1, bi + ex); i++) nearSb[i] = 1;
+    });
+    // ヘアピン: 30m 区間内で進行方向が 120°以上変化（スイッチバック周辺を除く）
     let hairpins = 0, steepCurve = 0;
     const win = Math.max(2, Math.round(30 / step)), cw = Math.max(1, Math.round(10 / step));
     const dh = (i) => { let d = heading[i + 1] - heading[i]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
     for (let i = 0; i < n - win - 1;) {
       let s = 0;
-      for (let j = i; j < i + win; j++) s += dh(j);
-      if (Math.abs(s) >= 120 * RAD) { hairpins++; i += win; } else i++;
+      let skip = false;
+      for (let j = i; j < i + win; j++) { s += dh(j); if (nearSb[j]) skip = true; }
+      if (!skip && Math.abs(s) >= 120 * RAD) { hairpins++; i += win; } else i++;
     }
     // 急勾配とカーブの重なり（10m で 30°以上曲がる区間で勾配が標準上限超）
     for (let i = 0; i < n - cw - 1; i++) {
       let s = 0;
       for (let j = i; j < i + cw; j++) s += dh(j);
-      if (Math.abs(s) >= 30 * RAD && Math.abs(grade[i]) > P.gradeStd) steepCurve += seg(i);
+      if (!nearSb[i] && Math.abs(s) >= 30 * RAD && Math.abs(grade[i]) > P.gradeStd) steepCurve += seg(i);
     }
     const stats = {
       length: total, length3D: slopeLen3D,
@@ -1047,13 +1203,14 @@
       maxGrade, avgGrade: total ? sumAbsGrade / total : 0,
       over10, over14, steep30, steep35, maxCut, cutOver, maxDev,
       crossings, hairpins, steepCurve,
+      switchbacks: SBL.length, sbSpur: SBL.reduce((t, b) => t + b.len, 0),
       gradeStd: P.gradeStd, gradeMax: P.gradeMax, cutMax: P.cutMax, width: P.width,
     };
     return {
       stats,
       profile: {
         dist: new Float32Array(ds), x: new Float64Array(xs), y: new Float64Array(ys),
-        elev, road, grade, slope: gslope, cut, stream,
+        elev, road, grade, slope: gslope, cut, stream, sbDist,
       },
     };
   }
