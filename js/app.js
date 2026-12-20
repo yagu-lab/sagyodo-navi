@@ -233,8 +233,25 @@
   }
 
   /* ---------- 対象エリアの面積（重なりを除く）と路網密度 ---------- */
+  /**
+   * 対象エリアを指定しないとき、DEM全域を対象にできる広さの上限（ha）。
+   * 実測（サンプル 48ha・間隔30m）：目安ライン 0.7秒、支線（自動）104本 約4分（目安ライン1本あたり約3秒）。
+   * 支線（自動）の時間は広さにほぼ比例するので、60ha（約5分）までとする。指定した対象エリアには上限を設けない。
+   */
+  const DEM_WIDE_MAX_HA = 60;
+  /** DEM全域を仮の対象エリアとして使っている（対象エリア未指定）か */
+  const demWide = () => !!S.meta && !areasOf('target').length;
+  const demWideHa = () => (S.meta ? S.meta.validArea / 10000 : 0);
+  /** 目安ライン・路網密度に使う対象：指定した対象エリア、なければ DEM の全域（四辺から1m内側の長方形） */
+  function effTargets() {
+    const T = areasOf('target');
+    if (T.length || !S.meta) return T;
+    const m = S.meta, e = 1;
+    return [{ id: 'dem', cat: 'target', type: 'polygon', rings: [[[m.x0 + e, m.y0 - e], [m.x1 - e, m.y0 - e], [m.x1 - e, m.y1 + e], [m.x0 + e, m.y1 + e]]] }];
+  }
   let unionCache = { key: '', area: 0 };
   function targetUnionArea() {
+    if (demWide()) return S.meta.validArea;
     const T = areasOf('target');
     const key = T.map((a) => a.id).join(',');
     if (key === unionCache.key) return unionCache.area;
@@ -254,7 +271,7 @@
   }
   /** 対象エリア内を通る路線の延長（m） */
   function lengthInTargets(routes) {
-    const T = areasOf('target');
+    const T = effTargets();
     let L = 0;
     for (const r of routes) {
       const p = r.result.profile;
@@ -1139,12 +1156,13 @@
   /** 基線の道が変わったかを見分ける署名（変わったら「引き直し」を促す） */
   const roadsSig = () => S.networks.map((n) => n.id).concat(baseRoutes().map((r) => `${r.id}:${Math.round(r.result.stats.length)}`)).join(',');
   async function computeGuides() {
-    if (!S.meta || S.busy || !areasOf('target').length) return;
+    if (!S.meta || S.busy) return;
+    if (demWide() && demWideHa() > DEM_WIDE_MAX_HA) { toast(demWideMsg(), true); return; }
     const spacing = +$('guideS').value, base = guideBase(), roads = baseRoads();
     if (!roads.length) { toast('目安ラインは道から測ります。先に幹線を引くか、既設路網を読み込んでください。', true); return; }
     remember('目安ラインを引く');
     await runBusy('支線の目安ラインを計算中…', async () => {
-      const g = await call('guides', { spacing, base, targets: areasPayload('target'), roads, params: readParams() });
+      const g = await call('guides', { spacing, base, targets: effTargets().map((a) => (a.type === 'polygon' ? { type: 'polygon', rings: a.rings } : { type: 'brush', pts: a.pts, r: a.r })), roads, params: readParams() });
       if (!g.ok) { S.guides = null; toast(g.reason === 'outside' ? '対象エリアがDEMデータの範囲外です。' : '対象エリアと、基線になる道を確かめてください。', true); return; }
       S.guides = Object.assign(g, { baseLines: roads, sig: targetSig(), roadsSig: roadsSig(), stamp: Date.now() });   // 基線＝使った道（地図で青緑の帯）
       setGuideVisible(true);
@@ -1165,6 +1183,34 @@
     if (!on && S.hover && routeById(S.hover.id) && routeById(S.hover.id).kind === kind) S.hover = null;
     renderRoutePanel();
     view.requestRender();
+  }
+  /**
+   * 一括見え消し「路網だけ表示」：背景（陰影・傾斜・等高線）と路線だけを残し、補助の表示を一時的に隠す。
+   * 押す前のチェックの状態を覚えておき、もう一度押すとそのとおりに戻す（データは消さない）。
+   */
+  const FOCUS_HIDE = ['lyStream', 'lyNetwork', 'lyRoads', 'lyAvoid', 'lyTarget', 'lyGuide'];
+  const FOCUS_SHOW = ['lyMain', 'lyBranch', 'lyAuto'];
+  function toggleFocus() {
+    const ids = FOCUS_HIDE.concat(FOCUS_SHOW);
+    if (S.focusSaved) {
+      for (const id of ids) $(id).checked = S.focusSaved[id];
+      S.focusSaved = null;
+    } else {
+      S.focusSaved = Object.fromEntries(ids.map((id) => [id, $(id).checked]));
+      for (const id of FOCUS_HIDE) $(id).checked = false;
+      for (const id of FOCUS_SHOW) $(id).checked = true;
+      if (S.hover) S.hover = null;
+    }
+    renderFocusBtn();
+    renderRoutePanel();   // 種類の👁・目安ラインの「表示中」も連動
+    view.requestRender();
+  }
+  function renderFocusBtn() {
+    const b = $('btnFocus'), on = !!S.focusSaved;
+    b.disabled = !S.meta;
+    b.setAttribute('aria-pressed', String(on));
+    b.querySelector('.fi').textContent = on ? '↩' : '◐';
+    b.querySelector('.ft').textContent = on ? '元の表示に戻す' : '路網だけ表示';
   }
   /** 目安ラインの表示／非表示（データはそのまま。凡例のチェックと連動） */
   function setGuideVisible(on) {
@@ -1188,8 +1234,15 @@
     const runs = [];
     let cur = [];
     const flush = () => { if (cur.length > 1 && polyLen(cur) >= minLen) runs.push(cur); cur = []; };
+    // 外枠（tol だけ広げる）がラインに掛かる道だけを調べる（路線が多いときの計算を減らす）
+    const near = lines.map((l) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [x, y] of l) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      return { l, b: [x0 - tol, y0 - tol, x1 + tol, y1 + tol] };
+    });
     for (const p of densify(pts)) {
-      if (lines.some((l) => { const m = nearestOnLine(l, p[0], p[1]); return m && m.d < tol; })) flush(); else cur.push(p);
+      const hit = near.some(({ l, b }) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] && (nearestOnLine(l, p[0], p[1]) || { d: Infinity }).d < tol);
+      if (hit) flush(); else cur.push(p);
     }
     flush();
     return runs;
@@ -1232,7 +1285,7 @@
     const msg = [];
     if (old.length) msg.push(`今ある支線（自動）${old.length} 本を消して、今の目安ラインから作り直します。`);
     if (kids.length) msg.push(`支線（自動）から分かれている支線 ${kids.length} 本は残りますが、分岐元の道がなくなるため、必要なら起点を置き直してください。`);
-    if (lines.length > 12) msg.push(`${lines.length} 本の目安ラインから作るため、時間がかかる場合があります。`);
+    if (lines.length > 12) msg.push(`${lines.length} 本の目安ラインから作るため、時間がかかります（目安：約 ${Math.max(1, Math.round(lines.length * 3 / 60))} 分。パソコンの性能で変わります）。`);
     if (msg.length && !confirm(msg.join('\n') + '\nよろしいですか？（「元に戻す」で取り消せます）')) return;
     remember(old.length ? '支線（自動）の作り直し' : '支線（自動）の作成');
     if (old.length) removeRoutes([...oldIds]);
@@ -1301,12 +1354,15 @@
     remember(`${KIND[kind].label}をまとめて削除`);
     removeRoutes(list.map((r) => r.id));
   }
+  /** DEM全域を対象にするには広すぎるときの案内 */
+  const demWideMsg = () => `このDEMは広範囲（${fmtArea(S.meta.validArea)}）のため、全域を対象にすると支線（自動）の作成に非常に時間がかかります。「1 地形・エリア」で対象エリアを設定してください（DEM全域をそのまま対象にできるのは ${DEM_WIDE_MAX_HA} ha まで）。`;
   function renderGuidePanel() {
     if (S.guides && S.guides.sig !== targetSig()) S.guides = null;   // 対象エリアが変わったら作り直し
     if (S.guides && !baseRoads().length) S.guides = null;            // 基線の道（幹線・支線・既設路網）がすべてなくなったら目安ラインも消す
     const G = S.guides, T = areasOf('target'), base = guideBase(), on = $('lyGuide').checked;
     const nNet = S.networks.length, nRoute = baseRoutes().length, hasRoads = nNet + nRoute > 0;
-    $('btnGuide').disabled = !S.meta || S.busy || !T.length || !hasRoads;
+    const tooWide = demWide() && demWideHa() > DEM_WIDE_MAX_HA;
+    $('btnGuide').disabled = !S.meta || S.busy || tooWide || !hasRoads;
     $('btnGuide').querySelector('.bt').textContent = G ? 'ラインを引き直す' : 'ラインを引く';
     $('btnGuideClear').disabled = !G || S.busy;
     const eye = $('btnGuideEye');
@@ -1320,7 +1376,8 @@
     $('btnGuideRoutesClear').disabled = !routesOf('auto').length || S.busy;
     $('guideBaseDesc').innerHTML = GUIDE_BASE[base].desc;
     let html;
-    if (!T.length) html = '<span class="muted">先に「1 地形・エリア」で <b>対象エリア</b> を指定してください。</span>';
+    if (!S.meta) html = '<span class="muted">先に DEMデータを読み込んでください。</span>';
+    else if (tooWide) html = `<span class="warn-text">${demWideMsg()}</span>`;
     else if (!hasRoads) html = '<span class="warn-text">基線になる道がありません。先に幹線を引くか、既設路網を読み込んでください。</span>';
     else if (!G) html = `<span class="muted">基線：幹線・支線 ${nRoute} 本${nNet ? `・既設路網 ${nNet} 件` : ''}</span>`;
     else {
@@ -1332,6 +1389,7 @@
       if (G.base !== base) html += '<br><span class="warn-text">刻み方が変わりました。「引き直す」で反映されます。</span>';
       else if (G.roadsSig !== roadsSig()) html += '<br><span class="warn-text">基線の道が変わりました。「引き直す」で反映されます。</span>';
     }
+    if (S.meta && !T.length && !tooWide) html += `<br><span class="muted">対象エリアの指定がないため、<b>DEM全域（${fmtArea(S.meta.validArea)}）</b>を対象にしています。範囲を絞るときは「1 地形・エリア」で対象エリアを指定します。</span>`;
     $('guideInfo').innerHTML = html;
   }
 
@@ -1365,7 +1423,7 @@
     const T = areasOf('target');
     $('targetInfo').innerHTML = T.length
       ? `対象エリアの合計 <b>${fmtArea(targetUnionArea())}</b>${T.length > 1 ? '（重なりを除く）' : ''}。路網密度は「2 ルート設計」の「② 探索結果」に、斜面長間隔の目安ラインは「① 探索」の下にあります。`
-      : '';
+      : `指定しない場合は、<b>DEM全域</b>${S.meta ? `（${fmtArea(S.meta.validArea)}）` : ''}を対象に目安ライン・支線（自動）・路網密度を計算します（DEM全域を対象にできるのは ${DEM_WIDE_MAX_HA} ha まで）。範囲を絞りたいときだけ指定してください。`;
     if (T.length) setBadge('badgeTarget', `${T.length} 件・${fmtArea(targetUnionArea())}`, true);
     renderGuidePanel();
   }
@@ -1436,6 +1494,7 @@
     S.snap = null;
     if (mode) setHover(null);
     const dm = drawModeOf(mode);
+    if (dm && S.focusSaved) toggleFocus();   // エリアを描くときは「路網だけ表示」を解いて、エリアを見えるようにする
     document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
     $('map').classList.toggle('placing', !!mode && !(dm && dm.shape === 'brush'));
     $('map').classList.toggle('painting', !!(dm && dm.shape === 'brush'));
@@ -1532,6 +1591,7 @@
   }
   function renderRoutePanel() {
     renderGuidePanel();
+    renderFocusBtn();
     const sel = selRoute(), hasDem = !!S.meta;
     // ① 探索：種類のタブ
     document.querySelectorAll('.kind-tab').forEach((b) => {
@@ -1810,41 +1870,92 @@
     for (const la of routeLines(a)) for (const lb of routeLines(b)) out.push(...crossingPoints(la, lb, keep));
     return out;
   }
-  /** 1本の路線が自分自身と交わる所（輪を描いて自分の道を横切る形） */
+  /**
+   * 1本の路線が自分自身と交わる所（輪を描いて自分の道を横切る形）。
+   * 線分を 20m の升目に一度だけ登録し、各線分は同じ升目にある 2つ以上先の線分とだけ調べる（路線の点の数に比例する時間で済む）。
+   */
   function selfCrossings(r) {
-    const L = r.result.line, out = [];
+    const L = r.result.line, out = [], C = 20, cell = new Map();
+    const cellsOf = (j) => {
+      const ks = [], x0 = Math.floor(Math.min(L[j][0], L[j + 1][0]) / C), x1 = Math.floor(Math.max(L[j][0], L[j + 1][0]) / C);
+      const y0 = Math.floor(Math.min(L[j][1], L[j + 1][1]) / C), y1 = Math.floor(Math.max(L[j][1], L[j + 1][1]) / C);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) ks.push(`${x},${y}`);
+      return ks;
+    };
+    for (let j = 0; j + 1 < L.length; j++) for (const k of cellsOf(j)) (cell.get(k) || cell.set(k, []).get(k)).push(j);
     for (let i = 0; i + 1 < L.length; i++) {
-      const rest = L.slice(i + 2);
-      if (rest.length > 1) out.push(...crossingPoints([L[i], L[i + 1]], rest, []));
+      const [px, py] = L[i], [qx, qy] = L[i + 1], seen = new Set();
+      for (const k of cellsOf(i)) {
+        for (const j of cell.get(k)) {
+          if (j < i + 2 || seen.has(j)) continue;
+          seen.add(j);
+          const [rx, ry] = L[j], [sx, sy] = L[j + 1];
+          const d = (qx - px) * (sy - ry) - (qy - py) * (sx - rx);
+          if (!d) continue;
+          const t = ((rx - px) * (sy - ry) - (ry - py) * (sx - rx)) / d, u = ((rx - px) * (qy - py) - (ry - py) * (qx - px)) / d;
+          if (t >= 0 && t <= 1 && u >= 0 && u <= 1) out.push([px + t * (qx - px), py + t * (qy - py)]);
+        }
+      }
     }
     return out;
   }
   /** 路線 r がほかの路線（探索待ちを除く）や自分自身と交差するか */
   function crossesOthers(r) {
-    if (selfCrossings(r).length) return true;
-    return S.routes.some((o) => o !== r && o.result && !routeQueue.has(o.id) && routeCrossings(r, o).length);
+    if (crossInfo(r).self) return true;
+    const a = crossInfo(r).box;
+    return S.routes.some((o) => {
+      if (o === r || !o.result || routeQueue.has(o.id)) return false;
+      const b = crossInfo(o).box;
+      return !(a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3]) && routeCrossings(r, o).length > 0;
+    });
   }
-  /** 計画路線どうし（と自分自身）の交差箇所の数 */
+  /**
+   * 計画路線どうし（と自分自身）の交差箇所の数。
+   * 一覧を描くたびに呼ばれるので、探索結果（result）ごと・組ごとに数えた結果を覚えておき、変わった路線の分だけ数え直す。
+   * 遠く離れた路線どうし（外枠が重ならない組）はすぐに飛ばす。
+   */
+  const crossMemo = new WeakMap();   // result → {self, box, pair: WeakMap(相手の result → 数)}
+  function crossInfo(r) {
+    let m = crossMemo.get(r.result);
+    if (!m) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const l of routeLines(r)) for (const [x, y] of l) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      m = { self: selfCrossings(r).length, box: [x0, y0, x1, y1], pair: new WeakMap() };
+      crossMemo.set(r.result, m);
+    }
+    return m;
+  }
   function countCrossings() {
     const ok = S.routes.filter((r) => r.result);
     let n = 0;
     for (let i = 0; i < ok.length; i++) {
-      n += selfCrossings(ok[i]).length;
-      for (let j = i + 1; j < ok.length; j++) n += routeCrossings(ok[i], ok[j]).length;
+      const A = crossInfo(ok[i]);
+      n += A.self;
+      for (let j = i + 1; j < ok.length; j++) {
+        const B = crossInfo(ok[j]), a = A.box, b = B.box;
+        if (a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3]) continue;
+        let c = A.pair.get(ok[j].result);
+        if (c === undefined) {
+          // 接続点（起点・終点）は路線の点なので、点を動かすと result も新しくなり、覚えた数は使われない
+          c = routeCrossings(ok[i], ok[j]).length;
+          A.pair.set(ok[j].result, c);
+        }
+        n += c;
+      }
     }
     return n;
   }
   /** 路線網全体のまとめ（「② 探索結果」の一覧の下） */
   function networkSummary() {
     const ok = S.routes.filter((x) => x.result);
-    const T = areasOf('target');
-    if (!(ok.length > 1 || (ok.length && T.length))) return '';
+    const T = areasOf('target'), wide = demWide() && demWideHa() <= DEM_WIDE_MAX_HA;
+    if (!(ok.length > 1 || (ok.length && (T.length || wide)))) return '';
     const spur = ok.reduce((s, x) => s + x.result.stats.sbSpur, 0);
     const total = ok.reduce((s, x) => s + x.result.stats.length, 0) + spur;
     let html = `路線網 計 <b>${fmt(total)} m</b>（${ok.length} 路線${spur ? `・踊り場 ${fmt(spur)} m を含む` : ''}）`;
-    if (T.length) {
+    if (T.length || wide) {
       const A = targetUnionArea(), L = lengthInTargets(ok);
-      html += `<br>対象エリア ${fmtArea(A)} の路網密度 <b>${A > 0 ? fmt(L / (A / 10000)) : '-'} m/ha</b>`;
+      html += `<br>${T.length ? '対象エリア' : 'DEM全域'} ${fmtArea(A)} の路網密度 <b>${A > 0 ? fmt(L / (A / 10000)) : '-'} m/ha</b>`;
     }
     const nx = countCrossings();
     if (nx) html += `<br><span class="warn-text">路線どうしの交差 ${nx} 箇所（再探索するか、点を動かしてください）</span>`;
@@ -1979,6 +2090,7 @@
     // 表示・凡例パネル
     ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyRoads', 'lyNetwork', 'lyAvoid', 'lyTarget', 'lyGuide', 'lyGrade',
       'opDem', 'opShade', 'opSlope', 'opStream', 'opRoads', 'opNetwork'].forEach((id) => $(id).addEventListener('input', () => view.requestRender()));
+    $('btnFocus').onclick = toggleFocus;
     $('selContour').onchange = () => loadContours().catch((e) => toast(e.message, true));
     $('selBase').onchange = (e) => {
       tiles.source = e.target.value || null;
@@ -2176,5 +2288,5 @@
   }
   init();
   // 動作確認用（URL の末尾に #debug を付けたときだけ。通常の利用には影響しない）
-  if (location.hash === '#debug') window.__navi = { S, countCrossings };
+  if (location.hash === '#debug') window.__navi = { S, countCrossings, toScreen: (x, y) => view.toScreen(x, y) };   // 試験用
 })();

@@ -377,6 +377,15 @@ button, select, input { font: inherit; color: inherit; }
 .lp-caret { color: var(--muted); }
 .layer-panel.collapsed .lp-head { height: 38px; border-bottom: none; background: #fff; }
 .layer-panel.collapsed .lp-body { display: none; }
+/* 一括見え消し（路網だけ表示）：見出しのすぐ下。たたんだときも見出しの下に出す */
+.lp-focus { padding: 8px 14px; border-bottom: 1px solid var(--line); flex: none; }
+.layer-panel.collapsed .lp-focus { padding: 0 8px 8px; border-bottom: none; }
+.focus-btn { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--forest); border-radius: 999px; background: #fff; color: var(--forest); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: background .15s, color .15s; }
+.focus-btn:hover:not(:disabled) { background: #eef5f0; }
+.focus-btn[aria-pressed="true"] { background: var(--forest); color: #fff; }
+.focus-btn[aria-pressed="true"]:hover { background: #1f4a37; }
+.focus-btn:disabled { opacity: .45; cursor: default; }
+.focus-btn .fi { font-size: 13px; line-height: 1; }
 .lp-body { overflow-y: auto; padding: 2px 14px 10px; flex: 1; min-height: 0; }
 .lp-group { padding: 8px 0 6px; }
 .lp-group + .lp-group { border-top: 1px dashed var(--line); }
