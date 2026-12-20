@@ -1126,7 +1126,7 @@
       minRadius: num('pRadius', 6),
       steep35: $('pSteep').value,
       water: $('pWater').value,
-      sbAllow: $('pSb').value !== 'off',
+      sbMode: sbModeValue(),
       sbSlope: num('pSbSlope', 30),
       sbCut: num('pSbCut', 1.5),
       sbLanding: Math.min(20, Math.max(8, num('pSbLanding', 12))),
@@ -1138,15 +1138,26 @@
     $('pWidth').value = Number(P.width).toFixed(1);
     $('pGradeStd').value = P.gradeStd; $('pGradeMax').value = P.gradeMax;
     $('pRadius').value = P.minRadius; $('pSteep').value = P.steep35; $('pWater').value = P.water;
-    $('pSb').value = P.sbAllow === false ? 'off' : 'auto';
+    const mode = P.sbMode || 'auto';
+    document.querySelectorAll('input[name="pSb"]').forEach((el) => (el.checked = el.value === mode));
+    if (!sbModeValue()) document.querySelector('input[name="pSb"][value="auto"]').checked = true;
     $('pSbSlope').value = P.sbSlope; $('pSbCut').value = P.sbCut; $('pSbLanding').value = P.sbLanding;
     syncSbParams();
   }
-  /** 「ヘアピンカーブのみ」のときはスイッチバックの切替条件を淡色・入力不可に */
+  function sbModeValue() { const el = document.querySelector('input[name="pSb"]:checked'); return el ? el.value : null; }
+  const SB_DESC = {
+    auto: 'まず<b>ヘアピンカーブ</b>で折り返し、下の条件に当てはまる急斜面・高い切土の場所だけ、自動で<b>スイッチバック</b>にします。迷ったらこれを選んでください。',
+    off: 'スイッチバックは使わず、折り返しはすべて<b>ヘアピンカーブ</b>にします。ヘアピンを造れない急斜面は迂回するため、道が長くなったり、ルートが見つからなかったりすることがあります。',
+    only: '折り返しはすべて<b>スイッチバック</b>（踊り場で切り返し）にします。潰れ地・土工は減りますが、毎回<b>車両の後進</b>が必要です。半径13m程度以上の緩いカーブは通常どおり使います。',
+  };
+  /** 選んだ折り返し方法の説明を出し、関係のない設定欄を淡色・入力不可にする */
   function syncSbParams() {
-    const off = $('pSb').value === 'off';
-    $('pSb').closest('.param-grid').classList.toggle('sb-off', off);
-    ['pSbSlope', 'pSbCut', 'pSbLanding'].forEach((id) => ($(id).disabled = off));
+    const mode = sbModeValue() || 'auto';
+    $('sbDesc').innerHTML = SB_DESC[mode];
+    document.querySelectorAll('.sb-cond').forEach((el) => el.classList.toggle('off', mode !== 'auto'));
+    document.querySelectorAll('.sb-land').forEach((el) => el.classList.toggle('off', mode === 'off'));
+    $('pSbSlope').disabled = $('pSbCut').disabled = mode !== 'auto';
+    $('pSbLanding').disabled = mode === 'off';
   }
 
   /* ---------- 探索キュー（一覧の順＝親→子の順に1本ずつ処理） ---------- */
@@ -1410,13 +1421,20 @@
 
     // 探索条件（ブラウザに保存）
     const saveParams = () => { try { localStorage.setItem(PARAM_KEY, JSON.stringify(readParams())); } catch (e) { /* 保存不可 */ } };
-    ['pWidth', 'pGradeStd', 'pGradeMax', 'pRadius', 'pSteep', 'pWater', 'pSb', 'pSbSlope', 'pSbCut', 'pSbLanding'].forEach((id) => $(id).addEventListener('change', () => {
+    const paramInputs = ['pWidth', 'pGradeStd', 'pGradeMax', 'pRadius', 'pSteep', 'pWater', 'pSbSlope', 'pSbCut', 'pSbLanding'].map($)
+      .concat([...document.querySelectorAll('input[name="pSb"]')]);
+    paramInputs.forEach((el) => el.addEventListener('change', () => {
       syncSbParams();
       saveParams();
       if (S.routes.some((r) => r.result || r.fail)) toast('探索条件を変更しました。「ルートを探索」で選択中の路線を再計算できます。');
     }));
     $('btnResetParams').onclick = () => { writeParams(E.DEFAULT_PARAMS); saveParams(); };
-    try { const saved = JSON.parse(localStorage.getItem(PARAM_KEY)); if (saved) writeParams(Object.assign({}, E.DEFAULT_PARAMS, saved)); } catch (e) { /* 無視 */ }
+    try {
+      const saved = JSON.parse(localStorage.getItem(PARAM_KEY));
+      if (saved && saved.sbMode == null && saved.sbAllow === false) saved.sbMode = 'off';   // v0.4.0 の保存値「ヘアピンカーブのみ」を引き継ぐ
+      if (saved) writeParams(Object.assign({}, E.DEFAULT_PARAMS, saved));
+    } catch (e) { /* 無視 */ }
+    syncSbParams();
 
     $('zoomIn').onclick = () => view.zoomAt(view.w / 2, view.h / 2, 1.5);
     $('zoomOut').onclick = () => view.zoomAt(view.w / 2, view.h / 2, 1 / 1.5);

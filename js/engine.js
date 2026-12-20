@@ -511,7 +511,7 @@
     water: 'normal',     // 沢筋回避 'weak' | 'normal' | 'strong'
     cutMax: 1.5,         // 切土高の目安 m 指針 第2-4(1)
     cutSlope: 0.6,       // 切土のり勾配（6分）
-    sbAllow: true,       // スイッチバック（切り返し）を使う
+    sbMode: 'auto',      // 折り返し方法: auto=基準外のヘアピンはスイッチバックへ / off=ヘアピンのみ / only=すべてスイッチバック
     sbSlope: 30,         // この地盤傾斜（度）以上の折り返しはカーブをやめスイッチバックへ
     sbCut: 1.5,          // ヘアピンの切盛高がこれ（m）を超える折り返しはスイッチバックへ
     sbLanding: 12,       // 踊り場（突っ込み）の長さ m
@@ -540,7 +540,11 @@
   const SB_COST = 80;           // スイッチバック1箇所の基本付加コスト（m 相当。切り返し操作の手間）。良いカーブよりやや不利
   const BAD_HAIRPIN_COST = 80;  // 基準を外れたカーブ（スイッチバックへ切り替えるべきもの）を次善で使うときの付加コスト
 
-  function mergeParams(p) { return Object.assign({}, DEFAULT_PARAMS, p || {}); }
+  function mergeParams(p) {
+    const P = Object.assign({}, DEFAULT_PARAMS, p || {});
+    if (!['auto', 'off', 'only'].includes(P.sbMode)) P.sbMode = 'auto';
+    return P;
+  }
 
   /** 地盤傾斜（度）によるメートル当たり付加コスト */
   function slopeCost(b, P) {
@@ -779,7 +783,8 @@
     const closed = new Uint8Array(NS);
     const heap = new Heap(1 << 18);
     const tanMax = Math.tan(P.gradeMax * RAD);
-    const maxDk = Math.max(1, Math.floor((R * res / P.minRadius) / (2 * Math.PI / ND) + 1e-6));
+    // 「スイッチバックのみ」では、通常の前進を緩いカーブ（1区間 22.5° まで）に限り、急な折り返しはすべて切り返しで行う
+    const maxDk = P.sbMode === 'only' ? 1 : Math.max(1, Math.floor((R * res / P.minRadius) / (2 * Math.PI / ND) + 1e-6));
     const gc = goalQ % w, gr = (goalQ / w) | 0, gz = z[goalQ];
     const heur = (c, r, zz) => Math.max(Math.hypot(c - gc, r - gr) * res, Math.abs(zz - gz) / tanMax);
     const sc0 = startQ % w, sr0 = (startQ / w) | 0;
@@ -895,12 +900,13 @@
       //  ヘアピン一式を左右それぞれ試し、指針の基準に照らして「良いカーブ」なら採用。
       //  良くない（円弧部の平均地盤傾斜 ≥ sbSlope、または平均切盛高 > sbCut）か作れない場合は、
       //  スイッチバックが作れればそちらに切り替える（作れなければ、基準内のヘアピンを次善として残す）。
+      //  sbMode: off=ヘアピンのみ（常に「良い」扱い） / only=ヘアピンは使わずスイッチバックだけで折り返す。
       if (bq < SB_MAX_SLOPE) {
         const k2 = (k + ND / 2) % ND;
         let land;   // 踊り場は左右共通。必要になったときに一度だけ探す
         for (let side = 0; side < 2; side++) {
           let hairMove = null, hairGood = false;
-          if (bq < HAIRPIN_MAX_SLOPE) {
+          if (bq < HAIRPIN_MAX_SLOPE && P.sbMode !== 'only') {
             const hp = hair[k * 2 + side];
             const c2 = c + hp.dc, r2 = r + hp.dr;
             if (c2 >= 0 && r2 >= 0 && c2 < w && r2 < h) {
@@ -925,13 +931,13 @@
                   const siteF = 1 + 3 * clamp((bMax - 15) / 15, 0, 1);
                   hairMove = { s2: q2 * ND + k2, c2, r2, z2, cost: hp.len * (1 + sum / hp.n + gradeCost(t, P) + dev / hp.n) + HAIRPIN_COST * siteF };
                   // 判定は円弧部の平均（0.5m DEM の局所ノイズで1セルだけ急な所に振り回されないように）
-                  hairGood = !P.sbAllow || (aSlope / aN < P.sbSlope && aDev / aN <= P.sbCut);
+                  hairGood = P.sbMode === 'off' || (aSlope / aN < P.sbSlope && aDev / aN <= P.sbCut);
                 }
               }
             }
           }
           let sbUsed = false;
-          if (!hairGood && P.sbAllow && land === undefined) land = findLanding(W, PR, c, r, k, zq);
+          if (!hairGood && P.sbMode !== 'off' && land === undefined) land = findLanding(W, PR, c, r, k, zq);
           if (!hairGood && land) {
             for (let ai = 0; ai < SB_ANGLES.length; ai++) {
               const type = 3 + side * 2 + ai;
@@ -1181,7 +1187,8 @@
       b.dist = ds[bi];
       for (let i = Math.max(0, bi - ex); i <= Math.min(n - 1, bi + ex); i++) nearSb[i] = 1;
     });
-    // ヘアピン: 30m 区間内で進行方向が 120°以上変化（スイッチバック周辺を除く）
+    // ヘアピン: 30m 区間内で進行方向が 135°以上変化（スイッチバック周辺を除く）。
+    // 半径 6〜8m のヘアピンは 30m 内でほぼ 180° 曲がる。半径 13m 程度以上の緩い大カーブ（120°前後）は数えない
     let hairpins = 0, steepCurve = 0;
     const win = Math.max(2, Math.round(30 / step)), cw = Math.max(1, Math.round(10 / step));
     const dh = (i) => { let d = heading[i + 1] - heading[i]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
@@ -1189,7 +1196,7 @@
       let s = 0;
       let skip = false;
       for (let j = i; j < i + win; j++) { s += dh(j); if (nearSb[j]) skip = true; }
-      if (!skip && Math.abs(s) >= 120 * RAD) { hairpins++; i += win; } else i++;
+      if (!skip && Math.abs(s) >= 135 * RAD) { hairpins++; i += win; } else i++;
     }
     // 急勾配とカーブの重なり（10m で 30°以上曲がる区間で勾配が標準上限超）
     for (let i = 0; i < n - cw - 1; i++) {
