@@ -17,6 +17,11 @@ by YAGU-LAB
 - `js/` … 画面処理（app / viewer / profile）、座標系（crs）、Shapefile・GeoJSON 読込（vector）、解析エンジン（engine）、Web Worker（worker）
 - `lib/` … 同梱ライブラリ（geotiff.js, proj4js。ライセンスは `lib/LICENSES.txt`）
 - `reference/` … 参照資料
+- `sample/` … 「サンプルで試す」の地形データ（出典は下記・`sample/README.md`）
 
 ## ローカルでの起動
 ブラウザの制約により `index.html` を直接開くと動作しません。Web サーバー経由で開いてください（例: `python3 -m http.server 8000` → http://localhost:8000/ ）。
+
+## サンプルデータの出典
+「サンプルで試す」の地形（`sample/sample_dem.tif`）は、以下の著作物を改変して利用しています。
+兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)）

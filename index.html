@@ -26,7 +26,7 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.0.11.0</span>
+        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.0.12.0</span>
       </div>
     </div>
     <div class="top-actions">
@@ -34,7 +34,7 @@
         <span class="ico">📂</span>DEMデータを開く
       </button>
       <input type="file" id="fileDem" accept=".tif,.tiff,.tfw,.tifw,.wld" multiple hidden>
-      <button id="btnSample" class="btn" title="架空の山の地形で操作を試せます">サンプルで試す</button>
+      <button id="btnSample" class="btn" title="兵庫県の 50cmメッシュDEM の一部（800m×600m）で操作を試せます">サンプルで試す</button>
       <label class="crs-select" title="データの座標系（平面直角座標系）。自動認識できない場合はここで選んでください">
         <span class="crs-label">座標系</span>
         <select id="selCrs"></select>
@@ -211,8 +211,6 @@
                 <label class="seg-opt" title="急斜面での大きなカーブを避け、スイッチバックを積極的に使って土工量の少ない線形を探します"><input type="radio" name="pSb" value="only"><span><b>急斜面・<wbr>切り返し優先</b><small>土工量抑制</small></span></label>
               </div>
               <p class="sb-desc" id="sbDesc"></p>
-              <button id="btnRerunAll" class="btn btn-small btn-block rerun-btn" disabled title="今の探索条件（方針・勾配など）で、すべての路線を探索し直します">↻ この条件ですべての路線を再探索</button>
-              <p class="rerun-note" id="rerunNote" hidden>探索条件が変わっています。今の路線は前の条件のままです。押すと新しい条件で探索し直します。</p>
               <div class="param-grid sb-grid">
                 <span class="sb-sub sb-cond">スイッチバックへの切替条件（標準のとき）</span>
                 <label for="pSbSlope" class="sb-cond">地盤傾斜</label>
@@ -351,6 +349,7 @@
           </div>
         </div>
 
+        <div id="mapCredit" class="map-credit" hidden></div>
         <div id="scaleBar" class="scale-bar"><div class="scale-line"></div><span></span></div>
         <div id="attribution" class="attribution" hidden>背景：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a></div>
 
@@ -422,13 +421,12 @@
 
   <dialog id="dlgParam" class="dialog dialog-sm">
     <form method="dialog">
-      <h2>探索条件を変更しました</h2>
-      <p>今の路線（<b id="dlgParamN"></b> 本）を、新しい条件で探索し直しますか？</p>
-      <p class="muted small">探索し直すと、地図の路線の線形が変わります（「↶ 元に戻す」で取り消せます）。<br>「条件だけ変える」を選ぶと、路線はそのままで、あとから「この条件ですべての路線を再探索」で反映できます。</p>
+      <h2>探索条件の変更</h2>
+      <p>新しい条件で、今の路線（<b id="dlgParamN"></b> 本）をすべて探索し直します。地図の路線の形が変わります。</p>
+      <p class="muted small">「キャンセル」を押すと、条件は元に戻り、路線もそのままです。<br>探索し直したあとでも、「↶ 元に戻す」で条件と路線を元に戻せます。</p>
       <div class="dlg-btns">
-        <button value="revert" class="btn" autofocus>元の条件に戻す</button>
-        <button value="later" class="btn">条件だけ変える</button>
-        <button value="rerun" class="btn btn-primary">再探索する</button>
+        <button value="cancel" class="btn" autofocus>キャンセル</button>
+        <button value="rerun" class="btn btn-primary">変更して再探索</button>
       </div>
     </form>
   </dialog>
@@ -452,7 +450,7 @@
         <li><b>目安ライン</b>（「① 探索」の種類のタブの下。どのタブからでも操作できます）：幹線・支線・既設路網を基線にして、対象エリアの中に斜面長で一定間隔のガイド（青緑の破線）を引きます。刻み方は「均等割り」（上下の道の間を等分し、間隔を設定値以下にする）「下の道から」「上の道から」の3通りです。「👁 表示中」で一時的に隠せます。「🗑 ラインを消去」しても、作成済みの路線は消えません。</li>
         <li><b>支線（自動）</b>：目安ラインを引いてから「自動で作成」を押すと、低いラインから1本ずつ、近くの道（先に作った支線（自動）も含む）から短く分岐し、ラインに沿う支線を作ります。交差する案や大きく遠回りする案は使わずに別の分岐点を試し、最後に道で拾えていない目安ラインの部分（空白）を近くの道から埋めます。「まとめて削除」で自動作成分だけを消せます。</li>
         <li><b>探索結果</b>：「幹線」「支線」「支線（自動）」に分けて一覧になります。クリックで選択、「選択解除」（Esc キー）で選択なしに戻ります。見出しの「👁」でその種類を地図から一時的に隠し（データは残ります）、「🗑」でその種類だけをまとめて削除します。「路線をすべて削除」で全路線を消去します（基線の道がなくなると目安ラインも消えます）。</li>
-        <li><b>探索条件</b>：方針や勾配などを変えたら、「路線探索の方針」のすぐ下の「この条件ですべての路線を再探索」で全路線を引き直します（「自動で探索」がオンなら自動で引き直します）。</li>
+        <li><b>探索条件</b>：方針や勾配などを変えると、「探索条件の変更」の小窓が出ます。「変更して再探索」で全路線を新しい条件で引き直し、「キャンセル」で条件を元に戻します（路線はそのまま）。誤って触っても路線は変わりません。</li>
         <li><b>交差しない路線</b>：計画した路線どうしは、分岐点（T字・Y字）を除いて交差・重なりません。後から探索する路線が、先にある路線を避けます。既設路網を横切ってよいかは「③ 探索条件」の「既設路網との交差」で選べます。</li>
         <li><b>評価を確認</b>：画面下の評価表と縦断面図で、勾配の超過やヘアピン、沢の横断箇所などを確認します。緑・橙・赤の色や ⚠ は図上の<b>目安・注意</b>で、「通行不可」「失敗」の意味ではありません（橙＝指針が認める範囲だが配慮が必要、赤・⚠＝指針の上限・目安を超えるので現地で要確認）。</li>
         <li><b>路線の色</b>：幹線は黒、支線は青、支線（自動）は紫です。選んだ路線は縦断勾配で色分けされます（「表示・凡例」の「縦断勾配で色分け」をオンにすると全路線）。</li>
@@ -466,6 +464,9 @@
         <li>エリアの上で右クリックすると、そのエリアを削除できます。</li>
         <li>画面右上の「<b>↶ 元に戻す</b>」（Ctrl+Z / ⌘Z）で、点の配置・路線の削除・目安ライン・エリアなどの操作を1手ずつ（最大30手）取り消せます。「<b>⟲ 全リセット</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
       </ul>
+      <h3>サンプルデータについて</h3>
+      <p class="help-lead">「サンプルで試す」の地形は、兵庫県の 50cmメッシュ DEM の一部（800m × 600m）を切り出し、Float32 形式に変換して使っています。</p>
+      <p class="help-credit">このサンプルは、以下の著作物を改変して利用しています。<br>兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）</p>
       <p class="warn-box">本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと。DEM から推定した沢筋・傾斜・切土高・既設路網は目安です。</p>
       <div class="dialog-actions"><span class="credit">作業道NAVI <b>by YAGU-LAB</b></span><button class="btn btn-primary" value="close">閉じる</button></div>
     </form>

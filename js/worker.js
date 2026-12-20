@@ -14,9 +14,23 @@ const handlers = {
     const dem = await readDemFiles(msg.files, progress);
     return prepare(dem, progress);
   },
+  /**
+   * サンプル：兵庫県 50cmメッシュDEM の一部（800m×600m、Float32 に変換・圧縮）を sample/ から読む。
+   * 取得できないとき（オフラインで未キャッシュなど）は、架空の地形で代用する。
+   */
   async loadSample(msg, progress) {
-    progress('サンプル地形を生成中…', 0.05);
-    return prepare(SDEngine.makeSample(), progress);
+    progress('サンプルDEMを読込中…', 0.03);
+    let dem;
+    try {
+      const res = await fetch('../sample/sample_dem.tif');
+      if (!res.ok) throw new Error(String(res.status));
+      dem = await readDemFiles([{ name: 'sample_dem.tif', buffer: await res.arrayBuffer() }], progress);
+      Object.assign(dem, { name: 'サンプル（兵庫県 50cmメッシュDEM の一部）', sample: 'real' });
+    } catch (e) {
+      progress('サンプル地形を生成中…', 0.05);
+      dem = Object.assign(SDEngine.makeSample(), { sample: 'synthetic' });
+    }
+    return prepare(dem, progress);
   },
   clear() {
     AN = null; // DEMデータの削除（メモリを解放）
@@ -91,6 +105,7 @@ function prepare(dem, progress) {
       epsg: dem.epsg || null, crsText: dem.crsText || '', dtype: dem.dtype || 'Float32',
       decimated: dem.decimated || 1, zmin, zmax, analysisRes: AN.res,
       validArea: valid * AN.res * AN.res,
+      sample: dem.sample || null,
     },
     display: { w: D.w, h: D.h, res: D.res, x0: D.x0, y0: D.y0, shade: D.shade, slope: D.slope },
     stream: { w: AN.w, h: AN.h, res: AN.res, x0: AN.x0, y0: AN.y0, img: streamImg },

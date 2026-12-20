@@ -2,3 +2,4 @@
 *.log
 node_modules/
 reference/住友林業_frd_pamphlet.pdf
+sample/DEM_sample.tif

@@ -111,6 +111,7 @@
   function snapshot(label) {
     return {
       label, sel: S.sel, kind: S.kind, guides: S.guides, areas: S.areas.slice(), networks: S.networks.slice(),
+      params: S.paramsSet,   // 路線を探索したときの探索条件（「元に戻す」で条件も一緒に戻す）
       routes: S.routes.map((r) => Object.assign({}, r, { pts: { start: r.pts.start, vias: r.pts.vias.slice(), goal: r.pts.goal } })),
     };
   }
@@ -132,6 +133,7 @@
     if (S.busy || routeQueue.size) { toast('探索中は元に戻せません。終わってからもう一度押してください。', true); return; }
     const h = history.pop();
     Object.assign(S, { routes: h.routes, areas: h.areas, networks: h.networks, guides: h.guides, kind: h.kind });
+    if (h.params && h.params !== S.paramsSet) { writeParams(JSON.parse(h.params)); syncSbParams(); S.paramsSet = h.params; saveParams(); }
     S.sel = h.routes.some((r) => r.id === h.sel) ? h.sel : null;
     S.hover = null; S.hoverIdx = -1; S.draft = null;
     setMode(null);
@@ -841,7 +843,7 @@
     setMode(null);
     if (S.tab === 'design') setKind('main'); else renderRoutePanel();
     await loadContours();
-    toast(`${m.name === 'サンプル地形（架空）' ? 'サンプル地形（架空の山腹）' : 'DEMデータ'}を読み込みました。茶色は地形から推定した既設路網です。` +
+    toast(`${m.sample === 'real' ? 'サンプルDEM（兵庫県 50cmメッシュDEM の一部）' : m.sample ? 'サンプル地形（架空の山腹）' : 'DEMデータ'}を読み込みました。茶色は地形から推定した既設路網です。` +
       msgs.join('') + '準備ができたら「ルート設計に進む」で起点・終点を置きます。');
   }
   /** DEM全体を、右上の「表示・凡例」パネルに隠れないように表示 */
@@ -881,8 +883,13 @@
     toast('DEMデータを削除しました。');
   }
 
+  /** サンプルDEMの出典（CC BY 4.0 の表示。地図の左下・DEMデータ欄・使い方に出す） */
+  const SAMPLE_CREDIT = 'このサンプルは、以下の著作物を改変して利用しています。<br>兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県' +
+    '（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）';
   function renderDemInfo() {
     const m = S.meta;
+    $('mapCredit').hidden = !(m && m.sample === 'real');
+    $('mapCredit').innerHTML = SAMPLE_CREDIT;
     if (!m) {
       $('demInfo').className = 'muted small';
       $('demInfo').innerHTML = 'まだ読み込まれていません。上の「DEMデータを開く」から GeoTIFF（.tif）を選ぶか、地図エリアにファイルをドラッグしてください。';
@@ -897,6 +904,8 @@
       ['解析格子', `${fmt(m.analysisRes, 2)} m（平滑化して勾配・水系を解析）`],
     ];
     let html = '<table class="info-table">' + rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('') + '</table>';
+    if (m.sample === 'real') html += `<div class="info-credit">${SAMPLE_CREDIT}</div>`;
+    else if (m.sample) html += '<div class="info-warn">サンプルDEMを取得できなかったため（オフラインなど）、架空の地形で表示しています。</div>';
     if (m.decimated > 1) html += `<div class="info-warn">データが大きいため、${m.decimated} セルごとに間引いて読み込みました（${fmt(m.res, 2)} m メッシュ相当）。範囲を絞ると元の精度で解析できます。</div>`;
     if (!S.epsg) html += '<div class="info-warn">座標系を自動認識できませんでした。画面上部の「座標系」で、データの平面直角座標系（系番号）を選んでください。ルート探索は座標系を選ばなくても使えます。</div>';
     $('demInfo').className = 'small';
@@ -1079,7 +1088,8 @@
       toast((msg ? msg + ' ' : '') + `回避エリアに重なる路線（${names}）を引き直します。`);
       requestRoutes(hits.map((r) => r.id));
     } else if (hits.length) {
-      toast((msg ? msg + ' ' : '') + `回避エリアに重なる路線があります（${names}）。「③ 探索条件」の「この条件ですべての路線を再探索」で引き直してください。`, true);
+      if (confirm(`回避エリアに重なる路線があります（${names}）。\n回避エリアを避けるように引き直しますか？`)) requestRoutes(hits.map((r) => r.id));
+      else toast((msg ? msg + ' ' : '') + `回避エリアに重なる路線（${names}）は、そのままです。路線を選んで「ルートを探索」で引き直せます。`, true);
     } else if (msg) toast(msg);
   }
   /** エリアの削除：回避エリアなら、その近くを通る路線と作成できなかった路線を引き直す */
@@ -1559,8 +1569,6 @@
     $('networkTotal').innerHTML = networkSummary();
     $('btnDeselect').disabled = !sel;
     $('btnClear').disabled = !S.routes.length || S.busy;
-    $('btnRerunAll').disabled = !S.routes.some((r) => r.pts.start && r.pts.goal) || S.busy;
-    renderRerunNote();
     renderPointList();
     showRouteResult();
   }
@@ -1587,20 +1595,7 @@
     view.requestRender();
     if ($('chkAuto').checked && r.pts.start && r.pts.goal) requestRoutes([r.id]);
   }
-  /** 起点・終点のそろった路線（ids 省略時はすべて）を探索し直す */
-  /** すべての路線を今の探索条件で探索し直す（路線の線形が今の条件にそろう） */
-  function rerunAllNow() {
-    S.paramsUsed = JSON.stringify(readParams());
-    rerunRoutes();
-    renderRerunNote();
-  }
-  /** 条件を変えたのに路線をまだ探索し直していないとき、再探索ボタンを目立たせて知らせる */
-  function renderRerunNote() {
-    const dirty = !!S.paramsUsed && S.paramsUsed !== S.paramsSet && S.routes.some((r) => r.result || r.fail);
-    $('btnRerunAll').classList.toggle('btn-primary', dirty);
-    $('rerunNote').hidden = !dirty;
-  }
-  /** 探索条件を変えたときの確認の小窓。'rerun' / 'later' / それ以外（元に戻す） */
+  /** 探索条件を変えたときの確認の小窓。'rerun'（変更して再探索）／それ以外（キャンセル・Esc） */
   function askParamRerun(n) {
     return new Promise((res) => {
       const d = $('dlgParam');
@@ -1610,12 +1605,15 @@
       d.showModal();
     });
   }
+  /** 起点・終点のそろった路線（filter で絞り込み。省略時はすべて）を探索し直す */
   function rerunRoutes(filter = () => true) {
     const ids = S.routes.filter((r) => r.pts.start && r.pts.goal && filter(r)).map((r) => r.id);
     if (ids.length) requestRoutes(ids);
     return ids.length;
   }
 
+  /** 探索条件をブラウザに保存（次回の起動で復元） */
+  function saveParams() { try { localStorage.setItem(PARAM_KEY, JSON.stringify(readParams())); } catch (e) { /* 保存不可 */ } }
   function readParams() {
     const num = (id, def) => { const v = parseFloat($(id).value); return isFinite(v) ? v : def; };
     const P = {
@@ -2066,7 +2064,6 @@
     $('routeGroups').onmouseover = (e) => { const li = e.target.closest('li[data-route]'); setHover(li ? +li.dataset.route : null, false); };
     $('routeGroups').onmouseleave = () => setHover(null, false);
     $('btnDeselect').onclick = deselect;
-    $('btnRerunAll').onclick = () => { if (S.busy) return; remember('すべての路線を再探索'); rerunAllNow(); };
     $('btnClear').onclick = () => {
       if (S.busy || !S.routes.length) return;
       const orphan = S.guides && !S.networks.length;   // 基線が既設路網なしなら、目安ラインも意味がなくなる
@@ -2080,32 +2077,34 @@
     };
 
     // 探索条件（ブラウザに保存）
-    const saveParams = () => { try { localStorage.setItem(PARAM_KEY, JSON.stringify(readParams())); } catch (e) { /* 保存不可 */ } };
     const paramInputs = ['pWidth', 'pGradeStd', 'pGradeMax', 'pRadius', 'pSteep', 'pWater', 'pCrossNet', 'pSbSlope', 'pSbCut', 'pSbLanding'].map($)
       .concat([...document.querySelectorAll('input[name="pSb"]')]);
     /**
      * 探索条件の変更：路線があるときは、すぐには探索し直さず、小窓で確かめる（誤操作で路線が変わらないように）。
-     *  再探索する … すべての路線を新しい条件で探索し直す（「元に戻す」で取り消せる）
-     *  条件だけ変える … 路線はそのまま。「この条件ですべての路線を再探索」を押すまで反映しない
-     *  元の条件に戻す（Esc も同じ） … 変更を取り消す
+     *  変更して再探索 … すべての路線を新しい条件で探索し直す（「元に戻す」で条件と路線を一緒に戻せる）
+     *  キャンセル（Esc も同じ） … 条件を元に戻す。路線もそのまま
+     * こうして、画面の探索条件と路線の線形が常にそろう（だから「すべて再探索」ボタンは置かない）。
      */
     const onParamChange = async () => {
       syncSbParams();
       const now = JSON.stringify(readParams());
       if (now === S.paramsSet) return;
       const n = S.routes.filter((r) => r.pts.start && r.pts.goal).length;
-      if (!n || !S.routes.some((r) => r.result || r.fail)) { S.paramsSet = S.paramsUsed = now; saveParams(); return; }
-      const ans = await askParamRerun(n);
-      if (ans === 'rerun' || ans === 'later') {
+      if (n && S.routes.some((r) => r.result || r.fail)) {
+        if (await askParamRerun(n) !== 'rerun') {
+          writeParams(JSON.parse(S.paramsSet));
+          syncSbParams();
+          toast('探索条件の変更をキャンセルしました。条件も路線も元のままです。');
+          return;
+        }
+        remember('探索条件の変更');   // 変更前の条件（S.paramsSet）と路線を記録
         S.paramsSet = now;
         saveParams();
-        if (ans === 'rerun') { remember('探索条件の変更と再探索'); rerunAllNow(); }
-        else { renderRerunNote(); toast('探索条件だけを変更しました。路線はそのままです。「この条件ですべての路線を再探索」で反映できます。'); }
-      } else {
-        writeParams(JSON.parse(S.paramsSet));
-        syncSbParams();
-        toast('探索条件を元に戻しました。路線は変わっていません。');
+        rerunRoutes();
+        return;
       }
+      S.paramsSet = now;
+      saveParams();
     };
     paramInputs.forEach((el) => el.addEventListener('change', onParamChange));
     $('btnResetParams').onclick = () => { writeParams(E.DEFAULT_PARAMS); onParamChange(); };
@@ -2115,7 +2114,7 @@
       if (saved) writeParams(Object.assign({}, E.DEFAULT_PARAMS, saved));
     } catch (e) { /* 無視 */ }
     syncSbParams();
-    S.paramsSet = S.paramsUsed = JSON.stringify(readParams());
+    S.paramsSet = JSON.stringify(readParams());   // 今の路線を探索した（＝画面に出ている）探索条件
 
     $('zoomIn').onclick = () => view.zoomAt(view.w / 2, view.h / 2, 1.5);
     $('zoomOut').onclick = () => view.zoomAt(view.w / 2, view.h / 2, 1 / 1.5);
