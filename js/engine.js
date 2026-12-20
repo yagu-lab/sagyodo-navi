@@ -1363,22 +1363,58 @@
     const D = new Float32Array(N).fill(Infinity), U = new Float32Array(N).fill(Infinity);
     pathLen(D, -1);
     pathLen(U, 1);
-    // 2) 段の番号 V（整数の所が目安ライン）
+    // 2) 段の番号 V（整数の所が目安ライン）。窓の全セルで求め（延長の手がかりに使う）、対象エリア外は最後に消す
     const V = new Float32Array(N).fill(NaN), half = S / 2, BETA = 0.15;
-    let nOut = 0;
     for (let q = 0; q < N; q++) {
-      if (!inT[q]) continue;
       const d = D[q], u = U[q], hasD = d < Infinity, hasU = u < Infinity;
       if (hasD && hasU) {
         if (base === 'even') {
           const T = d + u, n = Math.floor(T / S), ne = n + clamp((T - n * S) / (BETA * S), 0, 1);
           V[q] = T > 0 ? d * ne / T : 0;
-          if (u < half || d < half) cut[q] = 1;
-        } else if (base === 'up') { V[q] = d / S; if (u < half) cut[q] = 1; }
-        else { V[q] = u / S; if (d < half) cut[q] = 1; }
+          if (inT[q] && (u < half || d < half)) cut[q] = 1;
+        } else if (base === 'up') { V[q] = d / S; if (inT[q] && u < half) cut[q] = 1; }
+        else { V[q] = u / S; if (inT[q] && d < half) cut[q] = 1; }
       } else if (hasD) V[q] = d / S;        // いちばん上の道より上
       else if (hasU) V[q] = u / S;          // いちばん下の道より下
-      else nOut++;                          // 道へたどれない（窪地・範囲外へ流れる 等）
+    }
+    // 2b) 道の端より横の斜面（最大傾斜線が道に当たらず、谷底や窓の外へ抜ける所）は、そのままでは段の番号がない。
+    //     そこでは、たどれた斜面との境（＝道の端をかすめる最大傾斜線）から等高線に沿って段の番号を延ばす：
+    //     境の最寄りのセル s から V = V(s) + (z − z(s))×(V の高さ方向の変化率 at s)。目安ラインは道の端の先も
+    //     等高線に沿って続き、対象エリアの端まで届く（道を延ばせば集材できる斜面なので）
+    const src = new Int32Array(N).fill(-1), queue = new Int32Array(N);
+    let qh = 0, qt = 0;
+    for (let q = 0; q < N; q++) if (V[q] === V[q]) { src[q] = q; queue[qt++] = q; }
+    while (qh < qt) {
+      const q = queue[qh++], c = q % w, r = (q / w) | 0;
+      for (let t = 0; t < 8; t++) {
+        const c2 = c + DC[t], r2 = r + DR[t];
+        if (c2 < 0 || r2 < 0 || c2 >= w || r2 >= h) continue;
+        const q2 = r2 * w + c2;
+        if (src[q2] >= 0 || z[q2] !== z[q2]) continue;
+        src[q2] = src[q]; queue[qt++] = q2;
+      }
+    }
+    const V0 = V.slice();   // 延ばす前の値（下のループで V を書き換えるので、手がかりはこちらから読む）
+    const grad = (q) => {   // 境のセル q での V の高さ方向の変化率 dV/dz（中心差分。急すぎる値は抑える）
+      const c = q % w, r = (q / w) | 0, at = (cc, rr) => (cc < 0 || rr < 0 || cc >= w || rr >= h ? NaN : V0[rr * w + cc]);
+      const zt = (cc, rr) => (cc < 0 || rr < 0 || cc >= w || rr >= h ? NaN : z[rr * w + cc]);
+      const pick = (a, b, o) => (a === a && b === b ? (a - b) / 2 : a === a ? a - o : b === b ? o - b : 0);
+      const vx = pick(at(c + 1, r), at(c - 1, r), V0[q]), vy = pick(at(c, r + 1), at(c, r - 1), V0[q]);
+      const zx = pick(zt(c + 1, r), zt(c - 1, r), z[q]), zy = pick(zt(c, r + 1), zt(c, r - 1), z[q]);
+      const g2 = zx * zx + zy * zy;
+      return g2 > 1e-6 ? clamp((vx * zx + vy * zy) / g2, -3 / S, 3 / S) : 0;
+    };
+    const gCache = new Map();
+    let nExt = 0, nOut = 0;
+    for (let q = 0; q < N; q++) {
+      if (!inT[q]) { V[q] = NaN; continue; }
+      if (V[q] === V[q]) continue;
+      const s = src[q];
+      if (s < 0) { nOut++; continue; }   // 窓の中にたどれる斜面がまったくない
+      let g = gCache.get(s);
+      if (g === undefined) gCache.set(s, (g = grad(s)));
+      V[q] = Math.max(0, V0[s] + (z[q] - z[s]) * g);
+      nExt++;
     }
     // 3) 等値線。V を少し均して（半径 約 0.12×間隔）、本数が変わる所や最大傾斜線が分かれる所の小さな段差をなだらかにする。
     //    それでも大きく不連続な所は線を引かない
@@ -1446,7 +1482,8 @@
     const total = lines.reduce((t, l) => t + l.length, 0);
     return {
       ok: true, base, spacing: S, lines, total, areaHa: nT * res * res / 10000, gridRes: res,
-      uncovered: nOut / nT,   // 道へたどれず、目安ラインを引けなかったセルの割合
+      uncovered: nOut / nT,   // 目安ラインを引けなかったセルの割合
+      extended: nExt / nT,    // 道の端より横で、等高線に沿って延ばしたセルの割合
     };
   }
 

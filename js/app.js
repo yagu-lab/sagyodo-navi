@@ -98,6 +98,7 @@
     draft: null,            // 描画中のエリア {cat, type:'polygon', pts} | {cat, type:'brush', pts, r}
     snap: null,             // カーソル位置のスナップ候補 {p, kind, routeId, label}
     cursor: null,           // カーソルの world 座標
+    closing: false,         // 多角形の描画中、カーソルが始点に重なっている（クリックで閉じる）
     hoverIdx: -1,
     busy: false,
   };
@@ -552,7 +553,7 @@
     const d = S.draft, dm = drawModeOf(S.mode);
     if (d && d.type === 'polygon' && d.pts.length) {
       const st = CAT[d.cat];
-      const pts = S.cursor ? d.pts.concat([S.cursor]) : d.pts;
+      const pts = S.cursor && !S.closing ? d.pts.concat([S.cursor]) : d.pts;   // 始点に重なったら閉じた形を見せる
       pathOf(ctx, v, pts, pts.length > 2);
       if (pts.length > 2) { ctx.fillStyle = st.fill; ctx.fill(); }
       ctx.strokeStyle = st.stroke; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
@@ -562,6 +563,14 @@
         ctx.fillStyle = i === 0 ? '#fff' : st.stroke; ctx.fill();
         ctx.lineWidth = 2; ctx.strokeStyle = st.stroke; ctx.stroke();
       });
+      if (S.closing) {   // 始点を大きく光らせ、閉じられることを示す
+        const [sx, sy] = v.toScreen(d.pts[0][0], d.pts[0][1]);
+        ctx.beginPath(); ctx.arc(sx, sy, 11, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.fill();
+        ctx.lineWidth = 3; ctx.strokeStyle = st.stroke; ctx.stroke();
+        ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.fillStyle = st.stroke; ctx.fill();
+        drawTag(ctx, sx + 16, sy, 'クリックで閉じる');
+      }
     }
     if (dm && dm.shape === 'brush' && S.cursor && !d) {
       const [sx, sy] = v.toScreen(S.cursor[0], S.cursor[1]);
@@ -671,6 +680,10 @@
    * ほかの路線の線・点＝指差し（クリックで選択できる。線を光らせ「クリックで選択」を表示）
    */
   view.cursorAt = (sx, sy) => {
+    // 多角形の描画中、始点に重なったら「閉じられる」ことを示す（指差しカーソル＋始点の強調＋「クリックで閉じる」）
+    const closing = nearPolyStart(sx, sy);
+    if (closing !== S.closing) { S.closing = closing; view.requestRender(); }
+    if (closing) return 'close';
     let cur = null, hov = null;
     if (S.meta && !S.busy && !drawModeOf(S.mode)) {
       const m = view.hitTest(sx, sy);
@@ -829,7 +842,7 @@
     if (S.tab === 'design') setKind('main'); else renderRoutePanel();
     await loadContours();
     toast(`${m.name === 'サンプル地形（架空）' ? 'サンプル地形（架空の山腹）' : 'DEMデータ'}を読み込みました。茶色は地形から推定した既設路網です。` +
-      msgs.join('') + '準備ができたら「ルート設計へ進む」で起点・終点を置きます。');
+      msgs.join('') + '準備ができたら「ルート設計に進む」で起点・終点を置きます。');
   }
   /** DEM全体を、右上の「表示・凡例」パネルに隠れないように表示 */
   function fitDem() {
@@ -997,13 +1010,18 @@
     const n = areasOf(cat).reduce((mx, a) => { const m = a.name.match(re); return m ? Math.max(mx, +m[1]) : mx; }, 0);
     return `${CAT[cat].short}${n + 1 + offset}`;
   }
+  /** 描画中の多角形の始点に画面で CLOSE_PX 以内か（そこをクリックすると図形を閉じる） */
+  const CLOSE_PX = 10;
+  function nearPolyStart(sx, sy) {
+    const d = S.draft;
+    if (!d || d.type !== 'polygon' || d.pts.length < 3) return false;
+    const [fx, fy] = view.toScreen(d.pts[0][0], d.pts[0][1]);
+    return Math.hypot(fx - sx, fy - sy) <= CLOSE_PX;
+  }
   function addPolyVertex(x, y) {
     const dm = drawModeOf(S.mode);
     const d = S.draft;
-    if (d && d.pts.length >= 3) {
-      const [fx, fy] = view.toScreen(d.pts[0][0], d.pts[0][1]), [sx, sy] = view.toScreen(x, y);
-      if (Math.hypot(fx - sx, fy - sy) <= 10) { finishPolygon(); return; }
-    }
+    if (nearPolyStart(...view.toScreen(x, y))) { finishPolygon(); return; }
     if (!d) S.draft = { cat: dm.cat, type: 'polygon', pts: [] };
     S.draft.pts.push([x, y]);
     updateDrawBar();
@@ -1180,6 +1198,7 @@
    *     路線から 0.4×間隔 以内）ものを採用する。だめなら次の候補を試す。
    *  3. どの候補もだめなら、長いラインは半分に分けてそれぞれ試す（片側だけでも拾う）。
    *  4. 最後に、どの道からも 0.4×間隔 より離れた目安ラインの部分（空白）を拾い、同じ手順で埋める（2回まで）。
+   *     ここでは、エリアの隅などにできる短めのライン（max(30m, 間隔) 以上）も対象にする。
    * 起点＝分岐点、終点＝ラインの遠い方の端。経由点は置かず、分岐点→近い端→遠い端の「回廊」に沿わせて探索する。
    */
   async function createGuideRoutes() {
@@ -1187,7 +1206,9 @@
     if (!G || !G.lines.length || S.busy) return;
     const sp = G.spacing, tol = 0.4 * sp, minLine = Math.max(40, sp * 1.5), minPiece = Math.max(30, sp);
     const lines = G.lines.filter((l) => l.length >= minLine).map((l) => l.pts);   // engine で低い順に並んでいる
-    if (!lines.length) { toast('支線（自動）にできる長さの目安ラインがありません。'); return; }
+    // 空白埋めでは、エリアの隅などにできる短めのライン（max(30m, 間隔) 以上）も対象にする
+    const fillLines = G.lines.filter((l) => l.length >= minPiece).map((l) => l.pts);
+    if (!fillLines.length) { toast('支線（自動）にできる長さの目安ラインがありません。'); return; }
     if (lines.length > 12 && !confirm(`${lines.length} 本の目安ラインから支線（自動）を作って探索します。時間がかかる場合があります。よろしいですか？`)) return;
     remember('支線（自動）の作成');
     const made = [];
@@ -1231,7 +1252,7 @@
       }
       // 4. 空白を埋める：道で拾えていない目安ラインの部分から、近くの道（先に作った支線（自動）を含む）へつなぐ
       for (let pass = 0; pass < 2; pass++) {
-        const gaps = lines.flatMap((pts) => uncoveredRuns(pts, allLines(), tol, minPiece));
+        const gaps = fillLines.flatMap((pts) => uncoveredRuns(pts, allLines(), tol, minPiece));
         let n = 0;
         for (let i = 0; i < gaps.length; i++) {
           progress(`空白を埋めています… ${made.length} 本`, 0.8 + 0.1 * pass + 0.1 * i / gaps.length);
@@ -1244,7 +1265,7 @@
     view.requestRender();
     if (!made.length) { toast('交差や大きな遠回りのない支線（自動）が見つかりませんでした。', true); return; }
     selectRoute(made[0].id);
-    const gaps = lines.flatMap((pts) => uncoveredRuns(pts, allLines(), tol, minPiece)).length;
+    const gaps = fillLines.flatMap((pts) => uncoveredRuns(pts, allLines(), tol, minPiece)).length;
     toast(`${made.length} 本の支線（自動）を作りました。` + (gaps ? `交差や大きな遠回りなしではつなげない目安ラインの部分が ${gaps} か所残っています（必要なら「支線」で手動で引いてください）。` : '目安ラインはすべて道で拾えています。'));
   }
   /** 種類ごとにまとめて削除（「② 探索結果」の見出しの🗑、「支線（自動）」タブの「まとめて削除」） */
@@ -1277,7 +1298,8 @@
     else {
       const A = G.areaHa, cur = lengthInTargets(S.routes.filter((r) => r.result));
       html = `<b>${fmt(G.lines.length)}</b> 本・計 <b>${fmt(G.total)} m</b>　整備後の路網密度 約 <b>${fmt((cur + G.total) / A)} m/ha</b>`;
-      if (G.uncovered > 0.05) html += `<br><span class="muted">道へたどれない斜面（${fmt(G.uncovered * 100)}%）には引いていません。</span>`;
+      if (G.extended > 0.05) html += `<br><span class="muted">道の端より横の斜面（${fmt(G.extended * 100)}%）は、道へ真下・真上にたどれないため、等高線に沿ってラインを延ばしています。</span>`;
+      if (G.uncovered > 0.05) html += `<br><span class="muted">近くにたどれる斜面がない所（${fmt(G.uncovered * 100)}%）には引いていません。</span>`;
       if (G.base !== base) html += '<br><span class="warn-text">刻み方が変わりました。「引き直す」で反映されます。</span>';
       else if (G.roadsSig !== roadsSig()) html += '<br><span class="warn-text">基線の道が変わりました。「引き直す」で反映されます。</span>';
     }
@@ -1359,7 +1381,7 @@
 
   const KIND_LEAD = {
     main: '林道・既設道から伸ばす、路網の骨格となる路線です。地図をクリックして <b>起点 → 終点</b> の順に置きます。',
-    branch: '<span class="opt-tag">任意</span>自分で引きたい支線がある場合だけ使います。<b>支線（自動）だけで足りるなら、このタブは飛ばして</b> <button type="button" class="link-btn" data-goto="auto">支線（自動）へ進む →</button>',
+    branch: '<span class="opt-tag">任意</span>自分で引きたい支線がある場合だけ使います。<b>支線（自動）だけで足りるなら、このタブは飛ばして</b> <button type="button" class="link-btn" data-goto="auto">支線（自動）へ進む</button>',
     auto: '目安ラインに沿う支線を、近くの道（先に作った支線（自動）を含む）から短く分岐させて一括で作ります。まず下の <b>目安ライン</b> を引き、「自動で作成」を押します。交差や大きな遠回りになる案は使いません。',
   };
   /** 点の配置についての案内（選択中の路線の状態とモードで切り替え） */
@@ -1473,7 +1495,7 @@
     if (r.result) {
       const st = r.result.stats;
       return `${fmt(st.length)} m` + (st.switchbacks ? ` <span class="sb-badge" title="スイッチバック ${st.switchbacks} 箇所">SB${st.switchbacks}</span>` : '') +
-        (st.over14 >= MIN_LEN ? ' <span class="ng" title="縦断勾配の上限を超える区間があります">⚠</span>' : '');
+        (st.over14 >= MIN_LEN ? ' <span class="ng" title="縦断勾配の特例上限を超える区間があります（要確認。現地で線形・路面の高さの調整を確認してください。通行不可・失敗という意味ではありません）">⚠</span>' : '');
     }
     if (r.fail) return '<span class="ng">作成できず</span>';
     if (routeQueue.has(r.id)) return '<span class="wait">探索待ち…</span>';
@@ -1824,7 +1846,10 @@
     }
     const s = res.stats;
     const pct = (v) => (s.length ? ` <small>(${fmt(v / s.length * 100)}%)</small>` : '');
-    const tag = (cls, t) => `<span class="tag ${cls}">${t}</span>`;
+    // 評価の札：緑＝基準どおり、橙＝指針が認める範囲だが配慮が要る点、赤＝指針の上限・目安を超える点（要確認）。
+    // いずれも図上の目安で、「通行不可」「失敗」の意味ではない（画面の「ⓘ 色の意味」と凡例に明記）
+    const TAG_TIP = { ok: '基準どおり', warn: '指針の範囲内だが、構造物・排水・地盤などの配慮が必要な点（注意）', ng: '指針の上限・目安を超える点。現地で線形・路面の高さ・構造物を確認（要確認。通行不可という意味ではありません）' };
+    const tag = (cls, t) => `<span class="tag ${cls}" title="${TAG_TIP[cls]}">${t}</span>`;
     const rows = [
       ['高低差', `${s.elevEnd >= s.elevStart ? '+' : ''}${fmt(s.elevEnd - s.elevStart, 1)} m`],
       ['平均縦断勾配', `${fmt(s.avgGrade, 1)}°`],
@@ -1842,13 +1867,19 @@
     const note = `縦断勾配は地盤高を路線に沿って約15mで均した「路面高の目安」から算出。想定切土高は幅員 ${fmt(s.width, 1)} m・片切片盛・切土のり勾配6分での概算。路面と地盤の差は最大 ${fmt(s.maxDev, 2)} m。探索格子 ${fmt(res.gridRes, 1)} m。探索方針：${MODE_LABEL[s.sbMode] || '標準（自動切替）'}。`;
     box.innerHTML =
       `<div class="result-head"><span class="big">${fmt(s.length)} m</span><span class="muted small">延長（斜距離 ${fmt(s.length3D)} m${s.sbSpur ? `・別に踊り場 ${fmt(s.sbSpur)} m` : ''}）</span>` +
-      `<span class="info-dot" title="${escapeHtml(note)}">ⓘ 算出方法</span></div>` +
+      `<span class="info-dot" title="${escapeHtml(COLOR_NOTE)}">ⓘ 色の意味</span><span class="info-dot sub" title="${escapeHtml(note)}">ⓘ 算出方法</span></div>` +
       `<div class="stat-grid">${rows.map(([k, v]) => `<div class="st"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('')}</div>`;
     chart.setData(res.profile, s);
     $('profileEmpty').hidden = true;
     view.requestRender();
   }
 
+  /** 評価・縦断勾配の色の意味（「ⓘ 色の意味」） */
+  const COLOR_NOTE = '色と⚠は図上の目安・注意です。「通行不可」「失敗」の意味ではありません。\n' +
+    '・緑（OK・なし）：指針の基準どおり。\n' +
+    '・橙（標準超・短区間に・洗い越し等 など）：指針が認める範囲だが、短い区間に限る・構造物や排水・地盤の確認など、配慮が必要な点。\n' +
+    '・赤（上限超・要確認・構造物検討）／一覧の⚠：指針の特例上限や目安を超える点。現地踏査で、線形・路面の高さの調整や構造物の要否を確認してください。\n' +
+    '※ 縦断勾配の標準・上限は「③ 探索条件」の値（初期値 10°・14°）。';
   chart.onHover = (i) => { S.hoverIdx = i; view.requestRender(); };
 
   /* ------------------------------------------------------------------ *
