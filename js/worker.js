@@ -15,7 +15,7 @@ const handlers = {
     return prepare(dem, progress);
   },
   /**
-   * サンプル：兵庫県 50cmメッシュDEM の一部（800m×600m、Float32 に変換・圧縮）を sample/ から読む。
+   * サンプル：兵庫県 50cmメッシュDEM の一部（600m×450m、Float32 に変換・圧縮）を sample/ から読む。
    * 取得できないとき（オフラインで未キャッシュなど）は、架空の地形で代用する。
    */
   async loadSample(msg, progress) {

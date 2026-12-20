@@ -26,7 +26,7 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.0.13.0</span>
+        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.0.13.1</span>
       </div>
     </div>
     <div class="top-actions">
@@ -34,7 +34,7 @@
         <span class="ico">📂</span>DEMデータを開く
       </button>
       <input type="file" id="fileDem" accept=".tif,.tiff,.tfw,.tifw,.wld" multiple hidden>
-      <button id="btnSample" class="btn" title="兵庫県の 50cmメッシュDEM の一部（800m×600m）で操作を試せます">サンプルで試す</button>
+      <button id="btnSample" class="btn" title="兵庫県の 50cmメッシュDEM の一部（600m×450m）で操作を試せます">サンプルで試す</button>
       <label class="crs-select" title="データの座標系（平面直角座標系）。自動認識できない場合はここで選んでください">
         <span class="crs-label">座標系</span>
         <select id="selCrs"></select>
@@ -471,7 +471,7 @@
         <li>画面右上の「<b>↶ 元に戻す</b>」（Ctrl+Z / ⌘Z）で、点の配置・路線の削除・目安ライン・エリアなどの操作を1手ずつ（最大30手）取り消せます。「<b>⟲ 全リセット</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
       </ul>
       <h3>サンプルデータについて</h3>
-      <p class="help-lead">「サンプルで試す」の地形は、兵庫県の 50cmメッシュ DEM の一部（800m × 600m）を切り出し、Float32 形式に変換して使っています。</p>
+      <p class="help-lead">「サンプルで試す」の地形は、兵庫県の 50cmメッシュ DEM の一部（600m × 450m。ジグザグに登る線形を試しやすい一様な山腹）を切り出し、Float32 形式に変換して使っています。</p>
       <p class="help-credit">このサンプルは、以下の著作物を改変して利用しています。<br>兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）</p>
       <p class="warn-box">本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと。DEM から推定した沢筋・傾斜・切土高・既設路網は目安です。</p>
       <div class="dialog-actions"><span class="credit">作業道NAVI <b>by YAGU-LAB</b></span><button class="btn btn-primary" value="close">閉じる</button></div>
