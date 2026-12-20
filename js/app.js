@@ -1137,42 +1137,115 @@
     renderGuidePanel();
     view.requestRender();
   }
+  /* ---------- 支線（自動）の作成 ---------- */
+  const polyLen = (l) => l.reduce((t, p, i) => (i ? t + Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0), 0);
+  /** 折れ線を約 step m おきの点にする */
+  function densify(pts, step = 2) {
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i], k = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
+      for (let s = 1; s <= k; s++) out.push([ax + (bx - ax) * s / k, ay + (by - ay) * s / k]);
+    }
+    return out;
+  }
+  /** 目安ライン pts のうち、道（lines）から tol m より離れた（＝まだ道で拾えていない）ひと続きの部分 */
+  function uncoveredRuns(pts, lines, tol, minLen) {
+    const runs = [];
+    let cur = [];
+    const flush = () => { if (cur.length > 1 && polyLen(cur) >= minLen) runs.push(cur); cur = []; };
+    for (const p of densify(pts)) {
+      if (lines.some((l) => { const m = nearestOnLine(l, p[0], p[1]); return m && m.d < tol; })) flush(); else cur.push(p);
+    }
+    flush();
+    return runs;
+  }
+  /** 路線 r が目安ライン pts に沿っている割合（ラインの点のうち、路線から tol m 以内のもの） */
+  function followRatio(r, pts, tol) {
+    const d = densify(pts), L = r.result.line;
+    return d.filter((p) => nearestOnLine(L, p[0], p[1]).d < tol).length / d.length;
+  }
+  /** 路線 r のうち、回廊（分岐点＋目安ライン）から tol m より離れて走る長さ（終点を行き過ぎて折り返す輪などの遠回り） */
+  function offCorridor(r, tol) {
+    const C = [r.pts.start].concat(r.guide.pts), L = r.result.line;
+    let off = 0;
+    for (let i = 1; i < L.length; i++) if (nearestOnLine(C, L[i][0], L[i][1]).d > tol) off += Math.hypot(L[i][0] - L[i - 1][0], L[i][1] - L[i - 1][1]);
+    return off;
+  }
   /**
-   * 目安ラインを支線（自動）にする。低い所のラインから順に、既設路網・路線・先に作った別の段の支線（自動）のうち、
-   * 無理なく登り降りできる所から浅い角度で分岐させる（分岐点の計画は Worker の branchPlan）。
-   * 起点＝分岐点、終点＝ラインの遠い方の端。経由点は置かず、分岐点→ラインの近い端→遠い端の「回廊」に沿わせて探索する
-   * （runRoute の corridor）。ほかの路線や自分自身と交差する形しか見つからない支線（自動）は採用しない。
+   * 目安ラインを支線（自動）にする（「自動で作成」）。低い所のラインから1本ずつ、次の手順で作る。
+   *  1. 今ある道（既設路網・幹線・支線・ここまでに作った支線（自動））から分岐点の候補を選ぶ（Worker の branchPlan）。
+   *     先に作った支線（自動）の「実際の線形」から分岐できるので、すぐ近くの支線から短く枝を出せる。
+   *  2. 候補の良い順に探索し、交差がなく、遠回りでない（延長が 接続＋ラインの長さ の 1.3倍＋25m 以内、かつ
+   *     回廊から 0.4×間隔 より外れて走る長さが max(25m, 延長の15%) 以内）、目安ラインに沿う（ラインの 55% 以上が
+   *     路線から 0.4×間隔 以内）ものを採用する。だめなら次の候補を試す。
+   *  3. どの候補もだめなら、長いラインは半分に分けてそれぞれ試す（片側だけでも拾う）。
+   *  4. 最後に、どの道からも 0.4×間隔 より離れた目安ラインの部分（空白）を拾い、同じ手順で埋める（2回まで）。
+   * 起点＝分岐点、終点＝ラインの遠い方の端。経由点は置かず、分岐点→近い端→遠い端の「回廊」に沿わせて探索する。
    */
   async function createGuideRoutes() {
     const G = S.guides;
     if (!G || !G.lines.length || S.busy) return;
-    const lines = G.lines.filter((l) => l.length >= Math.max(40, G.spacing * 1.5));   // engine で低い順に並んでいる
+    const sp = G.spacing, tol = 0.4 * sp, minLine = Math.max(40, sp * 1.5), minPiece = Math.max(30, sp);
+    const lines = G.lines.filter((l) => l.length >= minLine).map((l) => l.pts);   // engine で低い順に並んでいる
     if (!lines.length) { toast('支線（自動）にできる長さの目安ラインがありません。'); return; }
-    if (lines.length > 12 && !confirm(`${lines.length} 本の支線（自動）を作って探索します。時間がかかる場合があります。よろしいですか？`)) return;
-    const roads = S.networks.flatMap((n) => n.lines.map((l) => ({ pts: l.pts, ref: null })))
-      .concat(S.routes.filter((r) => r.result).map((r) => ({ pts: r.result.line, ref: r.id })));
-    let plans = null;
-    await runBusy('支線（自動）の分岐点を計画中…', async () => {
-      plans = await call('branchPlan', { lines: lines.map((l) => ({ pts: l.pts, level: l.level })), roads, params: readParams() });
-    });
-    if (!plans) return;
+    if (lines.length > 12 && !confirm(`${lines.length} 本の目安ラインから支線（自動）を作って探索します。時間がかかる場合があります。よろしいですか？`)) return;
     remember('支線（自動）の作成');
     const made = [];
-    plans.forEach((pl, i) => {
-      const ref = pl.ref && typeof pl.ref === 'object' ? made[pl.ref.plan].id : pl.ref;
-      const r = newRoute('auto', ref == null ? null : ref);
-      r.pts.start = pl.start;
-      r.pts.goal = pl.goal;
-      // 経由点は置かず、分岐点 → ラインの近い端 → 遠い端（終点）の「回廊」に沿わせて探索する
-      // （端を経由点として通らせると、そこで向きを変えるための輪や切り返しができ、自分や親の道を横切りやすい）
-      const l = lines[i], d0 = Math.hypot(l.pts[0][0] - pl.goal[0], l.pts[0][1] - pl.goal[1]);
-      r.guide = { pts: d0 < 1 ? l.pts.slice().reverse() : l.pts, width: 0.4 * G.spacing };
-      S.routes.push(r);
-      made.push(r);
+    const allLines = () => S.routes.filter((r) => r.result).flatMap(routeLines)
+      .concat(S.networks.flatMap((n) => n.lines.map((l) => l.pts)));
+    /** 目安ラインの一部 pts を1本の支線（自動）にする。できたら true */
+    const tryPiece = async (pts, K) => {
+      const roads = S.networks.flatMap((n) => n.lines.map((l) => ({ pts: l.pts, ref: null })))
+        .concat(S.routes.filter((r) => r.result).map((r) => ({ pts: r.result.line, ref: r.id })));
+      const used = routesOf('auto').map((r) => r.pts.start).filter(Boolean);
+      const [cands] = await call('branchPlan', { lines: [{ pts }], roads, used, k: K, params: readParams() });
+      const len = polyLen(pts);
+      for (const c of cands) {
+        const r = newRoute('auto', c.ref);
+        r.pts.start = c.start;
+        r.pts.goal = c.goal;
+        // 経由点は置かず、分岐点 → ラインの近い端 → 遠い端（終点）の「回廊」に沿わせる
+        const g = Math.hypot(pts[0][0] - c.via[0], pts[0][1] - c.via[1]) < 1 ? pts : pts.slice().reverse();
+        r.guide = { pts: g, width: tol };
+        S.routes.push(r);
+        await searchRoute(r);
+        const Lr = r.result && r.result.stats.length;
+        const ok = r.result && Lr <= 1.3 * (c.conn + len) + 25 && followRatio(r, pts, tol) >= 0.55 && offCorridor(r, tol) <= Math.max(25, 0.15 * Lr);
+        if (ok) { made.push(r); view.requestRender(); return true; }
+        S.routes = S.routes.filter((x) => x !== r);   // 遠回り・交差・失敗の案は捨てて次の候補へ
+      }
+      return false;
+    };
+    await runBusy('支線（自動）を作成中…', async (progress) => {
+      // 1〜3. 目安ラインを低い順に。だめなら半分に分けて（2段まで）すぐ続けて試す
+      const queue = lines.map((pts) => ({ pts, depth: 0 }));
+      for (let i = 0; i < queue.length; i++) {
+        progress(`支線（自動）を作成中… ${made.length} 本`, i / queue.length * 0.8);
+        const q = queue[i];
+        if (await tryPiece(q.pts, 4)) continue;
+        const d = densify(q.pts), L = polyLen(q.pts);
+        if (q.depth < 2 && L >= 2 * minPiece) {
+          const m = Math.floor(d.length / 2);
+          queue.splice(i + 1, 0, { pts: d.slice(0, m + 1), depth: q.depth + 1 }, { pts: d.slice(m), depth: q.depth + 1 });
+        }
+      }
+      // 4. 空白を埋める：道で拾えていない目安ラインの部分から、近くの道（先に作った支線（自動）を含む）へつなぐ
+      for (let pass = 0; pass < 2; pass++) {
+        const gaps = lines.flatMap((pts) => uncoveredRuns(pts, allLines(), tol, minPiece));
+        let n = 0;
+        for (let i = 0; i < gaps.length; i++) {
+          progress(`空白を埋めています… ${made.length} 本`, 0.8 + 0.1 * pass + 0.1 * i / gaps.length);
+          if (await tryPiece(gaps[i], 3)) n++;
+        }
+        if (!n) break;
+      }
     });
+    renderRoutePanel();
+    view.requestRender();
+    if (!made.length) { toast('交差や大きな遠回りのない支線（自動）が見つかりませんでした。', true); return; }
     selectRoute(made[0].id);
-    toast(`${made.length} 本の支線（自動）を作りました。順に探索します（結果は「② 探索結果」と地図で確認・修正できます）。`);
-    requestRoutes(made.map((r) => r.id));
+    const gaps = lines.flatMap((pts) => uncoveredRuns(pts, allLines(), tol, minPiece)).length;
+    toast(`${made.length} 本の支線（自動）を作りました。` + (gaps ? `交差や大きな遠回りなしではつなげない目安ラインの部分が ${gaps} か所残っています（必要なら「支線」で手動で引いてください）。` : '目安ラインはすべて道で拾えています。'));
   }
   /** 種類ごとにまとめて削除（「② 探索結果」の見出しの🗑、「支線（自動）」タブの「まとめて削除」） */
   function deleteKind(kind) {
@@ -1187,7 +1260,7 @@
     const G = S.guides, T = areasOf('target'), base = guideBase(), on = $('lyGuide').checked;
     const nNet = S.networks.length, nRoute = baseRoutes().length, hasRoads = nNet + nRoute > 0;
     $('btnGuide').disabled = !S.meta || S.busy || !T.length || !hasRoads;
-    $('btnGuide').textContent = G ? '目安ラインを引き直す' : '目安ラインを引く';
+    $('btnGuide').querySelector('.bt').textContent = G ? 'ラインを引き直す' : 'ラインを引く';
     $('btnGuideClear').disabled = !G || S.busy;
     const eye = $('btnGuideEye');
     eye.disabled = !G;
@@ -1240,7 +1313,7 @@
     }
     const T = areasOf('target');
     $('targetInfo').innerHTML = T.length
-      ? `対象エリアの合計 <b>${fmtArea(targetUnionArea())}</b>${T.length > 1 ? '（重なりを除く）' : ''}。路網密度は「2 ルート設計」の「② 探索結果」に、斜面長間隔の目安ラインは「支線」「支線（自動）」タブにあります。`
+      ? `対象エリアの合計 <b>${fmtArea(targetUnionArea())}</b>${T.length > 1 ? '（重なりを除く）' : ''}。路網密度は「2 ルート設計」の「② 探索結果」に、斜面長間隔の目安ラインは「① 探索」の下にあります。`
       : '';
     if (T.length) setBadge('badgeTarget', `${T.length} 件・${fmtArea(targetUnionArea())}`, true);
     renderGuidePanel();
@@ -1287,7 +1360,7 @@
   const KIND_LEAD = {
     main: '林道・既設道から伸ばす、路網の骨格となる路線です。地図をクリックして <b>起点 → 終点</b> の順に置きます。',
     branch: '<span class="opt-tag">任意</span>自分で引きたい支線がある場合だけ使います。<b>支線（自動）だけで足りるなら、このタブは飛ばして</b> <button type="button" class="link-btn" data-goto="auto">支線（自動）へ進む →</button>',
-    auto: '目安ラインに沿う支線を、近くの道から分岐させて一括で作ります。まず目安ラインを引き、「自動で作成」を押します。ほかの路線と交差しない形が見つからないラインは作りません。',
+    auto: '目安ラインに沿う支線を、近くの道（先に作った支線（自動）を含む）から短く分岐させて一括で作ります。まず下の <b>目安ライン</b> を引き、「自動で作成」を押します。交差や大きな遠回りになる案は使いません。',
   };
   /** 点の配置についての案内（選択中の路線の状態とモードで切り替え） */
   function modeHint() {
@@ -1418,7 +1491,6 @@
       b.querySelector('.kt-n').textContent = n ? n : '';
     });
     $('kindLead').innerHTML = KIND_LEAD[S.kind];
-    $('guideBox').hidden = S.kind === 'main';
     $('autoBox').hidden = S.kind !== 'auto';
     // 点の配置：幹線・支線は常に、支線（自動）は路線を選んでいるときだけ
     $('editBox').hidden = S.kind === 'auto' && !sel;
@@ -1605,21 +1677,23 @@
     const lim = Math.floor(dense.length * 0.4);
     if (!clear(r.pts.goal)) { for (let j = dense.length - 1; j >= dense.length - 1 - lim; j--) if (clear(dense[j])) { r.pts.goal = dense[j].slice(); break; } }
   }
-  async function runRoute(r) {
+  /** 路線 r を探索して結果を r に入れる（busy 表示なし。runRoute と「自動で作成」から使う） */
+  async function searchRoute(r, progress) {
     const lines = avoidLinesFor(r);
     if (r.guide) slideOffRoads(r, lines);
     const points = [r.pts.start, ...r.pts.vias, r.pts.goal];
     // ほかの道は横切らない・重ならない。例外は起点・終点（道に接続・分岐する点）のまわりだけ。経由点は通過点なので例外にしない
     const avoid = { lines, keep: [r.pts.start, r.pts.goal] };
     const corridor = r.guide && !r.pts.vias.length ? { seg: 0, pts: [r.pts.start].concat(r.guide.pts), width: r.guide.width } : null;
-    await runBusy(`${r.name}のルートを探索中…`, async (progress) => {
-      const res = await call('route', { points, params: readParams(), areas: areasPayload(), avoid, corridor }, progress);
-      if (routeById(r.id) !== r) return; // 探索中に削除された
-      if (res.ok) { r.result = res; r.partial = null; r.fail = null; }
-      else { r.result = null; r.partial = res.partial && res.partial.length > 1 ? res.partial : null; r.fail = res; }
-      // 支線（自動）は提案なので、どうしても交差する形しか見つからなければ採用しない（交差を残さない）
-      if (res.ok && r.kind === 'auto' && crossesOthers(r)) { r.result = null; r.fail = { reason: 'crossing' }; }
-    });
+    const res = await call('route', { points, params: readParams(), areas: areasPayload(), avoid, corridor }, progress);
+    if (routeById(r.id) !== r) return; // 探索中に削除された
+    if (res.ok) { r.result = res; r.partial = null; r.fail = null; }
+    else { r.result = null; r.partial = res.partial && res.partial.length > 1 ? res.partial : null; r.fail = res; }
+    // 支線（自動）は提案なので、どうしても交差する形しか見つからなければ採用しない（交差を残さない）
+    if (res.ok && r.kind === 'auto' && crossesOthers(r)) { r.result = null; r.fail = { reason: 'crossing' }; }
+  }
+  async function runRoute(r) {
+    await runBusy(`${r.name}のルートを探索中…`, (progress) => searchRoute(r, progress));
     renderRoutePanel();
     view.requestRender();
   }

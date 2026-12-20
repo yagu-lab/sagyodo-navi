@@ -1451,13 +1451,13 @@
   }
 
   /**
-   * 目安ラインを支線（自動）にする計画（app の「自動で作成」）。lines の順に、既設の道・路線（roads）と
-   * 先に計画した別の段のラインのうち、無理なく登り降りできる所から分岐させる。
-   * 分岐点 P は道の上で、ラインの端 E と高さが近く（高低差 ÷ tan(縦断勾配の目安) が直線距離以下）、
-   * 短くつなげる点を選ぶ。急斜面で高さの違う道どうしを緩くつなぐと、親の道に沿った長い並走路になるため
-   * （30°の斜面で 8°で登る道は等高線と約14°しか開かない）、登っていく幹線などから T字で分かれる所を優先する。
-   * @param opts {lines:[{pts, level}], roads:[{pts, ref}], params}
-   * @returns [{start, via, goal, ref}]  ref: 接続先の roads[].ref、または {plan: i}（i 番目の計画）、null（接続先なし）
+   * 目安ライン（またはその一部）を支線（自動）にするときの分岐点の候補（app の「自動で作成」が1本ずつ呼ぶ）。
+   * 分岐点 P は今ある道（既設路網・探索済みの路線。先に作った支線（自動）も含む）の上で、ラインの端 E と
+   * 高さが近く（高低差 ÷ tan(縦断勾配の目安) が直線距離以下）、短くつなげる点。急斜面で高さの違う道どうしを
+   * 緩くつなぐと親の道に沿った長い並走路になるため（30°の斜面で 8°で登る道は等高線と約14°しか開かない）、
+   * ラインと同じくらいの高さを通る道から T字で分かれる所を優先する。
+   * @param opts {lines:[{pts}], roads:[{pts, ref}], used:[[x,y]] 既存の分岐点, k 候補数, params}
+   * @returns lines ごとの候補の配列（良い順）[{start, via: E, goal: 反対の端, ref, conn: 接続の道の長さの目安}]
    */
   function branchPlan(A, opts) {
     const P = mergeParams(opts.params);
@@ -1471,43 +1471,42 @@
       }
       return out;
     };
-    const cands = (opts.roads || []).map((r) => ({ pts: resample(r.pts, 2), ref: r.ref, level: null, ends: [] }));
-    const plans = [];
-    // 分岐点どうし・ほかのラインの端（＝その支線の経由点・終点）の近くには分岐点を置かない（分岐が1か所に重なり、
-    // 短い区間で折り返して交差するのを防ぐ）。接続の道は最低 MIN_D の長さを持たせる
-    const SEP = 15, MIN_D = 6, used = [];
+    const roads = (opts.roads || []).map((r) => ({ pts: resample(r.pts, 2), ref: r.ref }));
+    // ほかの分岐点の近くには分岐点を置かない（分岐が1か所に重なり、短い区間で折り返して交差するのを防ぐ）。
+    // 接続の道は最低 MIN_D の長さを持たせる。候補どうしも SEP 以上離して、別の場所から試せるようにする
+    const SEP = 15, MIN_D = 6, K = opts.k || 4, used = opts.used || [];
     const far = (p, list) => list.every((u) => Math.hypot(p[0] - u[0], p[1] - u[1]) >= SEP);
-    opts.lines.forEach((l, i) => {
-      const pts = l.pts, n = pts.length;
-      let best = null;
+    return opts.lines.map((l) => {
+      const pts = l.pts, n = pts.length, all = [];
       for (const [E, toward, other] of [[pts[0], pts[Math.min(n - 1, 6)], pts[n - 1]], [pts[n - 1], pts[Math.max(0, n - 7)], pts[0]]]) {
         const zE = zAt(E);
+        if (zE !== zE) continue;
         let ux = toward[0] - E[0], uy = toward[1] - E[1];
         const uL = Math.hypot(ux, uy) || 1; ux /= uL; uy /= uL;
-        for (const c of cands) {
-          if (c.level != null && c.level === l.level) continue;   // 同じ段どうしは結ばない
+        for (const c of roads) {
           for (const p of c.pts) {
             const dx = E[0] - p[0], dy = E[1] - p[1], d = Math.hypot(dx, dy);
-            if (d < MIN_D || !far(p, c.ends) || !far(p, used)) continue;
+            if (d < MIN_D || !far(p, used)) continue;
             const zp = zAt(p);
-            if (zp !== zp || zE !== zE) continue;
+            if (zp !== zp) continue;
             // 接続の道の長さ L＝max(直線距離, 高低差を勾配の目安で登る長さ)。直線距離より長く要る分は、親の道に
-            // 沿って並走する無駄な道になるので強く避ける（＝ラインと同じくらいの高さを通る道、たとえば登っていく
-            // 幹線から T字で分かれる所を選ぶ）。E でラインの向きと逆から入る（E で折り返す）形も避ける
+            // 沿って並走する無駄な道になるので強く避ける。E でラインの向きと逆から入る（E で折り返す）形も避ける
             const need = Math.abs(zE - zp) / tanT, L = Math.max(d, need);
             const along = (dx * ux + dy * uy) / d;   // P→E の向きとラインの向きのそろい具合（1＝同じ向き、-1＝逆向き）
-            const score = L + 2 * Math.max(0, need - d) + 1.5 * L * Math.max(0, -along);
-            if (!best || score < best.score) best = { score, start: p, via: E, goal: other, ref: c.ref };
+            all.push({ score: L + 2 * Math.max(0, need - d) + 1.5 * L * Math.max(0, -along), start: p, via: E, goal: other, ref: c.ref, conn: L });
           }
         }
       }
-      plans.push(best
-        ? { start: best.start.slice(), via: best.via.slice(), goal: best.goal.slice(), ref: best.ref }
-        : { start: pts[0].slice(), via: null, goal: pts[n - 1].slice(), ref: null });
-      if (best) used.push(best.start);
-      cands.push({ pts: resample(pts, 2), ref: { plan: i }, level: l.level, ends: [pts[0], pts[n - 1]] });
+      all.sort((a, b) => a.score - b.score);
+      const out = [];
+      for (const c of all) {
+        if (out.length >= K) break;
+        if (out.every((o) => o.via !== c.via || Math.hypot(o.start[0] - c.start[0], o.start[1] - c.start[1]) >= SEP)) {
+          out.push({ start: c.start.slice(), via: c.via.slice(), goal: c.goal.slice(), ref: c.ref, conn: c.conn });
+        }
+      }
+      return out;
     });
-    return plans;
   }
 
   /**

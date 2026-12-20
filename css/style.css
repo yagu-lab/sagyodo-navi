@@ -49,6 +49,7 @@ button, select, input { font: inherit; color: inherit; }
 .brand-name { font-weight: 800; font-size: 19px; letter-spacing: .05em; white-space: nowrap; }
 .brand-sub { font-size: 10.5px; font-weight: 500; opacity: .78; white-space: nowrap; text-align: justify; text-align-last: justify; margin-top: 2px; }
 .brand-by { font-size: 10.5px; font-weight: 700; letter-spacing: .12em; color: #cfe3d7; opacity: .85; white-space: nowrap; }
+.brand-ver { font-size: 10px; font-weight: 700; letter-spacing: .04em; color: #e3efe7; border: 1px solid rgba(255,255,255,.35); border-radius: 99px; padding: 1px 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .top-actions { display: flex; align-items: center; gap: 8px; }
 .crs-select { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.1); padding: 4px 6px 4px 10px; border-radius: 8px; }
 .crs-label { font-size: 12px; opacity: .85; }
@@ -252,11 +253,20 @@ button, select, input { font: inherit; color: inherit; }
 .warn-box { background: #fff4e6; border: 1px solid #ffd8a8; color: #7a4100; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; line-height: 1.6; }
 .dialog-actions { text-align: right; margin-top: 14px; }
 
+/* 上部バーが横にはみ出さないよう、画面幅に応じて座標系の欄を縮め、補助の文字を隠す */
+@media (max-width: 1440px) {
+  .crs-label { display: none; }
+  #selCrs { max-width: 250px; }
+}
+@media (max-width: 1240px) {
+  .brand-sub, .brand-by { display: none; }
+  #selCrs { max-width: 200px; }
+}
 @media (max-width: 1100px) {
   :root { --sidebar-w: 290px; --eval-w: 330px; }
   .stat-grid { grid-template-columns: 1fr; }
   .brand-sub, .crs-label { display: none; }
-  #selCrs { max-width: 220px; }
+  #selCrs { max-width: 170px; }
 }
 
 /* ---------- 左パネル：タブ ---------- */
@@ -404,7 +414,9 @@ button, select, input { font: inherit; color: inherit; }
 .title-btn { margin-left: auto; font-weight: 600; }
 
 /* 種類のタブ（幹線・支線・支線（自動）） */
-.kind-tabs { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: 0; border: 1px solid #c9d4cd; border-radius: 9px; overflow: hidden; background: #fff; }
+.kind-tabs { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: 0; border: 1px solid #c9d4cd; border-radius: 9px 9px 0 0; overflow: hidden; background: #fff; }
+/* タブの中身はタブとつながる枠で囲み、枠の外の目安ライン（全タブ共通）と区別する */
+.kind-body { border: 1px solid #c9d4cd; border-top: none; border-radius: 0 0 9px 9px; padding: 0 10px 10px; margin-bottom: 12px; background: #fcfdfc; }
 .kind-tab {
   display: flex; align-items: center; justify-content: center; gap: 5px; padding: 8px 4px; border: none; background: transparent;
   font-weight: 700; font-size: 12.5px; color: var(--ink-2); cursor: pointer; white-space: nowrap;
@@ -422,11 +434,13 @@ button, select, input { font: inherit; color: inherit; }
 .kt-branch { background: var(--c-branch); height: 3px; }
 .kt-auto { background: var(--c-auto); height: 3px; }
 .kind-tab.active .kt-ico { box-shadow: 0 0 0 1.5px #fff; }
-.kind-lead { font-size: 11.5px; color: var(--ink-2); line-height: 1.6; margin: 8px 0 10px; }
+.kind-lead { font-size: 11.5px; color: var(--ink-2); line-height: 1.6; margin: 0; padding: 8px 0 10px; }
 .kind-lead b { color: var(--forest); }
 
-/* 目安ライン（支線・支線（自動）で共通） */
-.guide-box { border: 1px solid #b9dde3; background: #f3fafb; border-radius: 9px; padding: 9px 10px 10px; margin-bottom: 10px; }
+/* 目安ライン（種類のタブの外。全タブ共通） */
+.guide-box { border: 1px solid #b9dde3; background: #f3fafb; border-radius: 9px; padding: 9px 10px 10px; }
+.gb-common { font-size: 10px; font-weight: 700; color: #0b7285; border: 1px solid #9fd0d8; background: #fff; border-radius: 99px; padding: 0 7px; line-height: 16px; }
+.guide-box .pair-btns { margin: 8px 0 2px; }
 .gb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .gb-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-weight: 700; font-size: 12.5px; color: #0b5563; }
 .gb-title small { flex-basis: 100%; font-weight: 400; font-size: 10.5px; color: var(--muted); }
@@ -449,7 +463,7 @@ button, select, input { font: inherit; color: inherit; }
 .gb-desc b { color: #0b5563; }
 .guide-box .guide-s { margin: 6px 0 2px; }
 .warn-text { color: #8a4b00; font-weight: 600; }
-.auto-box { margin: -2px 0 10px; }
+.auto-box { margin: 0 0 10px; }
 
 /* 点の配置（選択中の路線の編集） */
 .edit-box { border-top: 1px dashed var(--line); padding-top: 10px; }
@@ -491,8 +505,8 @@ button, select, input { font: inherit; color: inherit; }
 .top-tools .ico { font-size: 14px; line-height: 1; }
 
 /* 支線（自動）の「自動で作成」「まとめて削除」：同じ幅・高さで横に並べる */
-.pair-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.pair-btns .btn { height: 34px; padding: 0 8px; font-size: 12.5px; gap: 5px; }
+.pair-btns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.pair-btns .btn { min-width: 0; white-space: nowrap; height: 34px; padding: 0 8px; font-size: 12.5px; gap: 5px; }
 .pair-btns .ico { font-size: 13px; line-height: 1; }
 .btn-danger-soft { color: #a51140; border-color: #f0c5d3; background: #fff7f9; }
 .btn-danger-soft:hover:not(:disabled) { border-color: var(--ng); background: #ffeef3; }
