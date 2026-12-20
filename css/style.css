@@ -174,7 +174,9 @@ button, select, input { font: inherit; color: inherit; }
 .map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 .map-canvas.dragging { cursor: grabbing; }
 .map-canvas.placing { cursor: crosshair; }
-.map-canvas.on-marker { cursor: move; }
+/* 地図上の路線・点：選択中の路線の点＝移動、ほかの路線＝指差し（クリックで選択） */
+.map-canvas[data-cursor=move] { cursor: move; }
+.map-canvas[data-cursor=pointer] { cursor: pointer; }
 .map-tools { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px; }
 .map-btn { width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--line); background: #fff; box-shadow: var(--shadow); cursor: pointer; font-size: 17px; font-weight: 700; color: var(--ink); }
 .map-btn:hover { background: var(--forest-3); }
@@ -282,7 +284,6 @@ button, select, input { font: inherit; color: inherit; }
 .credit { float: left; margin-top: 8px; font-size: 12px; color: var(--muted); letter-spacing: .04em; }
 .credit b { color: var(--forest); letter-spacing: .1em; }
 .help-lead { font-size: 13px; line-height: 1.7; margin: 0 0 4px; }
-.sub-title { font-size: 12px; font-weight: 700; color: var(--ink-2); margin: 12px 0 6px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .sub-info { margin-top: 8px; line-height: 1.55; color: var(--ink-2); }
 .sub-info:empty { display: none; }
 .btn-row.tight { margin-top: 6px; justify-content: flex-start; flex-wrap: wrap; }
@@ -345,8 +346,6 @@ button, select, input { font: inherit; color: inherit; }
 .guide-s label { white-space: nowrap; }
 .guide-s input { width: 100%; accent-color: #0b7285; }
 .guide-s output { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
-.guide-list { margin: 6px 0 0; padding-left: 1.2em; }
-.guide-list li { margin: 1px 0; }
 .sb-badge {
   display: inline-grid; place-items: center; min-width: 20px; height: 14px; padding: 0 3px; border-radius: 7px; box-sizing: border-box;
   background: #6741d9; color: #fff; font: 700 9px/1 system-ui, sans-serif; font-style: normal; letter-spacing: .02em;
@@ -368,3 +367,90 @@ button, select, input { font: inherit; color: inherit; }
 .draw-brush input { width: 110px; accent-color: #ffa94d; }
 .draw-bar .btn:not(.btn-primary) { background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.3); }
 .map-canvas.painting { cursor: cell; }
+
+/* ---------- ルート設計：① 探索 ② 探索結果 ③ 探索条件 ---------- */
+.panel-title small, .acc-title small { font-size: 11px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+.acc-title small { margin-left: 6px; }
+.step {
+  display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; flex: none;
+  background: var(--forest); color: #fff; font-size: 12px; font-weight: 700; line-height: 1;
+}
+.acc-ico.step { width: 22px; }
+.title-btn { margin-left: auto; font-weight: 600; }
+
+/* 種類のタブ（幹線・支線・支線（自動）） */
+.kind-tabs { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: 0; border: 1px solid #c9d4cd; border-radius: 9px; overflow: hidden; background: #fff; }
+.kind-tab {
+  display: flex; align-items: center; justify-content: center; gap: 5px; padding: 8px 4px; border: none; background: transparent;
+  font-weight: 700; font-size: 12.5px; color: var(--ink-2); cursor: pointer; white-space: nowrap;
+}
+.kind-tab + .kind-tab { border-left: 1px solid #c9d4cd; }
+.kind-tab:hover:not(:disabled) { background: var(--forest-3); color: var(--forest); }
+.kind-tab.active { background: var(--forest); color: #fff; }
+.kind-tab:disabled { opacity: .45; cursor: not-allowed; }
+.kt-n { font-size: 10.5px; font-weight: 700; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #e6ece8; color: var(--ink-2); display: inline-grid; place-items: center; }
+.kt-n:empty { display: none; }
+.kind-tab.active .kt-n { background: rgba(255,255,255,.22); color: #fff; }
+/* 種類の記号：幹線＝太い実線、支線＝細い実線、支線（自動）＝破線 */
+.kt-ico { display: inline-block; width: 14px; height: 4px; border-radius: 2px; background: currentColor; flex: none; }
+.kt-branch { height: 2px; }
+.kt-auto { height: 2px; background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 6px); }
+.kind-lead { font-size: 11.5px; color: var(--ink-2); line-height: 1.6; margin: 8px 0 10px; }
+.kind-lead b { color: var(--forest); }
+
+/* 目安ライン（支線・支線（自動）で共通） */
+.guide-box { border: 1px solid #b9dde3; background: #f3fafb; border-radius: 9px; padding: 9px 10px 10px; margin-bottom: 10px; }
+.gb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.gb-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-weight: 700; font-size: 12.5px; color: #0b5563; }
+.gb-title small { flex-basis: 100%; font-weight: 400; font-size: 10.5px; color: var(--muted); }
+.eye-btn {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 3px 9px; border-radius: 99px; cursor: pointer;
+  border: 1px solid #0b7285; background: #0b7285; color: #fff; font-size: 11.5px; font-weight: 700;
+}
+.eye-btn[aria-pressed=false] { background: #fff; color: #0b7285; }
+.eye-btn:disabled { opacity: .4; cursor: not-allowed; }
+.eye-ico { font-size: 12px; line-height: 1; }
+.gb-field { display: grid; gap: 4px; font-size: 12.5px; }
+.gb-label { font-weight: 600; white-space: nowrap; }
+.seg-sm { border-color: #b9dde3; }
+.seg-sm .seg-opt + .seg-opt { border-left-color: #b9dde3; }
+.seg-sm .seg-opt > span { min-height: 32px; padding: 4px 2px; }
+.seg-sm .seg-opt b { font-size: 11px; font-weight: 700; }
+.seg-sm .seg-opt:hover > span { background: #e3f3f6; }
+.seg-sm .seg-opt input:checked + span { background: #0b7285; }
+.gb-desc { font-size: 11px; line-height: 1.6; color: var(--ink-2); margin: 7px 0 4px; }
+.gb-desc b { color: #0b5563; }
+.guide-box .guide-s { margin: 6px 0 2px; }
+.warn-text { color: #8a4b00; font-weight: 600; }
+.auto-box { margin: -2px 0 10px; }
+
+/* 点の配置（選択中の路線の編集） */
+.edit-box { border-top: 1px dashed var(--line); padding-top: 10px; }
+.edit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; min-height: 26px; }
+.edit-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.edit-title .muted { font-weight: 500; }
+.edit-title .rsw { width: 14px; height: 5px; border-radius: 3px; flex: none; }
+.new-tag { font-size: 10.5px; font-weight: 700; color: #fff; background: var(--accent); border-radius: 99px; padding: 1px 7px; }
+.search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-top: 8px; }
+.search-row .btn { padding: 9px 10px; font-size: 13.5px; }
+.auto-chk { font-size: 12.5px; font-weight: 600; align-items: center; }
+.auto-chk span { display: flex; flex-direction: column; line-height: 1.25; }
+.auto-chk small { font-size: 10px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+.auto-chk input { accent-color: var(--forest-2); width: 15px; height: 15px; margin: 0; }
+
+/* 探索結果：種類ごとのグループ */
+.route-groups { display: flex; flex-direction: column; gap: 12px; }
+.rgroup .rg-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: var(--ink-2); padding: 0 2px 4px; border-bottom: 1px solid #e6ece8; margin-bottom: 5px; }
+.rg-name { flex: 1; }
+.rg-meta { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rgroup .item-list { margin: 0; }
+.rgroup[data-kind=auto] .route-list { max-height: 260px; overflow-y: auto; }
+.empty-list { margin: 2px 0; line-height: 1.6; }
+.net-total { margin-top: 10px; color: var(--ink-2); }
+.net-total:empty { display: none; }
+.net-total b { color: var(--forest); font-variant-numeric: tabular-nums; }
+.result-actions { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.lg-note { font-size: 10.5px; color: var(--muted); }
+.gb-label small { margin-left: 6px; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+.seg-sm .seg-opt small { font-size: 9.5px; white-space: nowrap; }
+.seg-sm .seg-opt > span { min-height: 38px; }

@@ -1,7 +1,10 @@
 /*
  * 作業道NAVI メイン（画面操作・描画・Worker との連携）
  *  - 左パネルはタブで「1 地形・エリア」（DEM・既設路網・回避エリア・対象エリア）と「2 ルート設計」を切り替える
- *  - 路線は複数（幹線＋支線）を持ち、一覧で選んだ路線を編集・評価する
+ *  - 「2 ルート設計」は ① 探索（幹線／支線／支線（自動）を選んで点を置く）→ ② 探索結果（種類ごとの路線一覧）
+ *    → ③ 探索条件 → 路線の評価 の順に並ぶ
+ *  - 点の置き方は全種類で共通：起点のない路線（新しい路線）を編集するときは「起点」待ちになり、
+ *    起点を置くと「終点」待ちへ進む。地図上の路線・点はクリックで選択、「選択解除」（Esc）で選択なしに戻る
  *  - 既設路網（読込・推定）・設計済み路線へ点をスナップできる
  *  - 回避エリアは探索で通行禁止、対象エリアは路網密度の計算に使う（重なりは回避が優先）
  */
@@ -20,7 +23,20 @@
     avoid: { label: '回避エリア', short: '回避', fill: 'rgba(214, 51, 108, .28)', stroke: '#c2255c', solid: 'rgb(214, 51, 108)', dash: [6, 4], layer: 'lyAvoid' },
     target: { label: '対象エリア', short: '対象', fill: 'rgba(47, 158, 68, .22)', stroke: '#2b8a3e', solid: 'rgb(47, 158, 68)', dash: [], layer: 'lyTarget' },
   };
-  const DESIGN_MODES = ['start', 'via', 'goal', 'branch'];
+  const DESIGN_MODES = ['start', 'via', 'goal'];
+  // 路線の種類（① 探索のタブ・② 探索結果のグループ）
+  const KIND = {
+    main: { label: '幹線', newLabel: '＋ 新しい幹線' },
+    branch: { label: '支線', newLabel: '＋ 新しい支線' },
+    auto: { label: '支線（自動）', newLabel: '' },
+  };
+  const KINDS = ['main', 'branch', 'auto'];
+  // 目安ラインの基線
+  const GUIDE_BASE = {
+    roads: { label: '路網', desc: '既設路網（読込）と、自分で引いた<b>幹線・支線</b>を基線にして、そこから斜面に沿って間隔ごとに引きます（支線案は基線に含めません）。道から登る・下る支線を置くときの基本です。' },
+    bottom: { label: 'エリア下端', desc: '対象エリアの<b>いちばん低い所を通る等高線</b>を基線にします。目安ラインは<b>等高線そのもの</b>に沿って引かれ、最初のラインは基線から間隔の半分の位置です。道がまだない所や、谷側から路網を組み立てるときに。' },
+    top: { label: 'エリア上端', desc: '対象エリアの<b>いちばん高い所を通る等高線</b>（尾根側）を基線にして、下へ向かって<b>等高線に沿って</b>引きます。最初のラインは基線から間隔の半分の位置です。尾根筋の道から下ろすときや、上端の取り残しを防ぎたいときに。' },
+  };
   /** 'avoid-poly' 等のエリア描画モードを {cat, shape} に分解 */
   const drawModeOf = (m) => (m && m.includes('-') ? { cat: m.split('-')[0], shape: m.split('-')[1] } : null);
 
@@ -64,10 +80,12 @@
     networks: [],           // 既設路網（読込） {id, name, lines:[{pts, name}], length}
     guides: null,           // 支線の目安ライン {spacing, lines:[{level, dist, pts, length}], total, areaHa, sig}
     areas: [],              // エリア {id, cat:'avoid'|'target', type:'polygon', rings, name} | {..., type:'brush', pts, r}
-    routes: [],             // 路線 {id, name, color, parent, pts:{start, vias, goal}, result, partial, fail}
-    sel: null,              // 選択中の路線 id
+    routes: [],             // 路線 {id, kind:'main'|'branch'|'auto', name, color, parent, pts:{start, vias, goal}, result, partial, fail}
+    sel: null,              // 選択中の路線 id（null＝選択なし）
+    kind: 'main',           // ① 探索で選んでいる路線の種類
+    hover: null,            // マウスを重ねている路線 {id, map}（map: 地図上でのホバー＝クリックで選択できる）
     tab: 'data',
-    mode: null,             // 'start' | 'via' | 'goal' | 'branch' | 'avoid-poly' | 'avoid-brush' | 'target-poly' | 'target-brush' | null
+    mode: null,             // 'start' | 'via' | 'goal' | 'avoid-poly' | 'avoid-brush' | 'target-poly' | 'target-brush' | null
     draft: null,            // 描画中のエリア {cat, type:'polygon', pts} | {cat, type:'brush', pts, r}
     snap: null,             // カーソル位置のスナップ候補 {p, kind, routeId, label}
     cursor: null,           // カーソルの world 座標
@@ -348,15 +366,23 @@
     }
   }
 
-  /** 支線の目安ライン（青緑の破線と「30m」などの斜面長ラベル） */
+  const GUIDE_COLOR = '#0b7285';
+  /** 支線の目安ライン（青緑の破線と「30m」などの斜面長ラベル）と、その基線（青緑の帯＋「基線」ラベル） */
   function drawGuides(ctx, v) {
     const G = S.guides;
     if (!G || !$('lyGuide').checked) return;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(11, 114, 133, .2)'; ctx.lineWidth = 13;
+    for (const b of G.baseLines) { pathOf(ctx, v, b); ctx.stroke(); }
+    if (G.baseLines.length) {
+      // 「基線」ラベルは最も長い基線の中ほど（下端の基線は下側＝エリアの外側に置き、目安ラインのラベルと重ねない）
+      const b = G.baseLines.reduce((m, x) => (x.length > m.length ? x : m)), [sx, sy] = v.toScreen(...b[Math.floor(b.length / 2)]);
+      drawTag(ctx, sx, sy + (G.base === 'bottom' ? 18 : -18), `基線：${GUIDE_BASE[G.base].label}`, GUIDE_COLOR, true);   // エリアの外側へ
+    }
     for (const l of G.lines) {
       pathOf(ctx, v, l.pts);
       ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 4.5; ctx.setLineDash([]); ctx.stroke();
-      ctx.strokeStyle = '#0b7285'; ctx.lineWidth = 2.2; ctx.setLineDash([9, 5]); ctx.stroke();
+      ctx.strokeStyle = GUIDE_COLOR; ctx.lineWidth = 2.2; ctx.setLineDash([9, 5]); ctx.stroke();
     }
     ctx.setLineDash([]);
     if (v.scale < 0.6) return;   // 縮小しすぎたらラベルは省く
@@ -365,7 +391,7 @@
       const m = l.pts[Math.floor(l.pts.length / 2)], [sx, sy] = v.toScreen(m[0], m[1]);
       const t = `${fmt(l.dist)}m`, tw = ctx.measureText(t).width + 8;
       ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(sx - tw / 2, sy - 7, tw, 14);
-      ctx.fillStyle = '#0b7285'; ctx.fillText(t, sx, sy + 0.5);
+      ctx.fillStyle = GUIDE_COLOR; ctx.fillText(t, sx, sy + 0.5);
     }
   }
 
@@ -375,14 +401,18 @@
   }
   function drawRoutes(ctx, v) {
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const sel = selRoute();
-    // 非選択の路線（路線色）→ 選択中の路線（勾配で色分け）の順に描く
+    const sel = selRoute(), hov = S.hover && S.hover.id;
+    // 非選択の路線（路線色）→ 選択中の路線（勾配で色分け）の順に描く。マウスを重ねた路線は太い光彩で強調
     for (const r of S.routes) {
       if (r === sel) continue;
       if (r.partial) drawPartial(ctx, v, r.partial, r.color);
-      const line = lineOf(r);
+      const line = lineOf(r) || (r.id === hov ? r.partial : null);
       if (!line) continue;
       pathOf(ctx, v, line);
+      if (r.id === hov) {
+        ctx.strokeStyle = r.color; ctx.globalAlpha = 0.3; ctx.lineWidth = 16; ctx.stroke(); ctx.globalAlpha = 1;
+        if (!lineOf(r)) continue;
+      }
       ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 6.5; ctx.stroke();
       ctx.strokeStyle = r.color; ctx.lineWidth = 3.5; ctx.stroke();
     }
@@ -501,13 +531,23 @@
       ctx.beginPath(); ctx.arc(sx, sy, 9, 0, Math.PI * 2);
       ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.stroke();
       ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke();
-      ctx.font = 'bold 12px system-ui, sans-serif';
-      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      const tw = ctx.measureText(sn.label).width;
-      ctx.fillStyle = 'rgba(31, 42, 36, .88)';
-      ctx.beginPath(); ctx.roundRect(sx + 14, sy - 11, tw + 14, 22, 6); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.fillText(sn.label, sx + 21, sy);
+      drawTag(ctx, sx + 14, sy, sn.label);
     }
+    // 地図上でマウスを重ねた路線：クリックで選択できることを示す
+    const hr = S.hover && S.hover.map && S.cursor && routeById(S.hover.id);
+    if (hr) {
+      const [sx, sy] = v.toScreen(S.cursor[0], S.cursor[1]);
+      drawTag(ctx, sx + 16, sy + 18, `クリックで選択：${hr.name}`);
+    }
+  }
+  /** 地図上の吹き出しラベル（center: 中央揃え、既定は左端を x に置く） */
+  function drawTag(ctx, x, y, text, bg = 'rgba(31, 42, 36, .88)', center = false) {
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(text).width, x0 = center ? x - (tw + 14) / 2 : x;
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.roundRect(x0, y - 11, tw + 14, 22, 6); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillText(text, x0 + 7, y);
   }
 
   /* ------------------------------------------------------------------ *
@@ -523,7 +563,7 @@
     return null;
   };
   view.onDragHandle = (m, x, y, phase) => {
-    if (S.sel !== m.route.id) selectRoute(m.route.id, true);
+    if (S.sel !== m.route.id) selectRoute(m.route.id, { keepMode: true });
     let p = [x, y], snap = null;
     if (m.kind === 'start' || m.kind === 'goal') {
       snap = findSnap(x, y, descendants(m.route));
@@ -539,18 +579,15 @@
     if (!S.meta || S.busy) return;
     const dm = drawModeOf(S.mode);
     if (dm) { if (dm.shape === 'poly') addPolyVertex(x, y); return; }
-    if (!S.mode) { pickRouteAt(x, y); return; }
+    if (!S.mode) { const r = routeAt(x, y); if (r && r.id !== S.sel) selectRoute(r.id); return; }
     if (!insideDem(x, y)) { toast('データの範囲外です。DEMデータのある場所をクリックしてください。', true); return; }
-    if (S.mode === 'branch') {
-      const snap = findSnap(x, y);
-      const r = addRoute(snap && snap.kind === 'route' ? snap.routeId : null);
-      r.pts.start = snap ? snap.p : [x, y];
-      S.snap = null;
-      setMode('goal');
-      pointsChanged(r);
-      return;
+    let r = selRoute();
+    if (!r) {
+      if (S.mode !== 'start') return;
+      r = newRoute(S.kind === 'auto' ? 'branch' : S.kind);   // 新しい路線は起点を置いた時点で作る
+      S.routes.push(r);
+      S.sel = r.id;
     }
-    const r = selRoute() || addRoute(null);
     if (S.mode === 'start') {
       const snap = findSnap(x, y, descendants(r));
       r.pts.start = snap ? snap.p : [x, y];
@@ -581,8 +618,36 @@
     }
   };
   view.onViewChange = updateScaleBar;
+  /**
+   * マウス位置のカーソル形状：選択中の路線の点＝移動（ドラッグできる）、
+   * ほかの路線の線・点＝指差し（クリックで選択できる。線を光らせ「クリックで選択」を表示）
+   */
+  view.cursorAt = (sx, sy) => {
+    let cur = null, hov = null;
+    if (S.meta && !S.busy && !drawModeOf(S.mode)) {
+      const m = view.hitTest(sx, sy);
+      if (m) {
+        const own = m.route.id === S.sel || !!S.mode;
+        cur = own ? 'move' : 'pointer';
+        if (!own) hov = m.route.id;
+      } else if (!S.mode) {
+        const r = routeAt(...view.toWorld(sx, sy));
+        if (r && r.id !== S.sel) { cur = 'pointer'; hov = r.id; }
+      }
+    }
+    setHover(hov, true);
+    return cur;
+  };
+  /** マウスを重ねた路線（地図・一覧）を強調表示 */
+  function setHover(id, map) {
+    const cur = S.hover ? S.hover.id : null;
+    if (id === cur && (id == null || S.hover.map === map)) return;
+    S.hover = id == null ? null : { id, map };
+    view.requestRender();
+  }
 
-  function pickRouteAt(x, y) {
+  /** 地図上の位置にいちばん近い路線（画面で 8px 以内） */
+  function routeAt(x, y) {
     const tol = 8 / view.scale;
     let best = null;
     for (const r of S.routes) {
@@ -591,7 +656,7 @@
       const n = nearestOnLine(line, x, y);
       if (n.d <= tol && (!best || n.d < best.d)) best = { r, d: n.d };
     }
-    if (best && best.r.id !== S.sel) { selectRoute(best.r.id); if (S.tab !== 'design') setTab('design'); }
+    return best && best.r;
   }
 
   function setPoint(r, kind, idx, p) {
@@ -608,14 +673,13 @@
     if (!S.meta) return;
     if (x == null) {
       $('statusInfo').textContent = '—';
-      S.cursor = null; S.snap = null; view.requestRender();
+      S.cursor = null; S.snap = null; setHover(null); view.requestRender();
       return;
     }
     S.cursor = [x, y];
     const r = selRoute();
-    const snapMode = S.mode === 'branch' || ((S.mode === 'start' || S.mode === 'goal') && !S.busy);
-    const ns = snapMode ? findSnap(x, y, S.mode === 'branch' || !r ? null : descendants(r)) : null;
-    if (ns || S.snap || drawModeOf(S.mode)) { S.snap = ns; view.requestRender(); }
+    const ns = (S.mode === 'start' || S.mode === 'goal') && !S.busy ? findSnap(x, y, r ? descendants(r) : null) : null;
+    if (ns || S.snap || drawModeOf(S.mode) || (S.hover && S.hover.map)) { S.snap = ns; view.requestRender(); }
     qNext = [x, y];
     if (!qBusy) pumpQuery();
   };
@@ -709,8 +773,8 @@
     $('emptyState').hidden = true;
     fitDem();
     renderDataPanel();
-    renderRoutePanel();
     setMode(null);
+    if (S.tab === 'design') setKind('main'); else renderRoutePanel();
     await loadContours();
     toast(`${m.name === 'サンプル地形（架空）' ? 'サンプル地形（架空の山腹）' : 'DEMデータ'}を読み込みました。紫色は地形から推定した既設路網です。` +
       msgs.join('') + '準備ができたら「ルート設計へ進む」で起点・終点を置きます。');
@@ -939,7 +1003,7 @@
       toast((msg ? msg + ' ' : '') + `回避エリアに重なる路線（${names}）を引き直します。`);
       requestRoutes(hits.map((r) => r.id));
     } else if (hits.length) {
-      toast((msg ? msg + ' ' : '') + `回避エリアに重なる路線があります（${names}）。「ルートを探索」で引き直してください。`, true);
+      toast((msg ? msg + ' ' : '') + `回避エリアに重なる路線があります（${names}）。「すべて再探索」で引き直してください。`, true);
     } else if (msg) toast(msg);
   }
   /** エリアの削除：回避エリアなら、その近くを通る路線と作成できなかった路線を引き直す */
@@ -974,79 +1038,115 @@
    * 支線網の自動提案（斜面長間隔の目安ライン → 支線案）
    * ------------------------------------------------------------------ */
   const targetSig = () => areasOf('target').map((a) => a.id).join(',');
-  /** 目安ラインの基準にする道：既設路網（読込）と探索済みの路線 */
-  const baseRoads = () => S.networks.flatMap((n) => n.lines.map((l) => l.pts)).concat(S.routes.map(lineOf).filter(Boolean));
+  const guideBase = () => (document.querySelector('input[name="gBase"]:checked') || {}).value || 'roads';
+  /** 「路網から」の基線にする道：既設路網（読込）と、自分で引いた幹線・支線（支線案は含めない） */
+  const baseRoutes = () => S.routes.filter((r) => r.result && r.kind !== 'auto');
+  const baseRoads = () => S.networks.flatMap((n) => n.lines.map((l) => l.pts)).concat(baseRoutes().map(lineOf));
+  /** 基線の道が変わったかを見分ける署名（変わったら「引き直し」を促す） */
+  const roadsSig = () => S.networks.map((n) => n.id).concat(baseRoutes().map((r) => `${r.id}:${Math.round(r.result.stats.length)}`)).join(',');
   async function computeGuides() {
     if (!S.meta || S.busy || !areasOf('target').length) return;
-    const spacing = +$('guideS').value;
+    const spacing = +$('guideS').value, base = guideBase();
     await runBusy('支線の目安ラインを計算中…', async () => {
-      const g = await call('guides', { spacing, targets: areasPayload('target'), roads: baseRoads(), params: readParams() });
+      const roads = baseRoads();
+      const g = await call('guides', { spacing, base, targets: areasPayload('target'), roads, params: readParams() });
       if (!g.ok) { S.guides = null; toast(g.reason === 'outside' ? '対象エリアがDEMデータの範囲外です。' : '対象エリアを指定してください。', true); return; }
-      S.guides = Object.assign(g, { sig: targetSig() });
+      // 「路網から」の基線は、使った道そのもの（地図で青緑の帯にして示す）
+      if (base === 'roads') g.baseLines = roads;
+      S.guides = Object.assign(g, { sig: targetSig(), roadsSig: roadsSig() });
+      setGuideVisible(true);
       if (!g.lines.length) toast('この間隔では、対象エリア内に目安ラインを引ける場所がありませんでした（既設の道に近い、またはエリアが小さい）。');
     });
     renderGuidePanel();
     view.requestRender();
   }
+  function clearGuides() {
+    S.guides = null;
+    renderGuidePanel();
+    view.requestRender();
+  }
+  /** 目安ラインの表示／非表示（データはそのまま。凡例のチェックと連動） */
+  function setGuideVisible(on) {
+    $('lyGuide').checked = on;
+    renderGuidePanel();
+    view.requestRender();
+  }
   /**
-   * 目安ラインを支線案（通常の路線）にする。間隔の小さいライン（道に近い方）から順に、
-   * 既設路網・設計済み路線・下の段の支線案のうち最も近いものから分岐させる。
+   * 目安ラインを支線案（通常の路線）にする。基線に近いラインから順に、
+   * 既設路網・設計済み路線・先に作った別の段の支線案のうち最も近いものから分岐させる。
    * 起点＝接続先の上の最寄り点、経由点＝ラインの近い方の端（ここまでの短い区間で登る）、終点＝ラインの遠い方の端。
    */
   function createGuideRoutes() {
     const G = S.guides;
     if (!G || !G.lines.length || S.busy) return;
-    const lines = G.lines.filter((l) => l.length >= Math.max(40, G.spacing * 1.5));
+    // 低い所の段から順に（「エリア上端から」は段の番号が上から数えるので逆順）
+    const lines = G.lines.filter((l) => l.length >= Math.max(40, G.spacing * 1.5))
+      .sort((p, q) => (G.base === 'top' ? q.level - p.level : p.level - q.level) || q.length - p.length);
     if (!lines.length) { toast('支線案にできる長さの目安ラインがありません。'); return; }
     if (lines.length > 12 && !confirm(`${lines.length} 本の支線案を作って探索します。時間がかかる場合があります。よろしいですか？`)) return;
-    const cands = S.networks.flatMap((n) => n.lines.map((l) => ({ pts: l.pts, route: null, level: 0 })))
-      .concat(S.routes.filter((r) => r.result).map((r) => ({ pts: r.result.line, route: r, level: 0 })));
+    const cands = S.networks.flatMap((n) => n.lines.map((l) => ({ pts: l.pts, route: null, level: null })))
+      .concat(S.routes.filter((r) => r.result).map((r) => ({ pts: r.result.line, route: r, level: null })));
+    let no = S.routes.reduce((mx, r) => { const m = r.name.match(/^支線案(\d+)/); return m ? Math.max(mx, +m[1]) : mx; }, 0);
     const made = [];
     for (const l of lines) {
       const a = l.pts[0], b = l.pts[l.pts.length - 1];
       let best = null;
       for (const c of cands) {
-        if (c.level >= l.level) continue;   // 同じ高さの段どうしは結ばない（下の段・既設の道から分岐）
+        if (c.level === l.level) continue;   // 同じ段どうしは結ばない（既設の道・先に作った別の段から分岐）
         for (const [end, other] of [[a, b], [b, a]]) {
           const n = nearestOnLine(c.pts, end[0], end[1]);
           if (!best || n.d < best.d) best = { d: n.d, p: n.p, c, end, other };
         }
       }
       // 接続先がない（道も路線もない）場合は、ラインの端から始める独立した路線にする
-      const r = newRoute(best && best.c.route ? best.c.route.id : null);
-      r.name = `支線案${made.length + 1}（${fmt(l.dist)}m）`;
-      r.auto = true;   // 自動提案で作った路線（「支線案を削除」の対象）
+      const r = newRoute('auto', best && best.c.route ? best.c.route.id : null);
+      r.name = `支線案${++no}（${fmt(l.dist)}m）`;
       r.pts.start = best ? best.p.slice() : a.slice();
       r.pts.vias = best ? [best.end.slice()] : [];
       r.pts.goal = (best ? best.other : b).slice();
       S.routes.push(r);
       made.push(r);
-      cands.push({ pts: l.pts, route: r, level: l.level });   // 上の段のラインは、この支線案（の目安ライン）からも分岐できる
+      cands.push({ pts: l.pts, route: r, level: l.level });   // 次の段のラインは、この支線案（の目安ライン）からも分岐できる
     }
-    // 起点が未設定の空の幹線だけが残っていれば片付ける
-    S.routes = S.routes.filter((r) => r.result || r.pts.start || made.includes(r) || S.routes.some((c) => c.parent === r.id));
     selectRoute(made[0].id);
-    toast(`${made.length} 本の支線案を作りました。順に探索します（結果は一覧と地図で確認・修正できます）。`);
+    toast(`${made.length} 本の支線案を作りました。順に探索します（結果は「② 探索結果」と地図で確認・修正できます）。`);
     requestRoutes(made.map((r) => r.id));
+  }
+  function deleteAutoRoutes() {
+    const auto = routesOf('auto');
+    if (S.busy || !auto.length || !confirm(`「支線案を作成」で作った ${auto.length} 本の路線を削除しますか？（幹線・支線は残ります）`)) return;
+    removeRoutes(auto.map((r) => r.id));
   }
   function renderGuidePanel() {
     if (S.guides && S.guides.sig !== targetSig()) S.guides = null;   // 対象エリアが変わったら作り直し
-    const G = S.guides, T = areasOf('target');
+    const G = S.guides, T = areasOf('target'), base = guideBase(), on = $('lyGuide').checked;
     $('btnGuide').disabled = !S.meta || S.busy || !T.length;
+    $('btnGuide').textContent = G ? '目安ラインを引き直す' : '目安ラインを引く';
+    $('btnGuideClear').disabled = !G || S.busy;
+    const eye = $('btnGuideEye');
+    eye.disabled = !G;
+    eye.setAttribute('aria-pressed', String(on));
+    eye.querySelector('.eye-ico').textContent = on ? '👁' : '🚫';
+    eye.querySelector('.eye-txt').textContent = on ? '表示中' : '非表示';
     $('btnGuideRoutes').disabled = !G || !G.lines.length || S.busy;
-    $('btnGuideClear').hidden = !G;
-    $('btnGuideRoutesClear').hidden = !S.routes.some((r) => r.auto);
-    $('btnGuideRoutesClear').disabled = S.busy;
-    setBadge('badgeGuide', G ? `${G.lines.length} 本` : '', !!G);
+    $('btnGuideRoutesClear').disabled = !routesOf('auto').length || S.busy;
+    $('guideBaseDesc').innerHTML = GUIDE_BASE[base].desc;
     let html;
     if (!T.length) html = '<span class="muted">先に「1 地形・エリア」タブで <b>対象エリア</b> を指定してください。</span>';
-    else if (!G) html = `<span class="muted">基準にする道：既設路網（読込）${S.networks.length} 件・探索済みの路線 ${S.routes.filter((r) => r.result).length} 本` +
-      `${baseRoads().length ? '' : '（道がないため、対象エリアの下端から測ります）'}</span>`;
-    else {
+    else if (!G) {
+      const nr = baseRoutes().length;
+      html = base === 'roads'
+        ? `<span class="muted">基線になる道：既設路網（読込）${S.networks.length} 件・幹線/支線 ${nr} 本` +
+          `${S.networks.length || nr ? '' : '（道がないため、エリア下端から測ります）'}</span>`
+        : '<span class="muted">「目安ラインを引く」を押すと、地図に基線（青緑の帯）と目安ライン（青緑の破線）を表示します。</span>';
+    } else {
       const A = G.areaHa, cur = lengthInTargets(S.routes.filter((r) => r.result));
-      html = `間隔 <b>${fmt(G.spacing)} m</b>（斜面長）の目安ライン <b>${fmt(G.lines.length)}</b> 本・計 <b>${fmt(G.total)} m</b>` +
-        `<br>すべて整備した場合の路網密度 約 <b>${fmt((cur + G.total) / A)} m/ha</b>（現在の路線 ${fmt(cur / A)} m/ha ＋ 目安ライン ${fmt(G.total / A)} m/ha）` +
-        `<br><span class="muted">間隔やエリア・道を変えたら「目安ラインを表示」で引き直してください。ラインは等高線沿いの水平な目安で、実際の支線は勾配をつけて接続します。</span>`;
+      html = `基線：<b>${GUIDE_BASE[G.base].label}</b>・間隔 <b>${fmt(G.spacing)} m</b>（斜面長）・<b>${fmt(G.lines.length)}</b> 本・計 <b>${fmt(G.total)} m</b>` +
+        `<br>すべて整備した場合の路網密度 約 <b>${fmt((cur + G.total) / A)} m/ha</b>（現在の路線 ${fmt(cur / A)} ＋ 目安ライン ${fmt(G.total / A)}）`;
+      if (G.base === 'roads' && G.fallback > 0.05) html += `<br><span class="muted">道に届かない斜面（エリアの ${fmt(G.fallback * 100)}%）は、エリア下端から測っています。</span>`;
+      if (G.base !== base) html += `<br><span class="warn-text">基線の選択が変わりました。「目安ラインを引き直す」で反映されます。</span>`;
+      else if (G.base === 'roads' && G.roadsSig !== roadsSig()) html += `<br><span class="warn-text">基線にした道（既設路網・幹線・支線）が変わりました。「目安ラインを引き直す」で反映されます。</span>`;
+      html += '<br><span class="muted">「ラインを消去」しても、作成済みの支線・支線案は消えません。</span>';
     }
     $('guideInfo').innerHTML = html;
   }
@@ -1080,7 +1180,7 @@
     }
     const T = areasOf('target');
     $('targetInfo').innerHTML = T.length
-      ? `対象エリアの合計 <b>${fmtArea(targetUnionArea())}</b>${T.length > 1 ? '（重なりを除く）' : ''}。路網密度と、斜面長間隔の「支線網の自動提案」は「2 ルート設計」タブにあります。`
+      ? `対象エリアの合計 <b>${fmtArea(targetUnionArea())}</b>${T.length > 1 ? '（重なりを除く）' : ''}。路網密度は「2 ルート設計」の評価に、斜面長間隔の目安ラインは「支線」「支線（自動）」タブにあります。`
       : '';
     if (T.length) setBadge('badgeTarget', `${T.length} 件・${fmtArea(targetUnionArea())}`, true);
     renderGuidePanel();
@@ -1101,27 +1201,60 @@
     // もう一方のタブの操作モードは解除
     const dm = drawModeOf(S.mode);
     if ((tab === 'design' && dm) || (tab === 'data' && DESIGN_MODES.includes(S.mode))) setMode(null);
+    if (tab === 'design' && !S.mode && !S.sel) setKind(S.kind);
   }
 
-  const MODE_HINT = {
-    null: '「起点」「経由点」「終点」のボタンを押してから地図をクリックすると、選択中の路線に点を置けます。点はドラッグで移動、右クリックで削除。地図上の路線をクリックすると選択できます。',
-    start: '地図上で <b>起点</b>（林道・既設道との接続点）をクリックしてください。既設路網の近くでは線の上に吸い付きます。',
-    via: '通過させたい <b>経由点</b> をクリックしてください（何点でも追加できます）。終わったら Esc キーかボタンをもう一度押します。',
-    goal: '地図上で <b>終点</b>（到達したい場所）をクリックしてください。',
-    branch: '<b>分岐点</b>をクリックしてください。設計した路線・既設路網（読込・推定）の近くでは線の上に吸い付きます。続けて支線の終点を指定します。',
+  /**
+   * ① 探索の種類（幹線／支線／支線（自動））を切り替える。
+   * 選択中の路線が別の種類なら選択を外し、その種類の路線がまだ1本もなければ、すぐ「起点」待ちにする。
+   */
+  function setKind(kind) {
+    S.kind = kind;
+    const r = selRoute();
+    if (r && r.kind !== kind) { S.sel = null; S.hoverIdx = -1; }
+    if (!selRoute()) setMode(kind !== 'auto' && S.meta && !routesOf(kind).length ? 'start' : null);
+    renderRoutePanel();
+  }
+  /** 「＋ 新しい幹線／支線」：選択を外して「起点」待ちにする（起点を置いた時点で路線ができる） */
+  function beginNewRoute() {
+    if (!S.meta || S.busy || S.kind === 'auto') return;
+    S.sel = null; S.hoverIdx = -1;
+    setMode('start');
+    renderRoutePanel();
+  }
+
+  const KIND_LEAD = {
+    main: '林道・既設道から伸ばす、路網の骨格となる路線です。地図をクリックして <b>起点 → 終点</b> の順に置きます。',
+    branch: '幹線などの途中から枝分かれする路線です。起点を幹線・既設路網の近くに置くと線の上に吸い付き、そこから分岐します。<b>目安ライン</b>を表示しておくと、置く位置の参考になります。',
+    auto: '目安ラインに沿った支線案を、近くの道から分岐させて一括で作ります。まず目安ラインを引き、「支線案を作成」を押します。',
   };
+  /** 点の配置についての案内（選択中の路線の状態とモードで切り替え） */
+  function modeHint() {
+    const r = selRoute(), k = KIND[r ? r.kind : S.kind].label;
+    if (S.mode === 'start') {
+      return r && r.kind !== 'main' || (!r && S.kind !== 'main')
+        ? `地図をクリックして <b>起点（分岐点）</b>を置いてください。幹線・既設路網の近くでは線の上に吸い付き、そこから分岐します。`
+        : '地図をクリックして <b>起点</b>（林道・既設道との接続点）を置いてください。既設路網の近くでは線の上に吸い付きます。';
+    }
+    if (S.mode === 'goal') return '続けて <b>終点</b>（到達したい場所）をクリックしてください。';
+    if (S.mode === 'via') return '通過させたい <b>経由点</b> をクリックしてください（何点でも追加できます）。終わったら Esc キーか「経由点」をもう一度押します。';
+    if (r) return '点はドラッグで移動、右クリックで削除できます。打ち直すときは「起点」「終点」を押してから地図をクリックします。';
+    return S.kind === 'auto'
+      ? '作った支線案を直すときは、地図上の路線か「② 探索結果」の一覧をクリックして選びます。'
+      : `${k}を直すときは、地図上の路線か「② 探索結果」の一覧をクリックして選びます。新しく作るときは「${KIND[S.kind].newLabel}」を押します。`;
+  }
   function setMode(mode) {
     if (!S.meta) mode = null;
     if (S.draft && S.mode !== mode) S.draft = null; // 描画途中の多角形は破棄
     S.mode = mode;
     S.snap = null;
+    if (mode) setHover(null);
     const dm = drawModeOf(mode);
     document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-    $('btnAddBranch').classList.toggle('btn-primary', mode === 'branch');
     $('map').classList.toggle('placing', !!mode && !(dm && dm.shape === 'brush'));
     $('map').classList.toggle('painting', !!(dm && dm.shape === 'brush'));
     view.onPaint = dm && dm.shape === 'brush' ? brushPaint : null;
-    $('modeHint').innerHTML = MODE_HINT[DESIGN_MODES.includes(mode) ? mode : null];
+    $('modeHint').innerHTML = modeHint();
     updateDrawBar();
     view.requestRender();
   }
@@ -1145,60 +1278,121 @@
   /* ------------------------------------------------------------------ *
    * 路線（幹線・支線）
    * ------------------------------------------------------------------ */
-  function newRoute(parent) {
-    const n = S.routes.length;
-    const name = n === 0 ? '幹線' : `支線${S.routes.reduce((mx, r) => (/^支線\d+$/.test(r.name) ? Math.max(mx, +r.name.slice(2)) : mx), 0) + 1}`;
-    return { id: nextId++, name, color: ROUTE_COLORS[n % ROUTE_COLORS.length], parent, pts: { start: null, vias: [], goal: null }, result: null, partial: null, fail: null };
-  }
-  function addRoute(parent) {
-    const r = newRoute(parent);
-    S.routes.push(r);
-    selectRoute(r.id, true);
-    return r;
+  const routesOf = (kind) => S.routes.filter((r) => r.kind === kind);
+  /** 新しい路線（名前は種類ごとの通し番号。支線案の名前は createGuideRoutes で付ける） */
+  function newRoute(kind, parent = null) {
+    const nums = S.routes.filter((r) => r.kind === kind).map((r) => +(r.name.match(/(\d+)$/) || [0, 1])[1]);
+    const n = nums.length ? Math.max(...nums) + 1 : 1;
+    const name = kind === 'main' ? (n === 1 ? '幹線' : `幹線${n}`) : kind === 'branch' ? `支線${n}` : `支線案${n}`;
+    const color = ROUTE_COLORS[(nextId - 1) % ROUTE_COLORS.length];
+    return { id: nextId++, kind, name, color, parent, pts: { start: null, vias: [], goal: null }, result: null, partial: null, fail: null };
   }
   function resetRoutes() {
     routeQueue.clear();
     S.routes = [];
     S.sel = null;
-    addRoute(null);
+    S.hover = null;
+    S.kind = 'main';
   }
-  function selectRoute(id, keepMode) {
+  /**
+   * 路線を選ぶ（① 探索の種類もその路線に合わせる）。
+   * 起点・終点が欠けた路線を選んだときは、続きの点を待つ（keepMode: ドラッグ中などモードを変えない）
+   */
+  function selectRoute(id, opt = {}) {
+    const r = routeById(id);
+    if (!r) return;
     S.sel = id;
+    S.kind = r.kind;
     S.hoverIdx = -1;
-    if (!keepMode && DESIGN_MODES.includes(S.mode)) setMode(null);
+    if (!opt.keepMode && !drawModeOf(S.mode)) setMode(!r.pts.start ? 'start' : !r.pts.goal ? 'goal' : null);
+    if (S.tab !== 'design') setTab('design');
     renderRoutePanel();
+  }
+  /** 選択解除：どの路線も選んでいない状態に戻す */
+  function deselect() {
+    S.sel = null;
+    S.hoverIdx = -1;
+    setMode(null);
+    renderRoutePanel();
+  }
+  /** 路線をまとめて削除（子の路線は親なしになる） */
+  function removeRoutes(ids) {
+    const set = new Set(ids);
+    for (const id of set) routeQueue.delete(id);
+    for (const c of S.routes) if (set.has(c.parent)) c.parent = null;
+    S.routes = S.routes.filter((r) => !set.has(r.id));
+    if (set.has(S.sel)) { S.sel = null; setMode(null); }
+    if (S.hover && set.has(S.hover.id)) S.hover = null;
+    renderRoutePanel();
+    view.requestRender();
   }
   function deleteRoute(id) {
     const r = routeById(id);
     if (!r) return;
     if ((r.result || r.pts.start) && !confirm(`「${r.name}」を削除しますか？`)) return;
-    for (const c of S.routes) if (c.parent === id) c.parent = null;
-    S.routes = S.routes.filter((x) => x.id !== id);
-    routeQueue.delete(id);
-    if (!S.routes.length) addRoute(null);
-    else if (S.sel === id) selectRoute(S.routes[0].id);
-    else renderRoutePanel();
+    removeRoutes([id]);
   }
 
+  /** 路線1本の状態（延長・SB・警告など） */
+  function routeMeta(r) {
+    if (r.result) {
+      const st = r.result.stats;
+      return `${fmt(st.length)} m` + (st.switchbacks ? ` <span class="sb-badge" title="スイッチバック ${st.switchbacks} 箇所">SB${st.switchbacks}</span>` : '') +
+        (st.over14 >= MIN_LEN ? ' <span class="ng" title="縦断勾配の上限を超える区間があります">⚠</span>' : '');
+    }
+    if (r.fail) return '<span class="ng">作成できず</span>';
+    if (routeQueue.has(r.id)) return '<span class="wait">探索待ち…</span>';
+    return `<span class="wait">${r.pts.start ? (r.pts.goal ? '未探索' : '終点未設定') : '起点未設定'}</span>`;
+  }
   function renderRoutePanel() {
     renderGuidePanel();
-    const sel = selRoute();
-    $('routeList').innerHTML = S.routes.map((r) => {
-      let meta;
-      if (r.result) meta = `${fmt(r.result.stats.length)} m` + (r.result.stats.switchbacks ? ` <span class="sb-badge" title="スイッチバック ${r.result.stats.switchbacks} 箇所">SB${r.result.stats.switchbacks}</span>` : '') + (r.result.stats.over14 >= MIN_LEN ? ' <span class="ng" title="縦断勾配の上限を超える区間があります">⚠</span>' : '');
-      else if (r.fail) meta = '<span class="ng">作成できず</span>';
-      else if (routeQueue.has(r.id)) meta = '<span class="wait">探索待ち…</span>';
-      else meta = `<span class="wait">${r.pts.start ? (r.pts.goal ? '未探索' : '終点未設定') : '起点未設定'}</span>`;
-      const parent = r.parent != null && routeById(r.parent);
-      const sub = parent ? `<small class="muted"> ← ${escapeHtml(parent.name)}</small>` : '';
-      return `<li class="${r === sel ? 'sel' : ''}" data-route="${r.id}"><i class="rsw" style="background:${r.color}"></i>` +
-        `<span class="iname">${escapeHtml(r.name)}${sub}</span><span class="imeta">${meta}</span>` +
-        `<button class="del" title="この路線を削除" data-del="${r.id}">✕</button></li>`;
+    const sel = selRoute(), hasDem = !!S.meta;
+    // ① 探索：種類のタブ
+    document.querySelectorAll('.kind-tab').forEach((b) => {
+      const k = b.dataset.kind, on = k === S.kind, n = routesOf(k).length;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on);
+      b.disabled = !hasDem;
+      b.querySelector('.kt-n').textContent = n ? n : '';
+    });
+    $('kindLead').innerHTML = KIND_LEAD[S.kind];
+    $('guideBox').hidden = S.kind === 'main';
+    $('autoBox').hidden = S.kind !== 'auto';
+    // 点の配置：幹線・支線は常に、支線（自動）は支線案を選んでいるときだけ
+    $('editBox').hidden = S.kind === 'auto' && !sel;
+    $('btnNewRoute').hidden = S.kind === 'auto';
+    $('btnNewRoute').textContent = KIND[S.kind].newLabel;
+    $('btnNewRoute').disabled = !hasDem || S.busy;
+    $('btnNewRoute').classList.toggle('btn-primary', !sel && S.mode === 'start');
+    $('editTitle').innerHTML = sel
+      ? `<span class="muted">編集中：</span><i class="rsw" style="background:${sel.color}"></i>${escapeHtml(sel.name)}`
+      : S.mode === 'start' ? `<span class="new-tag">新規</span>${KIND[S.kind].label}を作成中`
+        : '<span class="muted">路線を選んでいません</span>';
+    document.querySelectorAll('#pointTools .tool').forEach((b) => {
+      b.disabled = !hasDem || (!sel && b.dataset.mode !== 'start') || (S.kind === 'auto' && !sel);
+    });
+    $('modeHint').innerHTML = modeHint();
+    // ② 探索結果：種類ごとのグループ
+    const groups = KINDS.map((k) => {
+      const list = routesOf(k);
+      if (!list.length) return '';
+      const len = list.reduce((t, r) => t + (r.result ? r.result.stats.length : 0), 0);
+      const items = list.map((r) => {
+        const parent = r.parent != null && routeById(r.parent);
+        const sub = parent ? `<small class="muted"> ← ${escapeHtml(parent.name)}</small>` : '';
+        return `<li class="${r === sel ? 'sel' : ''}" data-route="${r.id}"><i class="rsw" style="background:${r.color}"></i>` +
+          `<span class="iname">${escapeHtml(r.name)}${sub}</span><span class="imeta">${routeMeta(r)}</span>` +
+          `<button class="del" title="この路線を削除" data-del="${r.id}">✕</button></li>`;
+      }).join('');
+      return `<div class="rgroup" data-kind="${k}"><div class="rg-head"><span class="kt-ico kt-${k}"></span><span class="rg-name">${KIND[k].label}</span>` +
+        `<span class="rg-meta">${list.length} 本${len ? `・${fmt(len)} m` : ''}</span></div><ul class="item-list route-list">${items}</ul></div>`;
     }).join('');
+    $('routeGroups').innerHTML = groups || '<p class="muted small empty-list">まだ路線はありません。「① 探索」で起点・終点を置くと、ここに一覧が並びます。</p>';
     const ok = S.routes.filter((r) => r.result);
-    $('networkTotal').textContent = ok.length > 1 ? `路線網 計 ${fmt(ok.reduce((s, r) => s + r.result.stats.length, 0))} m` : '';
-    $('btnAddBranch').disabled = !S.meta || S.busy;
-    $('selRouteTitle').innerHTML = sel ? `選択中の路線：<span style="color:${sel.color}">■</span> ${escapeHtml(sel.name)}` : '選択中の路線';
+    $('networkTotal').innerHTML = ok.length > 1 ? `路線網 計 <b>${fmt(ok.reduce((t, r) => t + r.result.stats.length, 0))} m</b>（${ok.length} 路線）` : '';
+    $('btnDeselect').disabled = !sel;
+    $('btnClear').disabled = !S.routes.length || S.busy;
+    $('btnRerunAll').disabled = !S.routes.some((r) => r.pts.start && r.pts.goal) || S.busy;
     renderPointList();
     showRouteResult();
   }
@@ -1212,7 +1406,10 @@
       if (r.pts.goal) items.push(row('終点', r.pts.goal, 'goal', 0));
     }
     $('pointList').innerHTML = items.join('');
-    $('btnRoute').disabled = !(r && r.pts.start && r.pts.goal) || S.busy;
+    // 「自動で探索」がオンの間は押す必要がないので、押せない見た目にする
+    const auto = $('chkAuto').checked;
+    $('btnRoute').disabled = auto || !(r && r.pts.start && r.pts.goal) || S.busy;
+    $('btnRoute').title = auto ? '「自動で探索」がオンのため、点を置く・動かすと自動で探索されます（押す必要はありません）' : '選択中の路線を、今の探索条件で探索します';
   }
 
   /** 点を変更した路線の結果を破棄し、必要なら再探索 */
@@ -1221,6 +1418,12 @@
     renderRoutePanel();
     view.requestRender();
     if ($('chkAuto').checked && r.pts.start && r.pts.goal) requestRoutes([r.id]);
+  }
+  /** 起点・終点のそろった路線（ids 省略時はすべて）を探索し直す */
+  function rerunRoutes(filter = () => true) {
+    const ids = S.routes.filter((r) => r.pts.start && r.pts.goal && filter(r)).map((r) => r.id);
+    if (ids.length) requestRoutes(ids);
+    return ids.length;
   }
 
   function readParams() {
@@ -1348,8 +1551,13 @@
     const res = r && r.result;
     if (!res && !(r && r.fail)) {
       box.className = 'muted small';
-      box.innerHTML = head + 'ルートを探索すると、延長・勾配・危険箇所などの評価がここに表示されます。';
+      box.innerHTML = head + (r || !S.routes.length
+        ? 'ルートを探索すると、延長・勾配・危険箇所などの評価がここに表示されます。'
+        : '地図上の路線か「② 探索結果」の一覧をクリックして選ぶと、その路線の評価がここに表示されます。');
       chart.setData(null);
+      $('profileEmpty').textContent = r || !S.routes.length
+        ? 'ルートを探索すると、距離と標高・勾配のグラフがここに表示されます。グラフにマウスを重ねると地図上の位置が示されます。'
+        : '路線を選ぶと、その路線の縦断面図がここに表示されます。';
       $('profileEmpty').hidden = false;
       view.requestRender();
       return;
@@ -1404,15 +1612,14 @@
    * 共通 UI
    * ------------------------------------------------------------------ */
   function setControlsDisabled(dis) {
-    document.querySelectorAll('.tool').forEach((b) => (b.disabled = dis));
-    ['btnOpenNetwork', 'btnOpenAvoid', 'btnOpenTarget', 'btnAddBranch', 'btnRemoveDem', 'btnGoDesign'].forEach((id) => ($(id).disabled = dis));
-    renderGuidePanel();
+    document.querySelectorAll('#tab-data .tool').forEach((b) => (b.disabled = dis));
+    ['btnOpenNetwork', 'btnOpenAvoid', 'btnOpenTarget', 'btnRemoveDem', 'btnGoDesign'].forEach((id) => ($(id).disabled = dis));
+    renderRoutePanel();
   }
   async function runBusy(text, fn) {
     S.busy = true;
     $('busy').hidden = false; $('busyText').textContent = text; $('busyBar').style.width = '0%';
     setControlsDisabled(true);
-    $('btnRoute').disabled = true;
     const progress = (t, r) => { if (t) $('busyText').textContent = t; if (r != null) $('busyBar').style.width = `${Math.round(r * 100)}%`; };
     try { await fn(progress); }
     catch (e) { console.error(e); toast(e.message || String(e), true); }
@@ -1420,7 +1627,6 @@
       S.busy = false;
       $('busy').hidden = true;
       setControlsDisabled(!S.meta);
-      renderPointList();
     }
   }
   let toastTimer = 0;
@@ -1454,11 +1660,7 @@
 
     // タブ
     document.querySelectorAll('.tab').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
-    $('btnGoDesign').onclick = () => {
-      setTab('design');
-      const r = selRoute();
-      if (r && !r.pts.start) setMode('start');
-    };
+    $('btnGoDesign').onclick = () => setTab('design');
 
     // 表示・凡例パネル
     ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyRoads', 'lyNetwork', 'lyAvoid', 'lyTarget', 'lyGuide',
@@ -1500,47 +1702,54 @@
     $('drawDone').onclick = finishPolygon;
     $('drawExit').onclick = () => setMode(null);
 
-    // 路線
+    // ① 探索：種類のタブ・点の配置
     document.querySelectorAll('.tool').forEach((b) => {
       b.disabled = true;
       b.onclick = () => setMode(S.mode === b.dataset.mode ? null : b.dataset.mode);
     });
-    $('btnAddBranch').onclick = () => setMode(S.mode === 'branch' ? null : 'branch');
-    $('routeList').onclick = (e) => {
-      if (S.busy) return;
-      const del = e.target.closest('button[data-del]');
-      if (del) { deleteRoute(+del.dataset.del); view.requestRender(); return; }
-      const li = e.target.closest('li[data-route]');
-      if (li) { selectRoute(+li.dataset.route); view.requestRender(); }
-    };
+    document.querySelectorAll('.kind-tab').forEach((b) => (b.onclick = () => { if (S.kind !== b.dataset.kind || S.sel) setKind(b.dataset.kind); }));
+    $('btnNewRoute').onclick = beginNewRoute;
     $('pointList').onclick = (e) => {
       const b = e.target.closest('button[data-kind]');
       const r = selRoute();
       if (b && r && !S.busy) removePoint(r, b.dataset.kind, +b.dataset.idx);
     };
     $('btnRoute').onclick = () => { const r = selRoute(); if (r) requestRoutes([r.id]); };
-    // 支線網の自動提案
+    $('chkAuto').onchange = () => {
+      renderPointList();
+      // オンにしたら、まだ探索していない路線をすぐ探索する
+      if ($('chkAuto').checked) rerunRoutes((r) => !r.result && !r.fail);
+    };
+    // 目安ライン・支線（自動）
     $('guideS').addEventListener('input', () => { $('guideSVal').textContent = `${$('guideS').value} m`; });
     $('guideS').addEventListener('change', () => { if (S.guides) computeGuides(); });
+    document.querySelectorAll('input[name="gBase"]').forEach((el) => el.addEventListener('change', () => {
+      if (S.guides) computeGuides(); else renderGuidePanel();
+    }));
     $('btnGuide').onclick = computeGuides;
+    $('btnGuideEye').onclick = () => setGuideVisible(!$('lyGuide').checked);
+    $('lyGuide').addEventListener('change', renderGuidePanel);
+    $('btnGuideClear').onclick = clearGuides;
     $('btnGuideRoutes').onclick = createGuideRoutes;
-    $('btnGuideClear').onclick = () => { S.guides = null; renderGuidePanel(); view.requestRender(); };
-    $('btnGuideRoutesClear').onclick = () => {
-      const auto = S.routes.filter((r) => r.auto);
-      if (S.busy || !auto.length || !confirm(`「支線案を作成」で作った ${auto.length} 本の路線を削除しますか？（自分で引いた路線は残ります）`)) return;
-      const ids = new Set(auto.map((r) => r.id));
-      for (const id of ids) routeQueue.delete(id);
-      for (const c of S.routes) if (ids.has(c.parent)) c.parent = null;
-      S.routes = S.routes.filter((r) => !ids.has(r.id));
-      if (!S.routes.length) addRoute(null); else selectRoute(S.routes[0].id);
-      showRouteResult();
-      view.requestRender();
-    };
-    $('btnClear').onclick = () => {
+    $('btnGuideRoutesClear').onclick = deleteAutoRoutes;
+    // ② 探索結果
+    $('routeGroups').onclick = (e) => {
       if (S.busy) return;
-      if (S.routes.some((r) => r.result || r.pts.start) && !confirm('設計したすべての路線を消去しますか？（エリア・既設路網は残ります）')) return;
+      const del = e.target.closest('button[data-del]');
+      if (del) { deleteRoute(+del.dataset.del); return; }
+      const li = e.target.closest('li[data-route]');
+      if (li) { selectRoute(+li.dataset.route); view.requestRender(); }
+    };
+    $('routeGroups').onmouseover = (e) => { const li = e.target.closest('li[data-route]'); setHover(li ? +li.dataset.route : null, false); };
+    $('routeGroups').onmouseleave = () => setHover(null, false);
+    $('btnDeselect').onclick = deselect;
+    $('btnRerunAll').onclick = () => { if (!S.busy) rerunRoutes(); };
+    $('btnClear').onclick = () => {
+      if (S.busy || !S.routes.length) return;
+      if (S.routes.some((r) => r.result || r.pts.start) && !confirm('幹線・支線・支線（自動）のすべての路線を削除しますか？（エリア・既設路網・目安ラインは残ります）')) return;
       resetRoutes();
-      setMode(S.meta ? 'start' : null);
+      setMode(null);
+      setKind('main');
       view.requestRender();
     };
 
@@ -1551,7 +1760,9 @@
     paramInputs.forEach((el) => el.addEventListener('change', () => {
       syncSbParams();
       saveParams();
-      if (S.routes.some((r) => r.result || r.fail)) toast('探索条件を変更しました。「ルートを探索」で選択中の路線を再計算できます。');
+      if (!S.routes.some((r) => r.result || r.fail)) return;
+      if ($('chkAuto').checked) { rerunRoutes(); toast('探索条件を変更したため、すべての路線を探索し直します。'); }
+      else toast('探索条件を変更しました。「② 探索結果」の「すべて再探索」で、新しい条件の線形に更新できます。');
     }));
     $('btnResetParams').onclick = () => { writeParams(E.DEFAULT_PARAMS); saveParams(); };
     try {
@@ -1570,9 +1781,10 @@
       $('btnProfileToggle').textContent = p.classList.contains('collapsed') ? '▴' : '▾';
     };
     document.addEventListener('keydown', (e) => {
-      if ($('dlgHelp').open || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      // 文字を入力する欄ではキー操作を横取りしない（チェックボックス・ラジオ・スライダーは対象外）
+      if ($('dlgHelp').open || e.target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea')) return;
       const poly = S.draft && S.draft.type === 'polygon';
-      if (e.key === 'Escape') setMode(null);
+      if (e.key === 'Escape') { if (S.mode) setMode(null); else if (S.sel) deselect(); }
       else if (poly && e.key === 'Enter') { e.preventDefault(); finishPolygon(); }
       else if (poly && e.key === 'Backspace') { e.preventDefault(); undoPolyVertex(); }
     });
@@ -1596,6 +1808,7 @@
     resetRoutes();
     setMode(null);
     renderDataPanel();
+    renderRoutePanel();
     updateScaleBar();
     if (location.protocol === 'file:') {
       document.querySelector('.empty-card').innerHTML =

@@ -21,6 +21,7 @@
       this.hitTest = null;        // (sx, sy) => handle | null   ドラッグ可能な対象
       this.onDragHandle = null;   // (handle, x, y, phase)       phase: 'move' | 'end'
       this.onPaint = null;        // (x, y, phase) 設定中は左ドラッグが「塗り」になる  phase: 'start' | 'move' | 'end'
+      this.cursorAt = null;       // (sx, sy) => 'move' | 'pointer' | null   マウス位置のカーソル形状
       this._raf = 0;
       this._bindEvents();
       new ResizeObserver(() => this._resize()).observe(canvas);
@@ -75,6 +76,7 @@
       this.canvas.height = Math.round(this.h * this.dpr);
       this._changed();
     }
+    _setCursor(kind) { const k = kind || ''; if (this.canvas.dataset.cursor !== k) this.canvas.dataset.cursor = k; }
     _pos(ev) { const r = this.canvas.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }
 
     _bindEvents() {
@@ -110,7 +112,7 @@
             }
           }
         } else {
-          c.classList.toggle('on-marker', !!(this.hitTest && this.hitTest(sx, sy)));
+          this._setCursor(this.cursorAt ? this.cursorAt(sx, sy) : null);
         }
         if (this.onHover) { const [x, y] = this.toWorld(sx, sy); this.onHover(x, y, sx, sy); }
       });
@@ -129,7 +131,7 @@
         if (down && down.paint && this.onPaint) this.onPaint(NaN, NaN, 'end');
         down = null; c.classList.remove('dragging');
       });
-      c.addEventListener('pointerleave', () => { if (!down && this.onHover) this.onHover(null); });
+      c.addEventListener('pointerleave', () => { if (!down) { this._setCursor(null); if (this.onHover) this.onHover(null); } });
       c.addEventListener('wheel', (ev) => {
         ev.preventDefault();
         const [sx, sy] = this._pos(ev);
