@@ -1129,7 +1129,7 @@
     await runBusy('支線の目安ラインを計算中…', async () => {
       const g = await call('guides', { spacing, base, targets: areasPayload('target'), roads, params: readParams() });
       if (!g.ok) { S.guides = null; toast(g.reason === 'outside' ? '対象エリアがDEMデータの範囲外です。' : '対象エリアと、基線になる道を確かめてください。', true); return; }
-      S.guides = Object.assign(g, { baseLines: roads, sig: targetSig(), roadsSig: roadsSig() });   // 基線＝使った道（地図で青緑の帯）
+      S.guides = Object.assign(g, { baseLines: roads, sig: targetSig(), roadsSig: roadsSig(), stamp: Date.now() });   // 基線＝使った道（地図で青緑の帯）
       setGuideVisible(true);
       if (!g.lines.length) toast('この間隔では、対象エリア内に目安ラインを引ける場所がありませんでした（道の間が狭い、またはエリアが小さい）。');
     });
@@ -1209,8 +1209,16 @@
     // 空白埋めでは、エリアの隅などにできる短めのライン（max(30m, 間隔) 以上）も対象にする
     const fillLines = G.lines.filter((l) => l.length >= minPiece).map((l) => l.pts);
     if (!fillLines.length) { toast('支線（自動）にできる長さの目安ラインがありません。'); return; }
-    if (lines.length > 12 && !confirm(`${lines.length} 本の目安ラインから支線（自動）を作って探索します。時間がかかる場合があります。よろしいですか？`)) return;
-    remember('支線（自動）の作成');
+    // 今ある支線（自動）は消して作り直す（古い支線（自動）に重ねて作ると、路網が二重になるため）
+    const old = routesOf('auto'), oldIds = new Set(old.map((r) => r.id));
+    const kids = S.routes.filter((r) => r.kind !== 'auto' && oldIds.has(r.parent));
+    const msg = [];
+    if (old.length) msg.push(`今ある支線（自動）${old.length} 本を消して、今の目安ラインから作り直します。`);
+    if (kids.length) msg.push(`支線（自動）から分かれている支線 ${kids.length} 本は残りますが、分岐元の道がなくなるため、必要なら起点を置き直してください。`);
+    if (lines.length > 12) msg.push(`${lines.length} 本の目安ラインから作るため、時間がかかる場合があります。`);
+    if (msg.length && !confirm(msg.join('\n') + '\nよろしいですか？（「元に戻す」で取り消せます）')) return;
+    remember(old.length ? '支線（自動）の作り直し' : '支線（自動）の作成');
+    if (old.length) removeRoutes([...oldIds]);
     const made = [];
     const allLines = () => S.routes.filter((r) => r.result).flatMap(routeLines)
       .concat(S.networks.flatMap((n) => n.lines.map((l) => l.pts)));
@@ -1228,6 +1236,7 @@
         // 経由点は置かず、分岐点 → ラインの近い端 → 遠い端（終点）の「回廊」に沿わせる
         const g = Math.hypot(pts[0][0] - c.via[0], pts[0][1] - c.via[1]) < 1 ? pts : pts.slice().reverse();
         r.guide = { pts: g, width: tol };
+        r.gid = G.stamp;   // どの目安ラインから作ったか（引き直したら「作り直し」を促す）
         S.routes.push(r);
         await searchRoute(r);
         const Lr = r.result && r.result.stats.length;
@@ -1288,7 +1297,9 @@
     eye.setAttribute('aria-pressed', String(on));
     eye.querySelector('.eye-ico').textContent = on ? '👁' : '🚫';
     eye.querySelector('.eye-txt').textContent = on ? '表示中' : '非表示';
+    const autos = routesOf('auto');
     $('btnGuideRoutes').disabled = !G || !G.lines.length || S.busy;
+    $('btnGuideRoutes').querySelector('.bt').textContent = autos.length ? '作り直す' : '自動で作成';
     $('btnGuideRoutesClear').disabled = !routesOf('auto').length || S.busy;
     $('guideBaseDesc').innerHTML = GUIDE_BASE[base].desc;
     let html;
@@ -1296,10 +1307,11 @@
     else if (!hasRoads) html = '<span class="warn-text">基線になる道がありません。先に幹線を引くか、既設路網を読み込んでください。</span>';
     else if (!G) html = `<span class="muted">基線：幹線・支線 ${nRoute} 本${nNet ? `・既設路網 ${nNet} 件` : ''}</span>`;
     else {
-      const A = G.areaHa, cur = lengthInTargets(S.routes.filter((r) => r.result));
+      const A = G.areaHa, cur = lengthInTargets(baseRoutes());   // 支線（自動）は目安ラインと入れ替わるものなので足さない（二重計上を防ぐ）
       html = `<b>${fmt(G.lines.length)}</b> 本・計 <b>${fmt(G.total)} m</b>　整備後の路網密度 約 <b>${fmt((cur + G.total) / A)} m/ha</b>`;
-      if (G.extended > 0.05) html += `<br><span class="muted">道の端より横の斜面（${fmt(G.extended * 100)}%）は、道へ真下・真上にたどれないため、等高線に沿ってラインを延ばしています。</span>`;
-      if (G.uncovered > 0.05) html += `<br><span class="muted">近くにたどれる斜面がない所（${fmt(G.uncovered * 100)}%）には引いていません。</span>`;
+      if (G.extended > 0.05) html += `<br><span class="muted">対象エリアの面積の ${fmt(G.extended * 100)}% は、道の端より横の斜面（道へ真下・真上にたどれない所）です。ここは等高線に沿ってラインを延ばしています。</span>`;
+      if (G.uncovered > 0.05) html += `<br><span class="muted">対象エリアの面積の ${fmt(G.uncovered * 100)}% は、近くにたどれる斜面がないため、ラインを引いていません。</span>`;
+      if (autos.some((r) => r.gid !== G.stamp)) html += '<br><span class="warn-text">今ある支線（自動）は、前の目安ラインから作ったものです。「支線（自動）」タブの「作り直す」で入れ替わります。</span>';
       if (G.base !== base) html += '<br><span class="warn-text">刻み方が変わりました。「引き直す」で反映されます。</span>';
       else if (G.roadsSig !== roadsSig()) html += '<br><span class="warn-text">基線の道が変わりました。「引き直す」で反映されます。</span>';
     }
@@ -1382,7 +1394,7 @@
   const KIND_LEAD = {
     main: '林道・既設道から伸ばす、路網の骨格となる路線です。地図をクリックして <b>起点 → 終点</b> の順に置きます。',
     branch: '<span class="opt-tag">任意</span>自分で引きたい支線がある場合だけ使います。<b>支線（自動）だけで足りるなら、このタブは飛ばして</b> <button type="button" class="link-btn" data-goto="auto">支線（自動）へ進む</button>',
-    auto: '目安ラインに沿う支線を、近くの道（先に作った支線（自動）を含む）から短く分岐させて一括で作ります。まず下の <b>目安ライン</b> を引き、「自動で作成」を押します。交差や大きな遠回りになる案は使いません。',
+    auto: '目安ラインに沿う支線を、近くの道（先に作った支線（自動）を含む）から短く分岐させて一括で作ります。まず下の <b>目安ライン</b> を引き、「自動で作成」を押します。交差や大きな遠回りになる案は使いません。目安ラインを引き直したら「作り直す」を押すと、今ある支線（自動）が新しいものに入れ替わります。',
   };
   /** 点の配置についての案内（選択中の路線の状態とモードで切り替え） */
   function modeHint() {
