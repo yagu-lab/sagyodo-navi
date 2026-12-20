@@ -15,18 +15,20 @@
   <header class="topbar">
     <div class="brand">
       <img src="icons/icon.svg" alt="" class="brand-icon">
-      <div class="brand-text">
-        <span class="brand-name">作業道NAVI</span>
-        <span class="brand-sub">森林作業道 線形検討支援</span>
+      <div class="brand-lockup">
+        <div class="brand-text">
+          <span class="brand-name">作業道NAVI</span>
+          <span class="brand-sub">DEM ルート検討ツール</span>
+        </div>
+        <span class="brand-by">by YAGU-LAB</span>
       </div>
-      <span class="brand-by" title="開発：YAGU-LAB">by YAGU-LAB</span>
     </div>
     <div class="top-actions">
       <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を開きます。複数タイルの同時選択も可能です">
-        <span class="ico">📂</span>地形データを開く
+        <span class="ico">📂</span>DEMデータを開く
       </button>
       <input type="file" id="fileDem" accept=".tif,.tiff,.tfw,.tifw,.wld" multiple hidden>
-      <button id="btnSample" class="btn" title="架空の山の地形で操作を試せます">サンプル地形で試す</button>
+      <button id="btnSample" class="btn" title="架空の山の地形で操作を試せます">サンプルで試す</button>
       <label class="crs-select" title="データの座標系（平面直角座標系）。自動認識できない場合はここで選んでください">
         <span class="crs-label">座標系</span>
         <select id="selCrs"></select>
@@ -38,147 +40,139 @@
 
   <div class="layout">
     <aside class="sidebar" id="sidebar">
-      <!-- 1. 地形データ -->
-      <section class="panel">
-        <h2 class="panel-title"><span class="step">1</span>地形データ</h2>
-        <div id="demInfo" class="muted small">まだ読み込まれていません。上の「地形データを開く」から GeoTIFF（.tif）を選ぶか、地図エリアにファイルをドラッグしてください。</div>
-      </section>
+      <nav class="tabs" role="tablist" aria-label="作業の切り替え">
+        <button class="tab active" role="tab" data-tab="data" aria-selected="true"><span class="tab-num">1</span>地形・エリア</button>
+        <button class="tab" role="tab" data-tab="design" aria-selected="false"><span class="tab-num">2</span>ルート設計</button>
+      </nav>
 
-      <!-- 2. 表示 -->
-      <section class="panel">
-        <h2 class="panel-title"><span class="step">2</span>表示</h2>
-        <div class="layer-row">
-          <label class="chk"><input type="checkbox" id="lyShade" checked> 陰影起伏図</label>
-          <input type="range" id="opShade" min="0" max="100" value="100" class="op" title="濃さ">
-        </div>
-        <div class="layer-row">
-          <label class="chk"><input type="checkbox" id="lySlope" checked> 傾斜区分図</label>
-          <input type="range" id="opSlope" min="0" max="100" value="55" class="op" title="濃さ">
-        </div>
-        <div id="slopeLegend" class="legend-grid"></div>
-        <div class="layer-row">
-          <label class="chk"><input type="checkbox" id="lyContour" checked> 等高線</label>
-          <select id="selContour" class="mini" title="等高線の間隔（太線は5本ごと）">
-            <option value="1">1m間隔</option>
-            <option value="2" selected>2m間隔</option>
-            <option value="5">5m間隔</option>
-            <option value="10">10m間隔</option>
-          </select>
-        </div>
-        <div class="layer-row">
-          <label class="chk"><input type="checkbox" id="lyStream" checked> 沢筋・水みち（推定）</label>
-          <input type="range" id="opStream" min="0" max="100" value="85" class="op" title="濃さ">
-        </div>
-        <div class="layer-row">
-          <label class="chk"><input type="checkbox" id="lyNetwork" checked> <i class="sw sw-network"></i>既設路網（読込データ）</label>
-        </div>
-        <div class="layer-row">
-          <label class="chk"><input type="checkbox" id="lyRoads" checked> <i class="sw sw-cand"></i>既設作業道の候補（推定）</label>
-          <input type="range" id="opRoads" min="0" max="100" value="70" class="op" title="濃さ">
-        </div>
-        <div class="layer-row">
-          <label class="chk-label">背景地図</label>
-          <select id="selBase" class="mini" title="国土地理院の地図を重ねます（インターネット接続が必要）">
-            <option value="">なし</option>
-            <option value="std">地理院 標準地図</option>
-            <option value="pale">地理院 淡色地図</option>
-            <option value="photo">地理院 航空写真</option>
-          </select>
-        </div>
-        <p class="note">背景地図は地図画像だけをインターネットから取得します。地形データや設計内容は外部に送信されません。</p>
-      </section>
-
-      <!-- 3. 既設路網・回避エリア -->
-      <section class="panel">
-        <h2 class="panel-title"><span class="step">3</span>既設路網・回避エリア</h2>
-        <div class="sub-title">既設の林道・作業道</div>
-        <div class="btn-row tight">
-          <button id="btnOpenNetwork" class="btn btn-small" disabled title="Shapefile（.shp/.dbf/.shx/.prj 一式、またはZIP）か GeoJSON を選びます">📂 既設路網を読み込む</button>
-          <button id="btnClearNetwork" class="btn btn-small btn-ghost" hidden>読込を解除</button>
-        </div>
-        <input type="file" id="fileNetwork" accept=".zip,.shp,.dbf,.shx,.prj,.cpg,.geojson,.json" multiple hidden>
-        <div id="networkInfo" class="muted small sub-info">林道・既設作業道の線データを読み込むと、起点をその線の上にぴったり合わせられます（スナップ）。</div>
-        <div id="roadsInfo" class="muted small sub-info"></div>
-
-        <div class="sub-title">通行禁止（回避）エリア</div>
-        <div class="tool-row two" role="group" aria-label="回避エリアの描画">
-          <button class="tool" data-mode="poly" title="地図をクリックして頂点を置き、最初の点をクリック（または Enter）で確定します">⬠ 多角形で囲む</button>
-          <button class="tool" data-mode="brush" title="地図上をドラッグして塗ります">🖌 ブラシで塗る</button>
-        </div>
-        <div class="layer-row" id="brushRow" hidden>
-          <label class="chk-label small" for="brushR">ブラシの太さ（半径）</label>
-          <div class="unit small"><input type="range" id="brushR" min="2" max="30" value="6" class="op"><span id="brushRVal">6 m</span></div>
-        </div>
-        <div class="btn-row tight">
-          <button id="btnOpenArea" class="btn btn-small btn-ghost" disabled title="危険箇所・保全対象などのポリゴン（Shapefile / GeoJSON）を回避エリアとして読み込みます">📂 ファイルから読み込む</button>
-        </div>
-        <input type="file" id="fileArea" accept=".zip,.shp,.dbf,.shx,.prj,.cpg,.geojson,.json" multiple hidden>
-        <ul id="areaList" class="item-list"></ul>
-      </section>
-
-      <!-- 4. 路線設計 -->
-      <section class="panel">
-        <h2 class="panel-title"><span class="step">4</span>路線設計</h2>
-        <ul id="routeList" class="item-list route-list"></ul>
-        <div class="btn-row tight">
-          <button id="btnAddBranch" class="btn btn-small" disabled title="設計した路線・既設路網などの上をクリックして分岐点を決め、新しい支線を作ります">＋ 支線を追加</button>
-          <span id="networkTotal" class="small muted"></span>
-        </div>
-        <div class="sub-title" id="selRouteTitle">選択中の路線</div>
-        <div class="tool-row" role="group" aria-label="地図に置く点">
-          <button class="tool" data-mode="start"><span class="dot dot-start"></span>起点</button>
-          <button class="tool" data-mode="via"><span class="dot dot-via"></span>経由点</button>
-          <button class="tool" data-mode="goal"><span class="dot dot-goal"></span>終点</button>
-        </div>
-        <div id="modeHint" class="hint">「起点」を押してから、地図上の林道・既設道との接続点をクリックしてください。</div>
-        <ol id="pointList" class="point-list"></ol>
-        <div class="btn-row">
-          <button id="btnRoute" class="btn btn-primary btn-block" disabled>ルートを探索</button>
-        </div>
-        <div class="btn-row">
-          <label class="chk small"><input type="checkbox" id="chkAuto" checked> 点を動かしたら自動で再探索</label>
-          <button id="btnClear" class="btn btn-small btn-ghost" title="設計したすべての路線を消去します（回避エリアは残ります）">路線をすべて消去</button>
-        </div>
-      </section>
-
-      <!-- 探索条件 -->
-      <section class="panel">
-        <details id="paramBox">
-          <summary class="panel-title"><span class="step step-gear">⚙</span>探索条件（指針準拠）</summary>
-          <div class="param-grid">
-            <label for="pWidth">幅員</label>
-            <select id="pWidth">
-              <option value="3.0">3.0 m（9〜13t・6〜8t級）</option>
-              <option value="2.5">2.5 m（3〜4t級・2t車）</option>
-            </select>
-            <label for="pGradeStd">縦断勾配 標準</label>
-            <div class="unit"><input type="number" id="pGradeStd" min="3" max="20" step="0.5" value="10"> ° 以下</div>
-            <label for="pGradeMax">縦断勾配 上限</label>
-            <div class="unit"><input type="number" id="pGradeMax" min="5" max="25" step="0.5" value="14"> ° まで（短区間）</div>
-            <label for="pRadius">最小回転半径</label>
-            <div class="unit"><input type="number" id="pRadius" min="3" max="20" step="0.5" value="6"> m</div>
-            <label for="pSteep">傾斜35°以上</label>
-            <select id="pSteep">
-              <option value="avoid">なるべく避ける</option>
-              <option value="block">通さない</option>
-            </select>
-            <label for="pWater">沢筋・渓流の回避</label>
-            <select id="pWater">
-              <option value="weak">弱</option>
-              <option value="normal" selected>標準</option>
-              <option value="strong">強</option>
-            </select>
+      <!-- ===== タブ1：地形・エリア（データの読込と地図上での指定） ===== -->
+      <div class="tab-body" id="tab-data" role="tabpanel">
+        <details class="acc" id="accDem" open>
+          <summary><span class="acc-ico">⛰</span><span class="acc-title">DEMデータ</span><span class="acc-badge" id="badgeDem"></span></summary>
+          <div class="acc-body">
+            <div id="demInfo" class="muted small"></div>
+            <div class="btn-row tight">
+              <button id="btnOpenDem2" class="btn btn-small">📂 開く</button>
+              <button id="btnRemoveDem" class="btn btn-small btn-ghost btn-danger" disabled title="読み込んだDEMデータと、設計した路線を消去します">🗑 削除</button>
+            </div>
           </div>
-          <p class="note">標準値は「森林作業道作設指針」「同 作設仕様書」に基づきます（縦断勾配 概ね10°以下・やむを得ない短区間は14°程度、作設箇所は傾斜35°未満、切土高 1.5m程度以内 等）。土質が悪い場所（マサ土・火山灰土 等）では勾配をより緩く設定してください。</p>
-          <button id="btnResetParams" class="btn btn-small btn-ghost">初期値に戻す</button>
         </details>
-      </section>
 
-      <!-- 4. 評価結果 -->
-      <section class="panel">
-        <h2 class="panel-title"><span class="step">5</span>路線の評価</h2>
-        <div id="resultBox" class="muted small">ルートを探索すると、延長・勾配・危険箇所などの評価がここに表示されます。</div>
-      </section>
+        <details class="acc" id="accNetwork">
+          <summary><span class="acc-ico">🛣</span><span class="acc-title">既設路網</span><span class="acc-badge" id="badgeNetwork"></span></summary>
+          <div class="acc-body">
+            <p class="acc-lead">林道・既設作業道の線データ（Shapefile／ZIP／GeoJSON）。起点をこの線の上に吸い付けられます。</p>
+            <div class="btn-row tight">
+              <button id="btnOpenNetwork" class="btn btn-small" disabled>📂 ファイルから読み込む</button>
+              <button id="btnClearNetwork" class="btn btn-small btn-ghost btn-danger" hidden>すべて削除</button>
+            </div>
+            <input type="file" id="fileNetwork" accept=".zip,.shp,.dbf,.shx,.prj,.cpg,.geojson,.json" multiple hidden>
+            <ul id="networkList" class="item-list"></ul>
+            <div id="roadsInfo" class="sub-info small"></div>
+          </div>
+        </details>
+
+        <details class="acc" id="accAvoid">
+          <summary><span class="acc-ico"><i class="sw-area sw-avoid"></i></span><span class="acc-title">回避エリア</span><span class="acc-badge" id="badgeAvoid"></span></summary>
+          <div class="acc-body">
+            <p class="acc-lead">崩れやすい場所・保全対象など、路線を通さない範囲。地図上で直接描くか、ファイルから読み込みます。</p>
+            <div class="tool-row two" role="group" aria-label="回避エリアの描画">
+              <button class="tool" data-mode="avoid-poly">⬠ 多角形で囲む</button>
+              <button class="tool" data-mode="avoid-brush">🖌 ブラシで塗る</button>
+            </div>
+            <div class="btn-row tight">
+              <button id="btnOpenAvoid" class="btn btn-small" disabled>📂 ファイルから読み込む</button>
+              <button id="btnClearAvoid" class="btn btn-small btn-ghost btn-danger" hidden>すべて削除</button>
+            </div>
+            <input type="file" id="fileAvoid" accept=".zip,.shp,.dbf,.shx,.prj,.cpg,.geojson,.json" multiple hidden>
+            <ul id="avoidList" class="item-list"></ul>
+          </div>
+        </details>
+
+        <details class="acc" id="accTarget">
+          <summary><span class="acc-ico"><i class="sw-area sw-target"></i></span><span class="acc-title">対象エリア</span><span class="acc-badge" id="badgeTarget"></span></summary>
+          <div class="acc-body">
+            <p class="acc-lead">伐採・集材の対象とする人工林などの範囲。路網密度（m/ha）の計算に使います。回避エリアと重なってもよく、重なった部分は回避が優先されます。</p>
+            <div class="tool-row two" role="group" aria-label="対象エリアの描画">
+              <button class="tool" data-mode="target-poly">⬠ 多角形で囲む</button>
+              <button class="tool" data-mode="target-brush">🖌 ブラシで塗る</button>
+            </div>
+            <div class="btn-row tight">
+              <button id="btnOpenTarget" class="btn btn-small" disabled>📂 ファイルから読み込む</button>
+              <button id="btnClearTarget" class="btn btn-small btn-ghost btn-danger" hidden>すべて削除</button>
+            </div>
+            <input type="file" id="fileTarget" accept=".zip,.shp,.dbf,.shx,.prj,.cpg,.geojson,.json" multiple hidden>
+            <ul id="targetList" class="item-list"></ul>
+            <div id="targetInfo" class="sub-info small"></div>
+          </div>
+        </details>
+
+        <button id="btnGoDesign" class="btn btn-primary btn-block next-step" disabled>ルート設計へ進む →</button>
+      </div>
+
+      <!-- ===== タブ2：ルート設計（探索条件 → 設計 → 評価） ===== -->
+      <div class="tab-body" id="tab-design" role="tabpanel" hidden>
+        <section class="panel">
+          <h2 class="panel-title">路線設計</h2>
+          <ul id="routeList" class="item-list route-list"></ul>
+          <div class="btn-row tight">
+            <button id="btnAddBranch" class="btn btn-small" disabled title="設計した路線・既設路網などの上をクリックして分岐点を決め、新しい支線を作ります">＋ 支線を追加</button>
+            <span id="networkTotal" class="small muted"></span>
+          </div>
+          <div class="sub-title" id="selRouteTitle">選択中の路線</div>
+          <div class="tool-row" role="group" aria-label="地図に置く点">
+            <button class="tool" data-mode="start"><span class="dot dot-start"></span>起点</button>
+            <button class="tool" data-mode="via"><span class="dot dot-via"></span>経由点</button>
+            <button class="tool" data-mode="goal"><span class="dot dot-goal"></span>終点</button>
+          </div>
+          <div id="modeHint" class="hint"></div>
+          <ol id="pointList" class="point-list"></ol>
+          <div class="btn-row">
+            <button id="btnRoute" class="btn btn-primary btn-block" disabled>ルートを探索</button>
+          </div>
+          <div class="btn-row">
+            <label class="chk small"><input type="checkbox" id="chkAuto" checked> 点を動かしたら自動で再探索</label>
+            <button id="btnClear" class="btn btn-small btn-ghost btn-danger" title="設計したすべての路線を消去します（エリア・既設路網は残ります）">路線をすべて消去</button>
+          </div>
+        </section>
+
+        <details class="acc acc-panel" id="paramBox">
+          <summary><span class="acc-ico">⚙</span><span class="acc-title">探索条件（指針準拠）</span></summary>
+          <div class="acc-body">
+            <div class="param-grid">
+              <label for="pWidth">幅員</label>
+              <select id="pWidth">
+                <option value="3.0">3.0 m（9〜13t・6〜8t級）</option>
+                <option value="2.5">2.5 m（3〜4t級・2t車）</option>
+              </select>
+              <label for="pGradeStd">縦断勾配 標準</label>
+              <div class="unit"><input type="number" id="pGradeStd" min="3" max="20" step="0.5" value="10"> ° 以下</div>
+              <label for="pGradeMax">縦断勾配 上限</label>
+              <div class="unit"><input type="number" id="pGradeMax" min="5" max="25" step="0.5" value="14"> ° まで（短区間）</div>
+              <label for="pRadius">最小回転半径</label>
+              <div class="unit"><input type="number" id="pRadius" min="3" max="20" step="0.5" value="6"> m</div>
+              <label for="pSteep">傾斜35°以上</label>
+              <select id="pSteep">
+                <option value="avoid">なるべく避ける</option>
+                <option value="block">通さない</option>
+              </select>
+              <label for="pWater">沢筋・渓流の回避</label>
+              <select id="pWater">
+                <option value="weak">弱</option>
+                <option value="normal" selected>標準</option>
+                <option value="strong">強</option>
+              </select>
+            </div>
+            <p class="note">標準値は「森林作業道作設指針」「同 作設仕様書」に基づきます（縦断勾配 概ね10°以下・やむを得ない短区間は14°程度、作設箇所は傾斜35°未満、切土高 1.5m程度以内 等）。土質が悪い場所（マサ土・火山灰土 等）では勾配をより緩く設定してください。</p>
+            <button id="btnResetParams" class="btn btn-small btn-ghost">初期値に戻す</button>
+          </div>
+        </details>
+
+        <section class="panel">
+          <h2 class="panel-title">路線の評価</h2>
+          <div id="resultBox" class="muted small">ルートを探索すると、延長・勾配・危険箇所などの評価がここに表示されます。</div>
+        </section>
+      </div>
     </aside>
 
     <main class="workspace">
@@ -189,16 +183,98 @@
           <button id="zoomOut" class="map-btn" title="縮小">－</button>
           <button id="zoomFit" class="map-btn" title="データ全体を表示">⤢</button>
         </div>
+
+        <!-- 表示・凡例（地図右上に常時表示・折りたたみ可） -->
+        <div class="layer-panel" id="layerPanel">
+          <button class="lp-head" id="btnLayerToggle" aria-expanded="true"><span>🗺 表示・凡例</span><span class="lp-caret">▾</span></button>
+          <div class="lp-body">
+            <div class="lp-group">
+              <div class="lp-title"><span>DEMデータ</span><input type="range" id="opDem" min="0" max="100" value="100" class="op" title="DEMから作った表示（陰影・傾斜・等高線・沢筋）全体の濃さ。路網・エリア・路線の表示は変わりません"></div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyShade" checked> 陰影起伏図</label>
+                <input type="range" id="opShade" min="0" max="100" value="100" class="op" title="濃さ">
+              </div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lySlope" checked> 傾斜区分図</label>
+                <input type="range" id="opSlope" min="0" max="100" value="55" class="op" title="濃さ">
+              </div>
+              <div id="slopeLegend" class="legend-grid"></div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyContour" checked> 等高線</label>
+                <select id="selContour" class="mini" title="等高線の間隔（太線は5本ごと）">
+                  <option value="1">1m間隔</option>
+                  <option value="2" selected>2m間隔</option>
+                  <option value="5">5m間隔</option>
+                  <option value="10">10m間隔</option>
+                </select>
+              </div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyStream" checked title="DEMから推定した沢筋・水みち（集水地形）"> <i class="sw sw-water"></i>沢筋・水みち</label>
+                <input type="range" id="opStream" min="0" max="100" value="85" class="op" title="濃さ">
+              </div>
+            </div>
+            <div class="lp-group">
+              <div class="lp-title"><span>既設路網</span></div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyNetwork" checked> <i class="sw sw-network"></i>既設路網（読込）</label>
+                <input type="range" id="opNetwork" min="0" max="100" value="100" class="op" title="濃さ">
+              </div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyRoads" checked> <i class="sw sw-cand"></i>既設路網（推定）</label>
+                <input type="range" id="opRoads" min="0" max="100" value="70" class="op" title="濃さ">
+              </div>
+            </div>
+            <div class="lp-group">
+              <div class="lp-title"><span>エリア</span></div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyAvoid" checked> <i class="sw-area sw-avoid"></i>回避エリア</label>
+                <label class="chk"><input type="checkbox" id="lyTarget" checked> <i class="sw-area sw-target"></i>対象エリア</label>
+              </div>
+            </div>
+            <div class="lp-group">
+              <div class="lp-title"><span>路線（縦断勾配）</span></div>
+              <div class="legend-col">
+                <span><i class="ln ln-ok"></i>標準勾配以内</span>
+                <span><i class="ln ln-warn"></i>標準超〜上限</span>
+                <span><i class="ln ln-ng"></i>上限超</span>
+                <span><i class="ln ln-other"></i>選択していない路線（路線ごとの色）</span>
+              </div>
+            </div>
+            <div class="lp-group">
+              <div class="layer-row">
+                <label class="chk-label" for="selBase">背景地図</label>
+                <select id="selBase" class="mini" title="国土地理院の地図を重ねます（インターネット接続が必要）">
+                  <option value="">なし</option>
+                  <option value="std">地理院 標準地図</option>
+                  <option value="pale">地理院 淡色地図</option>
+                  <option value="photo">地理院 航空写真</option>
+                </select>
+              </div>
+              <p class="note">背景地図は地図画像だけをインターネットから取得します。データや設計内容は外部に送信されません。</p>
+            </div>
+          </div>
+        </div>
+
         <div id="scaleBar" class="scale-bar"><div class="scale-line"></div><span></span></div>
         <div id="attribution" class="attribution" hidden>背景：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a></div>
+
+        <!-- エリア描画中の操作バー -->
+        <div id="drawBar" class="draw-bar" hidden>
+          <span id="drawText" class="draw-text"></span>
+          <label id="drawBrush" class="draw-brush">太さ（半径）<input type="range" id="brushR" min="2" max="30" value="6"><span id="brushRVal">6 m</span></label>
+          <button id="drawUndo" class="btn btn-small">1つ戻す</button>
+          <button id="drawDone" class="btn btn-small btn-primary">確定</button>
+          <button id="drawExit" class="btn btn-small btn-ghost">終了</button>
+        </div>
+
         <div id="emptyState" class="empty-state">
           <div class="empty-card">
             <div class="empty-icon">⛰</div>
-            <h3>地形データ（DEM）を読み込んでください</h3>
+            <h3>DEMデータを読み込んでください</h3>
             <p>0.5mメッシュなどの GeoTIFF（.tif）をここへドラッグ＆ドロップ<br>するか、下のボタンから選んでください。複数タイルもまとめて読み込めます。</p>
             <div class="empty-actions">
-              <button class="btn btn-primary" data-action="open">📂 地形データを開く</button>
-              <button class="btn" data-action="sample">サンプル地形で試す</button>
+              <button class="btn btn-primary" data-action="open">📂 DEMデータを開く</button>
+              <button class="btn" data-action="sample">サンプルで試す</button>
             </div>
             <p class="small muted">データはこのパソコンのブラウザ内だけで処理され、外部に送信されません。</p>
           </div>
@@ -242,24 +318,29 @@
   <dialog id="dlgHelp" class="dialog">
     <form method="dialog">
       <h2>作業道NAVI の使い方</h2>
+      <p class="help-lead">左パネル上部のタブで「<b>1 地形・エリア</b>」（データの準備）と「<b>2 ルート設計</b>」（線形の作成と評価）を切り替えて使います。</p>
+      <h3>1 地形・エリア</h3>
       <ol class="help-steps">
-        <li><b>地形データを開く</b>：0.5mメッシュ等の DEM（GeoTIFF）を選びます。複数のタイルを同時に選ぶと自動で1枚につなぎます。座標系が自動で分からない場合は、画面上部の「座標系」で系番号を選んでください。</li>
-        <li><b>地形を確認</b>：傾斜区分図（黄〜赤は25°以上、赤は35°以上で原則回避）、陰影起伏図、等高線、沢筋（青）で危険な地形を確認します。</li>
-        <li><b>既設路網・回避エリア（任意）</b>：林道や既設作業道の線データ（Shapefile / GeoJSON）を読み込めます。データがなくても、地形から推定した「既設作業道の候補」（紫）が表示されます。崩れやすい場所などは「多角形で囲む」「ブラシで塗る」で通行禁止エリアに指定できます。</li>
-        <li><b>起点・終点を置く</b>：「起点」を押して林道や既設道との接続点をクリック、続けて「終点」をクリックします。既設路網・候補・設計済みの路線の近くでは、点が線の上に自動で吸い付きます（白い輪が目印）。必要なら「経由点」で通過させたい場所を追加します。点はドラッグで動かせ、右クリックで削除できます。</li>
+        <li><b>DEMデータ</b>：0.5mメッシュ等の DEM（GeoTIFF）を開きます。複数タイルは自動で1枚につなぎます。座標系が自動で分からない場合は、画面上部の「座標系」で系番号を選んでください。</li>
+        <li><b>既設路網</b>：林道・既設作業道の線データ（Shapefile / GeoJSON）を読み込めます。データがなくても、地形から推定した「既設路網（推定）」（紫）が表示されます。</li>
+        <li><b>回避エリア</b>：路線を通さない範囲を「多角形で囲む」「ブラシで塗る」またはファイルで指定します。</li>
+        <li><b>対象エリア</b>：伐採・集材の対象範囲を同じ方法で指定すると、路網密度（m/ha）を計算します。</li>
+      </ol>
+      <h3>2 ルート設計</h3>
+      <ol class="help-steps">
+        <li><b>起点・終点を置く</b>：「起点」を押して林道や既設道との接続点をクリック、続けて「終点」をクリックします。既設路網・設計済みの路線の近くでは点が線の上に吸い付きます（白い輪が目印）。必要なら「経由点」を追加します。</li>
         <li><b>ルートを探索</b>：指針の基準（縦断勾配・地盤傾斜・切土高・沢筋・カーブ）を満たすよう自動で線形案を作ります。</li>
-        <li><b>支線を追加</b>：「＋ 支線を追加」を押し、幹線などの上の分岐させたい場所をクリック、続けて支線の終点をクリックします。支線は何本でも追加でき、一覧で選んだ路線の評価・縦断面図が表示されます。</li>
-        <li><b>評価を確認</b>：左下の評価表と画面下の縦断面図で、勾配の超過やヘアピン、沢の横断箇所などを確認します。</li>
+        <li><b>支線を追加</b>：「＋ 支線を追加」を押し、幹線などの上の分岐させたい場所をクリック、続けて支線の終点をクリックします。</li>
+        <li><b>評価を確認</b>：評価表と画面下の縦断面図で、勾配の超過やヘアピン、沢の横断箇所などを確認します。</li>
       </ol>
       <h3>地図の操作</h3>
       <ul class="help-list">
-        <li>ドラッグで移動、マウスホイールで拡大・縮小。「⤢」でデータ全体を表示。</li>
-        <li>Esc キーで点の配置・描画モードを解除します。</li>
-        <li>地図上の路線をクリックすると、その路線を選択できます。</li>
-        <li>多角形の描画中：右クリックまたは Backspace で1つ前の頂点を取り消し、Enter または最初の点のクリックで確定します。</li>
-        <li>回避エリアの上で右クリックすると、そのエリアを削除できます。</li>
+        <li>ドラッグで移動、マウスホイールで拡大・縮小。「⤢」でデータ全体を表示。右上の「表示・凡例」で表示の切り替えと濃さを調整できます（見出しのクリックで折りたたみ）。</li>
+        <li>点はドラッグで移動、右クリックで削除。地図上の路線をクリックするとその路線を選択できます。</li>
+        <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>
+        <li>エリアの上で右クリックすると、そのエリアを削除できます。</li>
       </ul>
-      <p class="warn-box">本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと。DEM から推定した沢筋・傾斜・切土高は目安です。</p>
+      <p class="warn-box">本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと。DEM から推定した沢筋・傾斜・切土高・既設路網は目安です。</p>
       <div class="dialog-actions"><span class="credit">作業道NAVI <b>by YAGU-LAB</b></span><button class="btn btn-primary" value="close">閉じる</button></div>
     </form>
   </dialog>

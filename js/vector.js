@@ -158,7 +158,7 @@
         return { fn: (p) => t.forward(p), note: '.prj の座標系から変換しました。' };
       } catch (e) { throw new Error('座標系（.prj）を解釈できませんでした。平面直角座標系で保存し直してください。'); }
     }
-    return { fn: id, note: '座標系の情報がないため、地形データと同じ座標系とみなしました。' };
+    return { fn: id, note: '座標系の情報がないため、DEMデータと同じ座標系とみなしました。' };
   }
 
   /**

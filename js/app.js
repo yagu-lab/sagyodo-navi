@@ -1,8 +1,9 @@
 /*
  * 作業道NAVI メイン（画面操作・描画・Worker との連携）
+ *  - 左パネルはタブで「1 地形・エリア」（DEM・既設路網・回避エリア・対象エリア）と「2 ルート設計」を切り替える
  *  - 路線は複数（幹線＋支線）を持ち、一覧で選んだ路線を編集・評価する
- *  - 既設路網（読込データ）・既設作業道の候補（DEMから推定）・設計済み路線へ点をスナップできる
- *  - 通行禁止エリア（多角形・ブラシ・ファイル）を避けて探索する
+ *  - 既設路網（読込・推定）・設計済み路線へ点をスナップできる
+ *  - 回避エリアは探索で通行禁止、対象エリアは路網密度の計算に使う（重なりは回避が優先）
  */
 (function () {
   'use strict';
@@ -14,7 +15,14 @@
   const ROUTE_COLORS = ['#1c64d6', '#8a3ffc', '#00897b', '#c2185b', '#6d4c41', '#e67700', '#3b5bdb', '#2b8a3e'];
   const SNAP_PX = 14;      // スナップの吸着距離（画面ピクセル）
   const MIN_LEN = 1;       // これ未満の延長（m）は評価の警告に数えない（計算上の端数）
-  const AREA_STYLE = { fill: 'rgba(214, 51, 108, .28)', stroke: '#c2255c' };
+  // エリアの種類
+  const CAT = {
+    avoid: { label: '回避エリア', short: '回避', fill: 'rgba(214, 51, 108, .28)', stroke: '#c2255c', solid: 'rgb(214, 51, 108)', dash: [6, 4], layer: 'lyAvoid' },
+    target: { label: '対象エリア', short: '対象', fill: 'rgba(47, 158, 68, .22)', stroke: '#2b8a3e', solid: 'rgb(47, 158, 68)', dash: [], layer: 'lyTarget' },
+  };
+  const DESIGN_MODES = ['start', 'via', 'goal', 'branch'];
+  /** 'avoid-poly' 等のエリア描画モードを {cat, shape} に分解 */
+  const drawModeOf = (m) => (m && m.includes('-') ? { cat: m.split('-')[0], shape: m.split('-')[1] } : null);
 
   /* ------------------------------------------------------------------ *
    * Worker 呼び出し
@@ -51,14 +59,15 @@
     meta: null,
     epsg: null,
     img: { shade: null, slope: null, stream: null, roads: null }, // {bmp, x0, y0, w, h, res}
-    roads: null,            // 既設作業道の候補 {mask, w, h, res, x0, y0, count, length}
+    roads: null,            // 既設路網（推定） {mask, w, h, res, x0, y0, count, length}
     contour: null,          // {minor: Path2D, major: Path2D, x0, y0}
-    network: null,          // 既設路網 {lines:[{pts, name}], name}
-    areas: [],              // 回避エリア {id, type:'polygon', rings, name} | {id, type:'brush', pts, r, name}
+    networks: [],           // 既設路網（読込） {id, name, lines:[{pts, name}], length}
+    areas: [],              // エリア {id, cat:'avoid'|'target', type:'polygon', rings, name} | {..., type:'brush', pts, r}
     routes: [],             // 路線 {id, name, color, parent, pts:{start, vias, goal}, result, partial, fail}
     sel: null,              // 選択中の路線 id
-    mode: null,             // 'start' | 'via' | 'goal' | 'branch' | 'poly' | 'brush' | null
-    draft: null,            // 描画中のエリア {type:'polygon', pts} | {type:'brush', pts, r}
+    tab: 'data',
+    mode: null,             // 'start' | 'via' | 'goal' | 'branch' | 'avoid-poly' | 'avoid-brush' | 'target-poly' | 'target-brush' | null
+    draft: null,            // 描画中のエリア {cat, type:'polygon', pts} | {cat, type:'brush', pts, r}
     snap: null,             // カーソル位置のスナップ候補 {p, kind, routeId, label}
     cursor: null,           // カーソルの world 座標
     hoverIdx: -1,
@@ -72,20 +81,21 @@
 
   const selRoute = () => S.routes.find((r) => r.id === S.sel) || null;
   const routeById = (id) => S.routes.find((r) => r.id === id) || null;
+  const areasOf = (cat) => S.areas.filter((a) => a.cat === cat);
+  const hasVectors = () => S.networks.length > 0 || S.areas.length > 0;
 
   /* ------------------------------------------------------------------ *
    * 幾何ユーティリティ
    * ------------------------------------------------------------------ */
-  /** 折れ線上の最近傍点 → {p, d, t(累積距離)} */
+  /** 折れ線上の最近傍点 → {p, d} */
   function nearestOnLine(pts, x, y) {
-    let best = null, acc = 0;
+    let best = null;
     for (let i = 0; i + 1 < pts.length; i++) {
       const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
       const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
       const t = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0;
       const px = ax + t * dx, py = ay + t * dy, d = Math.hypot(x - px, y - py);
-      if (!best || d < best.d) best = { p: [px, py], d, t: acc + t * Math.sqrt(L2) };
-      acc += Math.sqrt(L2);
+      if (!best || d < best.d) best = { p: [px, py], d };
     }
     return best;
   }
@@ -99,20 +109,23 @@
     }
     return inside;
   }
-  function pointInArea(a, x, y) {
-    if (a.type === 'polygon') return pointInRings(a.rings, x, y);
-    if (a.pts.length === 1) return Math.hypot(x - a.pts[0][0], y - a.pts[0][1]) <= a.r;
-    const n = nearestOnLine(a.pts, x, y);
-    return n && n.d <= a.r;
-  }
   function areaBBox(a) {
+    if (a.bbox) return a.bbox;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const pad = a.type === 'brush' ? a.r : 0;
     for (const ring of a.type === 'polygon' ? a.rings : [a.pts]) for (const [x, y] of ring) {
       x0 = Math.min(x0, x - pad); x1 = Math.max(x1, x + pad); y0 = Math.min(y0, y - pad); y1 = Math.max(y1, y + pad);
     }
-    return [x0, y0, x1, y1];
+    return (a.bbox = [x0, y0, x1, y1]);
   }
+  function pointInArea(a, x, y) {
+    const [x0, y0, x1, y1] = areaBBox(a);
+    if (x < x0 || x > x1 || y < y0 || y > y1) return false;
+    if (a.type === 'polygon') return pointInRings(a.rings, x, y);
+    if (a.pts.length === 1) return Math.hypot(x - a.pts[0][0], y - a.pts[0][1]) <= a.r;
+    return nearestOnLine(a.pts, x, y).d <= a.r;
+  }
+  /** 1つのエリアの面積（ブラシは線の長さ×幅の概算） */
   function areaSize(a) {
     if (a.type === 'brush') {
       let L = 0;
@@ -127,15 +140,17 @@
     }
     return Math.abs(A);
   }
+  const fmtArea = (m2) => (m2 >= 10000 ? `${fmt(m2 / 10000, 2)} ha` : `${fmt(m2)} m²`);
   const lineOf = (r) => (r.result ? r.result.line : null);
   function lineHitsArea(line, a) {
-    if (!line) return false;
-    const [x0, y0, x1, y1] = areaBBox(a);
-    return line.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && pointInArea(a, x, y));
+    return !!line && line.some(([x, y]) => pointInArea(a, x, y));
   }
   function insideDem(x, y) {
     const m = S.meta;
     return m && x >= m.x0 && x <= m.x1 && y <= m.y0 && y >= m.y1;
+  }
+  function overlapsDem(ptsList) {
+    return ptsList.some((pts) => pts.some(([x, y]) => insideDem(x, y)));
   }
   /** r の子孫（r 自身を含む）の id 集合 */
   function descendants(r) {
@@ -148,8 +163,42 @@
     return set;
   }
 
+  /* ---------- 対象エリアの面積（重なりを除く）と路網密度 ---------- */
+  let unionCache = { key: '', area: 0 };
+  function targetUnionArea() {
+    const T = areasOf('target');
+    const key = T.map((a) => a.id).join(',');
+    if (key === unionCache.key) return unionCache.area;
+    let area = 0;
+    if (T.length === 1) area = areaSize(T[0]);
+    else if (T.length > 1) {
+      // 重なりを二重に数えないよう、格子点（最大約40万点）で数える
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const a of T) { const b = areaBBox(a); x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]); }
+      const step = Math.max(0.5, Math.sqrt((x1 - x0) * (y1 - y0) / 4e5));
+      let n = 0;
+      for (let y = y0 + step / 2; y < y1; y += step) for (let x = x0 + step / 2; x < x1; x += step) if (T.some((a) => pointInArea(a, x, y))) n++;
+      area = n * step * step;
+    }
+    unionCache = { key, area };
+    return area;
+  }
+  /** 対象エリア内を通る路線の延長（m） */
+  function lengthInTargets(routes) {
+    const T = areasOf('target');
+    let L = 0;
+    for (const r of routes) {
+      const p = r.result.profile;
+      for (let i = 1; i < p.x.length; i++) {
+        const mx = (p.x[i] + p.x[i - 1]) / 2, my = (p.y[i] + p.y[i - 1]) / 2;
+        if (T.some((a) => pointInArea(a, mx, my))) L += Math.hypot(p.x[i] - p.x[i - 1], p.y[i] - p.y[i - 1]);
+      }
+    }
+    return L;
+  }
+
   /* ------------------------------------------------------------------ *
-   * スナップ（設計済み路線 → 既設路網 → 既設作業道の候補 の順に優先）
+   * スナップ（設計済み路線 → 既設路網（読込） → 既設路網（推定）の順に優先）
    * ------------------------------------------------------------------ */
   function findSnap(x, y, exclude) {
     const tol = SNAP_PX / view.scale;
@@ -161,8 +210,8 @@
       if (n && n.d <= tol && (!best || n.d < best.d)) best = { p: n.p, d: n.d, kind: 'route', routeId: r.id, label: `${r.name}から分岐` };
     }
     if (best) return best;
-    if (S.network && $('lyNetwork').checked) {
-      for (const l of S.network.lines) {
+    if ($('lyNetwork').checked) {
+      for (const net of S.networks) for (const l of net.lines) {
         const n = nearestOnLine(l.pts, x, y);
         if (n && n.d <= tol && (!best || n.d < best.d)) best = { p: n.p, d: n.d, kind: 'network', label: l.name ? `既設路網（${l.name}）に接続` : '既設路網に接続' };
       }
@@ -183,7 +232,7 @@
       if (bi >= 0) {
         const p = [R.x0 + (bi + 0.5) * R.res, R.y0 - (bj + 0.5) * R.res];
         const d = Math.hypot(p[0] - x, p[1] - y);
-        if (d <= tol) return { p, d, kind: 'cand', label: '既設作業道の候補に接続' };
+        if (d <= tol) return { p, d, kind: 'cand', label: '既設路網（推定）に接続' };
       }
     }
     return null;
@@ -192,29 +241,29 @@
   /* ------------------------------------------------------------------ *
    * 描画レイヤ
    * ------------------------------------------------------------------ */
+  const opac = (id) => $(id).value / 100;
   function drawRaster(ctx, v, im, alpha, smooth) {
     if (!im || alpha <= 0) return;
     const [sx, sy] = v.toScreen(im.x0, im.y0);
-    const sw = im.w * im.res * v.scale, sh = im.h * im.res * v.scale;
     ctx.globalAlpha = alpha;
     ctx.imageSmoothingEnabled = smooth || im.res * v.scale < 3;
-    ctx.drawImage(im.bmp, sx, sy, sw, sh);
+    ctx.drawImage(im.bmp, sx, sy, im.w * im.res * v.scale, im.h * im.res * v.scale);
   }
-  const opac = (id) => $(id).value / 100;
   function pathOf(ctx, v, pts, close) {
     ctx.beginPath();
     pts.forEach(([x, y], i) => { const [sx, sy] = v.toScreen(x, y); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
     if (close) ctx.closePath();
   }
 
+  // DEM 由来の表示は「DEMデータ」の濃さ（opDem）を掛ける。路網・エリア・路線には掛けない
   view.layers.push(
     (ctx, v) => tiles.draw(ctx, v),
-    (ctx, v) => { if ($('lyShade').checked) drawRaster(ctx, v, S.img.shade, opac('opShade') * (tiles.source ? 0.5 : 1), true); },
-    (ctx, v) => { if ($('lySlope').checked) drawRaster(ctx, v, S.img.slope, opac('opSlope'), false); },
-    (ctx, v) => { if ($('lyStream').checked) drawRaster(ctx, v, S.img.stream, opac('opStream'), false); },
+    (ctx, v) => { if ($('lyShade').checked) drawRaster(ctx, v, S.img.shade, opac('opDem') * opac('opShade') * (tiles.source ? 0.5 : 1), true); },
+    (ctx, v) => { if ($('lySlope').checked) drawRaster(ctx, v, S.img.slope, opac('opDem') * opac('opSlope'), false); },
+    (ctx, v) => { if ($('lyStream').checked) drawRaster(ctx, v, S.img.stream, opac('opDem') * opac('opStream'), false); },
     drawContours,
     (ctx, v) => { if ($('lyRoads').checked) drawRaster(ctx, v, S.img.roads, opac('opRoads'), false); },
-    drawNetwork,
+    drawNetworks,
     drawAreas,
     drawRoutes,
     drawMarkers,
@@ -223,9 +272,10 @@
 
   function drawContours(ctx, v) {
     const c = S.contour;
-    if (!c || !$('lyContour').checked) return;
+    if (!c || !$('lyContour').checked || opac('opDem') <= 0) return;
+    ctx.globalAlpha = opac('opDem');
     v.setWorldTransform(ctx, c.x0, c.y0);
-    const px = 1 / (v.scale);
+    const px = 1 / v.scale;
     ctx.strokeStyle = 'rgba(70, 55, 35, .55)';
     ctx.lineWidth = 0.7 * px;
     ctx.stroke(c.minor);
@@ -234,58 +284,62 @@
     ctx.stroke(c.major);
   }
 
-  function drawNetwork(ctx, v) {
-    if (!S.network || !$('lyNetwork').checked) return;
+  function drawNetworks(ctx, v) {
+    if (!S.networks.length || !$('lyNetwork').checked || opac('opNetwork') <= 0) return;
+    ctx.globalAlpha = opac('opNetwork');
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const [w, col] of [[6, 'rgba(255,255,255,.9)'], [3, '#3b2a1a']]) {
       ctx.lineWidth = w; ctx.strokeStyle = col;
-      for (const l of S.network.lines) { pathOf(ctx, v, l.pts); ctx.stroke(); }
+      for (const net of S.networks) for (const l of net.lines) { pathOf(ctx, v, l.pts); ctx.stroke(); }
     }
   }
 
-  function brushPath(ctx, v, a) {
-    pathOf(ctx, v, a.pts.length > 1 ? a.pts : [a.pts[0], a.pts[0]]);
-  }
-  function drawAreas(ctx, v) {
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const list = S.draft && S.draft.type === 'brush' ? S.areas.concat([S.draft]) : S.areas;
-    // ブラシは重なりで濃くならないよう別キャンバスに描いてから重ねる（輪郭線 → 塗り）
-    const brushes = list.filter((a) => a.type === 'brush');
-    if (brushes.length) {
-      const off = offscreen(ctx.canvas);
-      const oc = off.getContext('2d');
-      oc.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
-      oc.clearRect(0, 0, v.w, v.h);
-      oc.lineCap = 'round'; oc.lineJoin = 'round';
-      oc.strokeStyle = AREA_STYLE.stroke;
-      for (const a of brushes) { brushPath(oc, v, a); oc.lineWidth = 2 * a.r * v.scale + 3; oc.stroke(); }
-      oc.globalCompositeOperation = 'destination-out';
-      for (const a of brushes) { brushPath(oc, v, a); oc.lineWidth = 2 * a.r * v.scale; oc.stroke(); }
-      oc.globalCompositeOperation = 'source-over';
-      ctx.drawImage(off, 0, 0, v.w, v.h);
-      oc.clearRect(0, 0, v.w, v.h);
-      oc.strokeStyle = 'rgba(214, 51, 108, 1)';
-      for (const a of brushes) { brushPath(oc, v, a); oc.lineWidth = 2 * a.r * v.scale; oc.stroke(); }
-      ctx.globalAlpha = 0.28;
-      ctx.drawImage(off, 0, 0, v.w, v.h);
-      ctx.globalAlpha = 1;
-    }
-    for (const a of list) {
-      if (a.type !== 'polygon') continue;
-      ctx.beginPath();
-      for (const ring of a.rings) {
-        ring.forEach(([x, y], i) => { const [sx, sy] = v.toScreen(x, y); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
-        ctx.closePath();
-      }
-      ctx.fillStyle = AREA_STYLE.fill; ctx.fill('evenodd');
-      ctx.strokeStyle = AREA_STYLE.stroke; ctx.lineWidth = 1.8; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
-    }
-  }
   let offCanvas = null;
   function offscreen(main) {
     if (!offCanvas) offCanvas = document.createElement('canvas');
     if (offCanvas.width !== main.width || offCanvas.height !== main.height) { offCanvas.width = main.width; offCanvas.height = main.height; }
     return offCanvas;
+  }
+  function brushPath(ctx, v, a) { pathOf(ctx, v, a.pts.length > 1 ? a.pts : [a.pts[0], a.pts[0]]); }
+  /** ブラシ群：重なりで濃くならないよう別キャンバスに描いてから重ねる（輪郭線 → 塗り） */
+  function drawBrushes(ctx, v, brushes, st) {
+    const off = offscreen(ctx.canvas), oc = off.getContext('2d');
+    oc.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
+    oc.lineCap = 'round'; oc.lineJoin = 'round';
+    oc.clearRect(0, 0, v.w, v.h);
+    oc.strokeStyle = st.stroke;
+    for (const a of brushes) { brushPath(oc, v, a); oc.lineWidth = 2 * a.r * v.scale + 3; oc.stroke(); }
+    oc.globalCompositeOperation = 'destination-out';
+    for (const a of brushes) { brushPath(oc, v, a); oc.lineWidth = 2 * a.r * v.scale; oc.stroke(); }
+    oc.globalCompositeOperation = 'source-over';
+    ctx.drawImage(off, 0, 0, v.w, v.h);
+    oc.clearRect(0, 0, v.w, v.h);
+    oc.strokeStyle = st.solid;
+    for (const a of brushes) { brushPath(oc, v, a); oc.lineWidth = 2 * a.r * v.scale; oc.stroke(); }
+    ctx.globalAlpha = 0.26;
+    ctx.drawImage(off, 0, 0, v.w, v.h);
+    ctx.globalAlpha = 1;
+  }
+  function drawAreas(ctx, v) {
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // 対象エリア → 回避エリアの順（回避を上に）
+    for (const cat of ['target', 'avoid']) {
+      const st = CAT[cat];
+      let list = $(st.layer).checked ? areasOf(cat) : [];
+      if (S.draft && S.draft.cat === cat && S.draft.type === 'brush') list = list.concat([S.draft]);
+      const brushes = list.filter((a) => a.type === 'brush');
+      if (brushes.length) drawBrushes(ctx, v, brushes, st);
+      for (const a of list) {
+        if (a.type !== 'polygon') continue;
+        ctx.beginPath();
+        for (const ring of a.rings) {
+          ring.forEach(([x, y], i) => { const [sx, sy] = v.toScreen(x, y); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
+          ctx.closePath();
+        }
+        ctx.fillStyle = st.fill; ctx.fill('evenodd');
+        ctx.strokeStyle = st.stroke; ctx.lineWidth = 1.8; ctx.setLineDash(st.dash); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
   }
 
   function gradeColor(g, st) {
@@ -344,10 +398,9 @@
     const list = [];
     const sel = selRoute();
     for (const r of S.routes) {
-      const isSel = r === sel, P = r.pts;
-      const small = !isSel;
+      const small = r !== sel, P = r.pts;
       if (P.start) list.push({ route: r, kind: 'start', idx: 0, p: P.start, color: '#1f9d55', label: r.parent != null ? '分' : '起', small });
-      if (isSel) P.vias.forEach((p, i) => list.push({ route: r, kind: 'via', idx: i, p, color: '#2b6cd6', label: String(i + 1) }));
+      if (!small) P.vias.forEach((p, i) => list.push({ route: r, kind: 'via', idx: i, p, color: '#2b6cd6', label: String(i + 1) }));
       if (P.goal) list.push({ route: r, kind: 'goal', idx: 0, p: P.goal, color: '#d9480f', label: '終', small });
     }
     // 選択中の路線を最前面に
@@ -357,8 +410,7 @@
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const m of markerList()) {
       const [sx, sy] = v.toScreen(m.p[0], m.p[1]);
-      const rad = m.small ? 7.5 : 11;
-      ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(sx, sy, m.small ? 7.5 : 11, 0, Math.PI * 2);
       ctx.fillStyle = m.color; ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 4; ctx.fill();
       ctx.shadowBlur = 0; ctx.lineWidth = m.small ? 2 : 2.5; ctx.strokeStyle = m.small ? m.route.color : '#fff'; ctx.stroke();
       ctx.font = `bold ${m.small ? 9 : 11}px system-ui, sans-serif`;
@@ -368,23 +420,24 @@
 
   /** スナップ候補・描画中の多角形・ブラシのプレビュー */
   function drawOverlay(ctx, v) {
-    const d = S.draft;
+    const d = S.draft, dm = drawModeOf(S.mode);
     if (d && d.type === 'polygon' && d.pts.length) {
+      const st = CAT[d.cat];
       const pts = S.cursor ? d.pts.concat([S.cursor]) : d.pts;
       pathOf(ctx, v, pts, pts.length > 2);
-      ctx.fillStyle = 'rgba(214, 51, 108, .15)'; if (pts.length > 2) ctx.fill();
-      ctx.strokeStyle = AREA_STYLE.stroke; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+      if (pts.length > 2) { ctx.fillStyle = st.fill; ctx.fill(); }
+      ctx.strokeStyle = st.stroke; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
       d.pts.forEach(([x, y], i) => {
         const [sx, sy] = v.toScreen(x, y);
         ctx.beginPath(); ctx.arc(sx, sy, i === 0 ? 6 : 4, 0, Math.PI * 2);
-        ctx.fillStyle = i === 0 ? '#fff' : AREA_STYLE.stroke; ctx.fill();
-        ctx.lineWidth = 2; ctx.strokeStyle = AREA_STYLE.stroke; ctx.stroke();
+        ctx.fillStyle = i === 0 ? '#fff' : st.stroke; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = st.stroke; ctx.stroke();
       });
     }
-    if (S.mode === 'brush' && S.cursor && !d) {
+    if (dm && dm.shape === 'brush' && S.cursor && !d) {
       const [sx, sy] = v.toScreen(S.cursor[0], S.cursor[1]);
       ctx.beginPath(); ctx.arc(sx, sy, Math.max(2, +$('brushR').value * v.scale), 0, Math.PI * 2);
-      ctx.strokeStyle = AREA_STYLE.stroke; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = CAT[dm.cat].stroke; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
     }
     const sn = S.snap;
     if (sn) {
@@ -405,7 +458,7 @@
    * 地図操作
    * ------------------------------------------------------------------ */
   view.hitTest = (sx, sy) => {
-    if (S.mode === 'poly' || S.mode === 'brush') return null;
+    if (drawModeOf(S.mode)) return null;
     const list = markerList();
     for (let i = list.length - 1; i >= 0; i--) {
       const [mx, my] = view.toScreen(list[i].p[0], list[i].p[1]);
@@ -426,12 +479,12 @@
     view.requestRender();
     if (phase === 'end') pointsChanged(m.route);
   };
-  view.onClick = (x, y, ev) => {
+  view.onClick = (x, y) => {
     if (!S.meta || S.busy) return;
-    if (S.mode === 'poly') { addPolyVertex(x, y, ev); return; }
-    if (S.mode === 'brush') return;
+    const dm = drawModeOf(S.mode);
+    if (dm) { if (dm.shape === 'poly') addPolyVertex(x, y); return; }
     if (!S.mode) { pickRouteAt(x, y); return; }
-    if (!insideDem(x, y)) { toast('データの範囲外です。地形データのある場所をクリックしてください。', true); return; }
+    if (!insideDem(x, y)) { toast('データの範囲外です。DEMデータのある場所をクリックしてください。', true); return; }
     if (S.mode === 'branch') {
       const snap = findSnap(x, y);
       const r = addRoute(snap && snap.kind === 'route' ? snap.routeId : null);
@@ -441,8 +494,7 @@
       pointsChanged(r);
       return;
     }
-    let r = selRoute();
-    if (!r) r = addRoute(null);
+    const r = selRoute() || addRoute(null);
     if (S.mode === 'start') {
       const snap = findSnap(x, y, descendants(r));
       r.pts.start = snap ? snap.p : [x, y];
@@ -458,13 +510,16 @@
   };
   view.onContext = (x, y, sx, sy) => {
     if (S.busy) return;
-    if (S.mode === 'poly' && S.draft) { undoPolyVertex(); return; }
+    if (S.draft && S.draft.type === 'polygon') { undoPolyVertex(); return; }
     const m = view.hitTest(sx, sy);
     if (m) { removePoint(m.route, m.kind, m.idx); return; }
-    for (let i = S.areas.length - 1; i >= 0; i--) {
-      const a = S.areas[i];
-      if (pointInArea(a, x, y)) {
-        if (confirm(`回避エリア「${a.name}」を削除しますか？`)) removeArea(a.id);
+    // 上に描いているもの（回避 → 対象、新しい順）から探す
+    for (const cat of ['avoid', 'target']) {
+      if (!$(CAT[cat].layer).checked) continue;
+      const list = areasOf(cat);
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (!pointInArea(list[i], x, y)) continue;
+        if (confirm(`${CAT[cat].label}「${list[i].name}」を削除しますか？`)) removeAreas([list[i].id]);
         return;
       }
     }
@@ -480,7 +535,7 @@
       const n = nearestOnLine(line, x, y);
       if (n.d <= tol && (!best || n.d < best.d)) best = { r, d: n.d };
     }
-    if (best && best.r.id !== S.sel) selectRoute(best.r.id);
+    if (best && best.r.id !== S.sel) { selectRoute(best.r.id); if (S.tab !== 'design') setTab('design'); }
   }
 
   function setPoint(r, kind, idx, p) {
@@ -504,7 +559,7 @@
     const r = selRoute();
     const snapMode = S.mode === 'branch' || ((S.mode === 'start' || S.mode === 'goal') && !S.busy);
     const ns = snapMode ? findSnap(x, y, S.mode === 'branch' || !r ? null : descendants(r)) : null;
-    if (ns || S.snap || S.mode === 'poly' || S.mode === 'brush') { S.snap = ns; view.requestRender(); }
+    if (ns || S.snap || drawModeOf(S.mode)) { S.snap = ns; view.requestRender(); }
     qNext = [x, y];
     if (!qBusy) pumpQuery();
   };
@@ -514,7 +569,7 @@
     let r = null;
     try { r = await call('query', { x, y }); } catch (e) { /* 無視 */ }
     qBusy = false;
-    showStatus(x, y, r);
+    if (S.meta) showStatus(x, y, r);
     if (qNext) pumpQuery();
   }
   function showStatus(x, y, q) {
@@ -528,7 +583,7 @@
       if (q.stream >= 0.45) parts.push('沢筋・水みち');
       else if (q.stream >= 0.12) parts.push('集水地形（0次谷）');
     }
-    if (S.areas.some((a) => pointInArea(a, x, y))) parts.push('回避エリア内');
+    for (const cat of ['avoid', 'target']) if (areasOf(cat).some((a) => pointInArea(a, x, y))) parts.push(`${CAT[cat].label}内`);
     $('statusInfo').textContent = parts.join('　｜　');
   }
 
@@ -541,7 +596,7 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * 地形データ読込
+   * DEMデータ（読込・削除）
    * ------------------------------------------------------------------ */
   async function loadFiles(fileList) {
     const files = Array.from(fileList || []);
@@ -551,6 +606,7 @@
       toast('GeoTIFF（.tif / .tiff）ファイルを選んでください。', true);
       return;
     }
+    if (S.routes.some((r) => r.result) && !confirm('新しいDEMデータを読み込むと、設計した路線は消去されます。よろしいですか？')) return;
     await runBusy('ファイルを読み込み中…', async (progress) => {
       const payload = [];
       for (const f of files) payload.push({ name: f.name, buffer: await f.arrayBuffer() });
@@ -560,10 +616,10 @@
   }
   async function loadSample() {
     if (S.busy) return;
+    if (S.routes.some((r) => r.result) && !confirm('サンプルを読み込むと、設計した路線は消去されます。よろしいですか？')) return;
     await runBusy('サンプル地形を準備中…', async (progress) => {
       const v = await call('loadSample', {}, progress);
       await applyDem(v);
-      toast('サンプル地形（架空の山腹）を読み込みました。紫色は地形から推定した既設作業道の候補です。「起点」「終点」を置いてルートを探索してみましょう。');
     });
   }
   async function toBitmap(buf, w, h) {
@@ -571,42 +627,84 @@
   }
   async function applyDem(v) {
     const m = v.meta;
-    S.meta = m;
-    const d = v.display, s = v.stream, rd = v.roads;
     const im = (buf, g) => toBitmap(buf, g.w, g.h).then((bmp) => ({ bmp, x0: g.x0, y0: g.y0, w: g.w, h: g.h, res: g.res }));
-    S.img.shade = await im(d.shade, d);
-    S.img.slope = await im(d.slope, d);
-    S.img.stream = await im(s.img, s);
-    S.img.roads = await im(rd.img, rd);
+    const d = v.display, s = v.stream, rd = v.roads;
+    const img = { shade: await im(d.shade, d), slope: await im(d.slope, d), stream: await im(s.img, s), roads: await im(rd.img, rd) };
+    S.meta = m;
+    S.img = img;
     S.roads = { mask: rd.mask, w: rd.w, h: rd.h, res: rd.res, x0: rd.x0, y0: rd.y0, count: rd.count, length: rd.length };
-    S.network = null;
-    S.areas = [];
     S.draft = null;
     resetRoutes();
-    setCrs(m.epsg, !!m.epsg);
+    // 既設路網・エリアは、座標系が同じで新しいDEMと重なるときだけ引き継ぐ
+    const msgs = [];
+    let keepEpsg = false;
+    if (hasVectors()) {
+      const clash = S.epsg && m.epsg && S.epsg !== m.epsg;
+      const pts = S.networks.flatMap((n) => n.lines.map((l) => l.pts)).concat(S.areas.flatMap((a) => (a.type === 'polygon' ? a.rings : [a.pts])));
+      if (clash || !overlapsDem(pts)) {
+        S.networks = []; S.areas = [];
+        msgs.push('読み込み済みの既設路網・エリアは新しいDEMと重ならない（または座標系が異なる）ため、解除しました。');
+      } else {
+        keepEpsg = !m.epsg && !!S.epsg;
+        msgs.push('読み込み済みの既設路網・エリアは引き続き使えます。');
+      }
+    }
+    setCrs(m.epsg || (keepEpsg ? S.epsg : null), !!m.epsg);
     $('emptyState').hidden = true;
-    view.fit(m.x0, m.y0, m.x1, m.y1);
-    renderDemInfo();
-    renderNetworkInfo();
-    renderAreaList();
+    fitDem();
+    renderDataPanel();
+    renderRoutePanel();
+    setMode(null);
     await loadContours();
-    setMode('start');
+    toast(`${m.name === 'サンプル地形（架空）' ? 'サンプル地形（架空の山腹）' : 'DEMデータ'}を読み込みました。紫色は地形から推定した既設路網です。` +
+      msgs.join('') + '準備ができたら「ルート設計へ進む」で起点・終点を置きます。');
+  }
+  /** DEM全体を、右上の「表示・凡例」パネルに隠れないように表示 */
+  function fitDem() {
+    const m = S.meta;
+    if (!m) return;
+    const lp = $('layerPanel');
+    view.fit(m.x0, m.y0, m.x1, m.y1, 30, lp.classList.contains('collapsed') ? 0 : lp.offsetWidth + 12);
   }
   async function loadContours() {
     if (!S.meta) return;
-    const interval = +$('selContour').value;
-    const c = await call('contours', { interval });
+    const c = await call('contours', { interval: +$('selContour').value });
     const toPath = (a) => { const p = new Path2D(); for (let i = 0; i < a.length; i += 4) { p.moveTo(a[i], a[i + 1]); p.lineTo(a[i + 2], a[i + 3]); } return p; };
     S.contour = { minor: toPath(c.minor), major: toPath(c.major), x0: c.x0, y0: c.y0 };
     view.requestRender();
   }
+  /** DEMデータの削除：解析結果と路線を消去（既設路網・エリアは次のDEMに引き継げるよう残す） */
+  function removeDem() {
+    if (!S.meta || S.busy) return;
+    const extra = hasVectors() ? '\n（既設路網・回避エリア・対象エリアは残り、同じ場所のDEMを読み込むと引き続き使えます）' : '';
+    if (!confirm(`DEMデータを削除しますか？\n地形の解析結果と、設計したすべての路線も消去されます。${extra}`)) return;
+    setMode(null);
+    S.meta = null;
+    S.img = { shade: null, slope: null, stream: null, roads: null };
+    S.roads = null; S.contour = null; S.draft = null; S.snap = null; S.cursor = null;
+    resetRoutes();
+    call('clear', {}).catch(() => { /* 無視 */ });
+    $('emptyState').hidden = false;
+    $('statusInfo').textContent = '—';
+    setCrs(S.epsg, false);
+    setControlsDisabled(true);
+    renderDataPanel();
+    renderRoutePanel();
+    setTab('data');
+    view.requestRender();
+    toast('DEMデータを削除しました。');
+  }
 
   function renderDemInfo() {
     const m = S.meta;
-    const wM = m.x1 - m.x0, hM = m.y0 - m.y1;
+    if (!m) {
+      $('demInfo').className = 'muted small';
+      $('demInfo').innerHTML = 'まだ読み込まれていません。上の「DEMデータを開く」から GeoTIFF（.tif）を選ぶか、地図エリアにファイルをドラッグしてください。';
+      return;
+    }
     const rows = [
       ['ファイル', escapeHtml(m.name)],
-      ['範囲', `${fmt(wM)} m × ${fmt(hM)} m（有効面積 ${fmt(m.validArea / 10000, 1)} ha）`],
+      ['範囲', `${fmt(m.x1 - m.x0)} m × ${fmt(m.y0 - m.y1)} m（有効面積 ${fmt(m.validArea / 10000, 1)} ha）`],
       ['メッシュ', `${fmt(m.res, 2)} m（${fmt(m.w)} × ${fmt(m.h)}）`],
       ['データ型', m.dtype],
       ['標高', `${fmt(m.zmin, 1)} 〜 ${fmt(m.zmax, 1)} m`],
@@ -614,9 +712,9 @@
     ];
     let html = '<table class="info-table">' + rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('') + '</table>';
     if (m.decimated > 1) html += `<div class="info-warn">データが大きいため、${m.decimated} セルごとに間引いて読み込みました（${fmt(m.res, 2)} m メッシュ相当）。範囲を絞ると元の精度で解析できます。</div>`;
-    if (!m.epsg) html += '<div class="info-warn">座標系を自動認識できませんでした。画面上部の「座標系」で、データの平面直角座標系（系番号）を選んでください。ルート探索は座標系を選ばなくても使えます。</div>';
+    if (!S.epsg) html += '<div class="info-warn">座標系を自動認識できませんでした。画面上部の「座標系」で、データの平面直角座標系（系番号）を選んでください。ルート探索は座標系を選ばなくても使えます。</div>';
+    $('demInfo').className = 'small';
     $('demInfo').innerHTML = html;
-    $('demInfo').classList.remove('muted');
   }
 
   /* ------------------------------------------------------------------ *
@@ -642,27 +740,24 @@
     $('selCrs').value = S.epsg || '';
     const badge = $('crsBadge');
     $('selCrs').classList.toggle('need', !S.epsg && !!S.meta);
-    if (!S.meta) { badge.hidden = true; }
+    if (!S.meta) badge.hidden = true;
     else if (!S.epsg) { badge.hidden = false; badge.className = 'badge'; badge.textContent = '要選択'; }
     else { badge.hidden = false; badge.className = 'badge ok'; badge.textContent = auto ? '自動認識' : '手動設定'; }
-    if (S.meta) renderDemInfo();
+    renderDemInfo();
     view.requestRender();
   }
 
   /* ------------------------------------------------------------------ *
-   * 既設路網・回避エリアのファイル読込
+   * 既設路網・エリアのファイル読込
    * ------------------------------------------------------------------ */
-  /** 地形データに座標系がなく、ファイル側にある場合はそれを採用する（読込が成功してから呼ぶ） */
+  /** DEMに座標系がなく、ファイル側にある場合はそれを採用する（読込が成功してから呼ぶ） */
   function adoptCrs(res) {
     if (S.epsg || !res.suggestedEpsg) return;
     setCrs(res.suggestedEpsg, true);
     const c = CRS.BY_EPSG[res.suggestedEpsg];
     res.notes.push(`座標系をファイルの情報から「${c ? c.label : 'EPSG:' + res.suggestedEpsg}」に設定しました。`);
   }
-  function overlapsDem(ptsList) {
-    const m = S.meta;
-    return ptsList.some((pts) => pts.some(([x, y]) => x >= m.x0 && x <= m.x1 && y <= m.y0 && y >= m.y1));
-  }
+  const NO_OVERLAP = '地形（DEM）の範囲と重なっていません。座標系（系番号）が正しいか確認してください。';
   async function loadNetwork(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length || !S.meta || S.busy) return;
@@ -675,14 +770,14 @@
         const name = VectorIO.featureName(f.props);
         for (const pts of f.parts) lines.push({ pts, name });
       }
-      if (!lines.length) throw new Error(polys ? '線データが見つかりませんでした（面データは「回避エリア」の「ファイルから読み込む」で読み込めます）。' : '線データが見つかりませんでした。');
-      if (!overlapsDem(lines.map((l) => l.pts))) throw new Error('読み込んだ路網が地形データの範囲と重なっていません。座標系（系番号）が正しいか確認してください。');
+      if (!lines.length) throw new Error(polys ? '線データが見つかりませんでした（面データは「回避エリア」「対象エリア」で読み込めます）。' : '線データが見つかりませんでした。');
+      if (!overlapsDem(lines.map((l) => l.pts))) throw new Error('読み込んだ路網が' + NO_OVERLAP);
+      adoptCrs(res);
       let len = 0;
       for (const l of lines) for (let i = 1; i < l.pts.length; i++) len += Math.hypot(l.pts[i][0] - l.pts[i - 1][0], l.pts[i][1] - l.pts[i - 1][1]);
-      adoptCrs(res);
-      S.network = { lines, name: files.length === 1 ? files[0].name : `${files[0].name} ほか`, length: len };
+      S.networks.push({ id: nextId++, lines, length: len, name: files.length === 1 ? files[0].name : `${files[0].name} ほか` });
       $('lyNetwork').checked = true;
-      renderNetworkInfo();
+      renderDataPanel();
       view.requestRender();
       toast(`既設路網を読み込みました（${fmt(lines.length)} 本・約 ${fmt(len)} m）。起点を線の近くに置くと線の上に吸い付きます。` + (res.notes.length ? ' ' + res.notes.join(' ') : ''));
     } catch (e) {
@@ -690,7 +785,7 @@
       toast(e.message || String(e), true);
     }
   }
-  async function loadAreaFile(fileList) {
+  async function loadAreaFile(cat, fileList) {
     const files = Array.from(fileList || []);
     if (!files.length || !S.meta || S.busy) return;
     try {
@@ -698,66 +793,68 @@
       const added = [];
       for (const f of res.features) {
         if (f.kind !== 'polygon') continue;
-        const name = VectorIO.featureName(f.props) || `読込エリア${S.areas.length + added.length + 1}`;
-        added.push({ id: nextId++, type: 'polygon', rings: f.parts, name });
+        const name = VectorIO.featureName(f.props) || areaName(cat, added.length);
+        added.push({ id: nextId++, cat, type: 'polygon', rings: f.parts, name });
       }
       if (!added.length) throw new Error('面（ポリゴン）データが見つかりませんでした。');
-      if (!overlapsDem(added.flatMap((a) => a.rings))) throw new Error('読み込んだエリアが地形データの範囲と重なっていません。座標系（系番号）が正しいか確認してください。');
+      if (!overlapsDem(added.flatMap((a) => a.rings))) throw new Error(`読み込んだ${CAT[cat].label}が${NO_OVERLAP}`);
       adoptCrs(res);
-      for (const a of added) S.areas.push(a);
-      areasChanged(added, [`回避エリアを ${added.length} 件読み込みました。`].concat(res.notes).join(' '));
+      S.areas.push(...added);
+      $(CAT[cat].layer).checked = true;
+      areasAdded(added, [`${CAT[cat].label}を ${added.length} 件読み込みました。`].concat(res.notes).join(' '));
     } catch (e) {
       console.error(e);
       toast(e.message || String(e), true);
     }
   }
-  function renderNetworkInfo() {
-    const n = S.network;
-    $('btnClearNetwork').hidden = !n;
-    $('networkInfo').innerHTML = n
-      ? `<b>${escapeHtml(n.name)}</b>：${fmt(n.lines.length)} 本・約 ${fmt(n.length)} m（黒茶色の線）`
-      : '林道・既設作業道の線データを読み込むと、起点をその線の上にぴったり合わせられます（スナップ）。';
-    $('networkInfo').classList.toggle('muted', !n);
-    const R = S.roads;
-    $('roadsInfo').innerHTML = !R ? ''
-      : R.count ? `地形（DEM）から <b>既設作業道の候補</b>を ${fmt(R.count)} 箇所・約 ${fmt(Math.round(R.length / 10) * 10)} m 検出しました（紫色）。起点の接続先にも使えます。`
-        : '地形（DEM）から既設作業道の候補は検出されませんでした。';
+  function removeNetwork(id) {
+    S.networks = id == null ? [] : S.networks.filter((n) => n.id !== id);
+    renderDataPanel();
+    view.requestRender();
   }
 
   /* ------------------------------------------------------------------ *
-   * 回避エリア（描画・一覧）
+   * エリア（描画・一覧・削除）
    * ------------------------------------------------------------------ */
+  function areaName(cat, offset = 0) {
+    const re = new RegExp(`^${CAT[cat].short}(\\d+)$`);
+    const n = areasOf(cat).reduce((mx, a) => { const m = a.name.match(re); return m ? Math.max(mx, +m[1]) : mx; }, 0);
+    return `${CAT[cat].short}${n + 1 + offset}`;
+  }
   function addPolyVertex(x, y) {
+    const dm = drawModeOf(S.mode);
     const d = S.draft;
     if (d && d.pts.length >= 3) {
       const [fx, fy] = view.toScreen(d.pts[0][0], d.pts[0][1]), [sx, sy] = view.toScreen(x, y);
       if (Math.hypot(fx - sx, fy - sy) <= 10) { finishPolygon(); return; }
     }
-    if (!d) S.draft = { type: 'polygon', pts: [] };
+    if (!d) S.draft = { cat: dm.cat, type: 'polygon', pts: [] };
     S.draft.pts.push([x, y]);
-    updateModeHint();
+    updateDrawBar();
     view.requestRender();
   }
   function undoPolyVertex() {
-    if (!S.draft) return;
+    if (!S.draft || S.draft.type !== 'polygon') return;
     S.draft.pts.pop();
     if (!S.draft.pts.length) S.draft = null;
-    updateModeHint();
+    updateDrawBar();
     view.requestRender();
   }
   function finishPolygon() {
     const d = S.draft;
-    if (!d || d.pts.length < 3) { toast('多角形は3点以上で囲んでください。', true); return; }
+    if (!d || d.type !== 'polygon') return;
+    if (d.pts.length < 3) { toast('多角形は3点以上で囲んでください。', true); return; }
     S.draft = null;
-    const a = { id: nextId++, type: 'polygon', rings: [d.pts], name: `エリア${S.areas.length + 1}` };
+    const a = { id: nextId++, cat: d.cat, type: 'polygon', rings: [d.pts], name: areaName(d.cat) };
     S.areas.push(a);
-    areasChanged([a]);
-    updateModeHint();
+    areasAdded([a]);
+    updateDrawBar();
   }
   function brushPaint(x, y, phase) {
+    const dm = drawModeOf(S.mode);
     if (phase === 'start') {
-      if (!S.meta || S.busy) return;
-      S.draft = { type: 'brush', pts: [[x, y]], r: +$('brushR').value };
+      if (!S.meta || S.busy || !dm) return;
+      S.draft = { cat: dm.cat, type: 'brush', pts: [[x, y]], r: +$('brushR').value };
     } else if (!S.draft || S.draft.type !== 'brush') {
       return;
     } else if (phase === 'move') {
@@ -766,48 +863,145 @@
     } else {
       const d = S.draft;
       S.draft = null;
-      if (x === x) d.pts.push([x, y]);
-      const a = { id: nextId++, type: 'brush', pts: d.pts, r: d.r, name: `ブラシ${S.areas.length + 1}` };
+      if (x === x) d.pts.push([x, y]); // pointercancel 時は NaN
+      const a = { id: nextId++, cat: d.cat, type: 'brush', pts: d.pts, r: d.r, name: areaName(d.cat) };
       S.areas.push(a);
-      areasChanged([a]);
+      areasAdded([a]);
     }
     S.cursor = x === x ? [x, y] : null;
     view.requestRender();
   }
-  function removeArea(id) {
-    const a = S.areas.find((x) => x.id === id);
-    if (!a) return;
-    S.areas = S.areas.filter((x) => x.id !== id);
-    renderAreaList();
+  /** エリアの追加後：回避エリアに重なる路線を再探索 */
+  function areasAdded(added, msg) {
+    renderDataPanel();
+    renderRoutePanel();
     view.requestRender();
-    // 削除したエリアの近くを通る路線・探索できなかった路線を引き直す
-    const [x0, y0, x1, y1] = areaBBox(a), m = 100;
-    const ids = S.routes.filter((r) => !r.result && r.fail
-      || (lineOf(r) || []).some(([x, y]) => x > x0 - m && x < x1 + m && y > y0 - m && y < y1 + m)).map((r) => r.id);
-    if (ids.length && $('chkAuto').checked) requestRoutes(ids);
-  }
-  /** エリアの追加後：重なる路線と、エリアの外になった失敗路線を再探索 */
-  function areasChanged(added, msg) {
-    renderAreaList();
-    view.requestRender();
-    const hits = S.routes.filter((r) => added.some((a) => lineHitsArea(lineOf(r), a)));
+    const avoid = added.filter((a) => a.cat === 'avoid');
+    const hits = avoid.length ? S.routes.filter((r) => avoid.some((a) => lineHitsArea(lineOf(r), a))) : [];
+    const names = hits.map((r) => r.name).join('・');
     if (hits.length && $('chkAuto').checked) {
-      toast((msg ? msg + ' ' : '') + `回避エリアに重なる路線（${hits.map((r) => r.name).join('・')}）を引き直します。`);
+      toast((msg ? msg + ' ' : '') + `回避エリアに重なる路線（${names}）を引き直します。`);
       requestRoutes(hits.map((r) => r.id));
     } else if (hits.length) {
-      toast((msg ? msg + ' ' : '') + `回避エリアに重なる路線があります（${hits.map((r) => r.name).join('・')}）。「ルートを探索」で引き直してください。`, true);
+      toast((msg ? msg + ' ' : '') + `回避エリアに重なる路線があります（${names}）。「ルートを探索」で引き直してください。`, true);
     } else if (msg) toast(msg);
   }
-  function renderAreaList() {
-    $('areaList').innerHTML = S.areas.map((a) => {
-      const size = areaSize(a);
-      return `<li><i class="area-sw"></i><span class="iname">${escapeHtml(a.name)}</span>` +
-        `<span class="imeta">${size >= 10000 ? fmt(size / 10000, 2) + ' ha' : fmt(size) + ' m²'}</span>` +
-        `<button class="del" title="削除" data-area="${a.id}">✕</button></li>`;
-    }).join('');
+  /** エリアの削除：回避エリアなら、その近くを通る路線と作成できなかった路線を引き直す */
+  function removeAreas(ids) {
+    const removed = S.areas.filter((a) => ids.includes(a.id));
+    if (!removed.length) return;
+    S.areas = S.areas.filter((a) => !ids.includes(a.id));
+    renderDataPanel();
+    renderRoutePanel();
+    view.requestRender();
+    const avoid = removed.filter((a) => a.cat === 'avoid');
+    if (!avoid.length || !$('chkAuto').checked) return;
+    const M = 100;
+    const near = (r) => (lineOf(r) || []).some(([x, y]) => avoid.some((a) => {
+      const [x0, y0, x1, y1] = areaBBox(a);
+      return x > x0 - M && x < x1 + M && y > y0 - M && y < y1 + M;
+    }));
+    const ids2 = S.routes.filter((r) => (!r.result && r.fail) || near(r)).map((r) => r.id);
+    if (ids2.length) requestRoutes(ids2);
+  }
+  function clearAreas(cat) {
+    const list = areasOf(cat);
+    if (!list.length || S.busy) return;
+    if (!confirm(`${CAT[cat].label}をすべて（${list.length} 件）削除しますか？`)) return;
+    removeAreas(list.map((a) => a.id));
   }
   function areasPayload() {
-    return S.areas.map((a) => (a.type === 'polygon' ? { type: 'polygon', rings: a.rings } : { type: 'brush', pts: a.pts, r: a.r }));
+    return areasOf('avoid').map((a) => (a.type === 'polygon' ? { type: 'polygon', rings: a.rings } : { type: 'brush', pts: a.pts, r: a.r }));
+  }
+
+  /* ---------- タブ1（地形・エリア）の表示更新 ---------- */
+  function setBadge(id, text, on) {
+    $(id).textContent = text;
+    $(id).classList.toggle('on', !!on);
+  }
+  function renderDataPanel() {
+    renderDemInfo();
+    setBadge('badgeDem', S.meta ? '読込済' : '未読込', !!S.meta);
+    // 既設路網
+    $('networkList').innerHTML = S.networks.map((n) =>
+      `<li><i class="sw sw-network"></i><span class="iname" title="${escapeHtml(n.name)}">${escapeHtml(n.name)}</span>` +
+      `<span class="imeta">${fmt(n.lines.length)} 本・${fmt(n.length)} m</span><button class="del" title="削除" data-net="${n.id}">✕</button></li>`).join('');
+    $('btnClearNetwork').hidden = !S.networks.length;
+    const R = S.roads;
+    $('roadsInfo').innerHTML = !R ? ''
+      : '<i class="sw sw-cand"></i> ' + (R.count ? `DEMから <b>既設路網（推定）</b>を ${fmt(R.count)} 箇所・約 ${fmt(Math.round(R.length / 10) * 10)} m 検出（紫色）。起点の接続先にも使えます。`
+        : 'DEMから既設路網（推定）は検出されませんでした。');
+    setBadge('badgeNetwork', [S.networks.length ? `読込 ${S.networks.length}` : '', R && R.count ? `推定 ${R.count}` : ''].filter(Boolean).join('・'), S.networks.length > 0);
+    // エリア
+    for (const cat of ['avoid', 'target']) {
+      const list = areasOf(cat), Cap = cat === 'avoid' ? 'Avoid' : 'Target';
+      $(`${cat}List`).innerHTML = list.map((a) =>
+        `<li><i class="sw-area sw-${cat}"></i><span class="iname" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</span>` +
+        `<span class="imeta">${a.type === 'brush' ? '約 ' : ''}${fmtArea(areaSize(a))}</span><button class="del" title="削除" data-area="${a.id}">✕</button></li>`).join('');
+      $(`btnClear${Cap}`).hidden = !list.length;
+      setBadge(`badge${Cap}`, list.length ? `${list.length} 件` : '', list.length > 0);
+    }
+    const T = areasOf('target');
+    $('targetInfo').innerHTML = T.length
+      ? `対象エリアの合計 <b>${fmtArea(targetUnionArea())}</b>${T.length > 1 ? '（重なりを除く）' : ''}。路網密度は「2 ルート設計」の評価に表示されます。<br><span class="muted">斜面長間隔での支線網の自動提案は、次の段階（フェーズ3）で追加予定です。</span>`
+      : '';
+    if (T.length) setBadge('badgeTarget', `${T.length} 件・${fmtArea(targetUnionArea())}`, true);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * タブ・モード
+   * ------------------------------------------------------------------ */
+  function setTab(tab) {
+    S.tab = tab;
+    document.querySelectorAll('.tab').forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on);
+    });
+    $('tab-data').hidden = tab !== 'data';
+    $('tab-design').hidden = tab !== 'design';
+    // もう一方のタブの操作モードは解除
+    const dm = drawModeOf(S.mode);
+    if ((tab === 'design' && dm) || (tab === 'data' && DESIGN_MODES.includes(S.mode))) setMode(null);
+  }
+
+  const MODE_HINT = {
+    null: '「起点」「経由点」「終点」のボタンを押してから地図をクリックすると、選択中の路線に点を置けます。点はドラッグで移動、右クリックで削除。地図上の路線をクリックすると選択できます。',
+    start: '地図上で <b>起点</b>（林道・既設道との接続点）をクリックしてください。既設路網の近くでは線の上に吸い付きます。',
+    via: '通過させたい <b>経由点</b> をクリックしてください（何点でも追加できます）。終わったら Esc キーかボタンをもう一度押します。',
+    goal: '地図上で <b>終点</b>（到達したい場所）をクリックしてください。',
+    branch: '<b>分岐点</b>をクリックしてください。設計した路線・既設路網（読込・推定）の近くでは線の上に吸い付きます。続けて支線の終点を指定します。',
+  };
+  function setMode(mode) {
+    if (!S.meta) mode = null;
+    if (S.draft && S.mode !== mode) S.draft = null; // 描画途中の多角形は破棄
+    S.mode = mode;
+    S.snap = null;
+    const dm = drawModeOf(mode);
+    document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+    $('btnAddBranch').classList.toggle('btn-primary', mode === 'branch');
+    $('map').classList.toggle('placing', !!mode && !(dm && dm.shape === 'brush'));
+    $('map').classList.toggle('painting', !!(dm && dm.shape === 'brush'));
+    view.onPaint = dm && dm.shape === 'brush' ? brushPaint : null;
+    $('modeHint').innerHTML = MODE_HINT[DESIGN_MODES.includes(mode) ? mode : null];
+    updateDrawBar();
+    view.requestRender();
+  }
+  /** エリア描画中に地図下へ出す操作バー */
+  function updateDrawBar() {
+    const dm = drawModeOf(S.mode);
+    $('drawBar').hidden = !dm;
+    if (!dm) return;
+    const poly = dm.shape === 'poly';
+    const n = S.draft && S.draft.type === 'polygon' ? S.draft.pts.length : 0;
+    $('drawText').innerHTML = `<b>${CAT[dm.cat].label}</b>：` + (poly
+      ? (n ? `頂点 ${n} 点（最初の点をクリックか Enter で確定）` : '地図をクリックして頂点を置きます')
+      : '地図上をドラッグして塗ります');
+    $('drawBrush').hidden = poly;
+    $('drawUndo').hidden = !poly;
+    $('drawDone').hidden = !poly;
+    $('drawUndo').disabled = !n;
+    $('drawDone').disabled = n < 3;
   }
 
   /* ------------------------------------------------------------------ *
@@ -815,7 +1009,7 @@
    * ------------------------------------------------------------------ */
   function newRoute(parent) {
     const n = S.routes.length;
-    const name = n === 0 ? '幹線' : `支線${S.routes.filter((r) => /^支線\d+$/.test(r.name)).reduce((mx, r) => Math.max(mx, +r.name.slice(2)), 0) + 1}`;
+    const name = n === 0 ? '幹線' : `支線${S.routes.reduce((mx, r) => (/^支線\d+$/.test(r.name) ? Math.max(mx, +r.name.slice(2)) : mx), 0) + 1}`;
     return { id: nextId++, name, color: ROUTE_COLORS[n % ROUTE_COLORS.length], parent, pts: { start: null, vias: [], goal: null }, result: null, partial: null, fail: null };
   }
   function addRoute(parent) {
@@ -833,7 +1027,7 @@
   function selectRoute(id, keepMode) {
     S.sel = id;
     S.hoverIdx = -1;
-    if (!keepMode && S.mode && ['start', 'via', 'goal'].includes(S.mode)) setMode(null);
+    if (!keepMode && DESIGN_MODES.includes(S.mode)) setMode(null);
     renderRoutePanel();
   }
   function deleteRoute(id) {
@@ -843,38 +1037,9 @@
     for (const c of S.routes) if (c.parent === id) c.parent = null;
     S.routes = S.routes.filter((x) => x.id !== id);
     routeQueue.delete(id);
-    if (!S.routes.length) { addRoute(null); return; }
-    if (S.sel === id) selectRoute(S.routes[0].id);
+    if (!S.routes.length) addRoute(null);
+    else if (S.sel === id) selectRoute(S.routes[0].id);
     else renderRoutePanel();
-  }
-
-  const MODE_HINT = {
-    null: '「起点」「経由点」「終点」のボタンを押してから地図をクリックすると、選択中の路線に点を置けます。点はドラッグで移動、右クリックで削除。地図上の路線をクリックすると選択できます。',
-    start: '地図上で <b>起点</b>（林道・既設道との接続点）をクリックしてください。既設路網や候補の近くでは線の上に吸い付きます。',
-    via: '通過させたい <b>経由点</b> をクリックしてください（何点でも追加できます）。終わったら Esc キーかボタンをもう一度押します。',
-    goal: '地図上で <b>終点</b>（到達したい場所）をクリックしてください。',
-    branch: '<b>分岐点</b>をクリックしてください。設計した路線・既設路網・既設作業道の候補（紫）の近くでは線の上に吸い付きます。続けて支線の終点を指定します。',
-    poly: '地図をクリックして <b>回避エリアの頂点</b> を置きます。最初の点をクリックするか Enter で確定、右クリック／Backspace で1つ戻す、Esc で中止。',
-    brush: '地図上を <b>ドラッグして回避エリアを塗り</b>ます（地図の移動は描画を解除してから）。太さは下のスライダーで変えられます。',
-  };
-  function setMode(mode) {
-    if (!S.meta) mode = null;
-    if (S.mode === 'poly' && mode !== 'poly') S.draft = null;
-    S.mode = mode;
-    S.snap = null;
-    document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-    $('btnAddBranch').classList.toggle('btn-primary', mode === 'branch');
-    $('map').classList.toggle('placing', !!mode && mode !== 'brush');
-    $('map').classList.toggle('painting', mode === 'brush');
-    $('brushRow').hidden = mode !== 'brush';
-    view.onPaint = mode === 'brush' ? brushPaint : null;
-    updateModeHint();
-    view.requestRender();
-  }
-  function updateModeHint() {
-    let h = MODE_HINT[S.mode];
-    if (S.mode === 'poly' && S.draft) h += `<br>（現在 ${S.draft.pts.length} 点）`;
-    $('modeHint').innerHTML = h;
   }
 
   function renderRoutePanel() {
@@ -892,8 +1057,7 @@
         `<button class="del" title="この路線を削除" data-del="${r.id}">✕</button></li>`;
     }).join('');
     const ok = S.routes.filter((r) => r.result);
-    const total = ok.reduce((s, r) => s + r.result.stats.length, 0);
-    $('networkTotal').textContent = ok.length > 1 ? `路線網 計 ${fmt(total)} m` : '';
+    $('networkTotal').textContent = ok.length > 1 ? `路線網 計 ${fmt(ok.reduce((s, r) => s + r.result.stats.length, 0))} m` : '';
     $('btnAddBranch').disabled = !S.meta || S.busy;
     $('selRouteTitle').innerHTML = sel ? `選択中の路線：<span style="color:${sel.color}">■</span> ${escapeHtml(sel.name)}` : '選択中の路線';
     renderPointList();
@@ -914,7 +1078,7 @@
 
   /** 点を変更した路線の結果を破棄し、必要なら再探索 */
   function pointsChanged(r) {
-    if (r.result || r.partial || r.fail) { r.result = null; r.partial = null; r.fail = null; }
+    r.result = null; r.partial = null; r.fail = null;
     renderRoutePanel();
     view.requestRender();
     if ($('chkAuto').checked && r.pts.start && r.pts.goal) requestRoutes([r.id]);
@@ -951,7 +1115,7 @@
     if (pumping) return;
     pumping = true;
     try {
-      while (routeQueue.size) {
+      while (routeQueue.size && S.meta) {
         const r = S.routes.find((x) => routeQueue.has(x.id));
         if (!r) { routeQueue.clear(); break; }
         routeQueue.delete(r.id);
@@ -992,20 +1156,29 @@
 
   const FAIL = {
     outside: '起点・経由点・終点のいずれかが、データの範囲外または欠測の場所にあります。',
-    inArea: '起点・経由点・終点のいずれかが、通行禁止（回避）エリアの中にあります。点を動かすか、エリアを削除してください。',
+    inArea: '起点・経由点・終点のいずれかが、回避エリアの中にあります。点を動かすか、エリアを削除してください。',
     blockedPoint: '指定した点が通行できない場所（傾斜35°以上で「通さない」設定の場所 等）にあります。点を少し動かしてください。',
     unreachable: '指定した条件を満たすルートが見つかりませんでした。',
     timeout: '探索に時間がかかりすぎたため中断しました。',
   };
+  /** 路線網全体のまとめ（2路線以上、または対象エリアがあるとき） */
+  function networkSummary(sel) {
+    const ok = S.routes.filter((x) => x.result);
+    const T = areasOf('target');
+    if (!(ok.length > 1 || (ok.length && T.length))) return '';
+    const total = ok.reduce((s, x) => s + x.result.stats.length, 0);
+    let html = `路線網 全体：<b>${fmt(ok.length)}</b> 路線・総延長 <b>${fmt(total)} m</b>`;
+    if (T.length) {
+      const A = targetUnionArea(), L = lengthInTargets(ok);
+      html += `<br>対象エリア ${fmtArea(A)} 内の延長 <b>${fmt(L)} m</b> → 路網密度 <b>${A > 0 ? fmt(L / (A / 10000)) : '-'} m/ha</b>`;
+    }
+    if (sel && ok.length > 1) html += `<br>以下は選択中の「${escapeHtml(sel.name)}」の評価です。`;
+    return `<div class="net-summary">${html}</div>`;
+  }
   function showRouteResult() {
     const box = $('resultBox');
     const r = selRoute();
-    const ok = S.routes.filter((x) => x.result);
-    let head = '';
-    if (ok.length > 1) {
-      const total = ok.reduce((s, x) => s + x.result.stats.length, 0);
-      head = `<div class="net-summary">路線網 全体：<b>${fmt(ok.length)}</b> 路線・総延長 <b>${fmt(total)} m</b><br>以下は選択中の「${escapeHtml(r ? r.name : '')}」の評価です。</div>`;
-    }
+    const head = networkSummary(r);
     const res = r && r.result;
     if (!res && !(r && r.fail)) {
       box.className = 'muted small';
@@ -1020,7 +1193,7 @@
       const f = r.fail;
       const hints = f.reason === 'timeout'
         ? ['起点と終点の距離を縮める', '経由点を置いて区間を分ける']
-        : f.reason === 'inArea' ? ['点を回避エリアの外へドラッグする', '回避エリアの一覧から削除する']
+        : f.reason === 'inArea' ? ['点を回避エリアの外へドラッグする', '「1 地形・エリア」タブで回避エリアを削除する']
           : ['途中に経由点を置いて、通したい斜面を指定する', '「探索条件」で縦断勾配の上限や最小回転半径を見直す', '傾斜35°以上を「なるべく避ける」にする', '終点を緩やかな場所へ動かす', '回避エリアで道がふさがれていないか確認する'];
       box.innerHTML = head + `<div class="result-msg ng"><b>${escapeHtml(r.name)}：${FAIL[f.reason] || 'ルートを作成できませんでした。'}</b>` +
         (r.partial ? '<br>破線は、条件を守って到達できた最も近い地点までの経路です。' : '') +
@@ -1063,7 +1236,7 @@
    * ------------------------------------------------------------------ */
   function setControlsDisabled(dis) {
     document.querySelectorAll('.tool').forEach((b) => (b.disabled = dis));
-    ['btnOpenNetwork', 'btnOpenArea', 'btnAddBranch'].forEach((id) => ($(id).disabled = dis));
+    ['btnOpenNetwork', 'btnOpenAvoid', 'btnOpenTarget', 'btnAddBranch', 'btnRemoveDem', 'btnGoDesign'].forEach((id) => ($(id).disabled = dis));
   }
   async function runBusy(text, fn) {
     S.busy = true;
@@ -1085,7 +1258,7 @@
     const t = $('toast');
     t.textContent = msg; t.className = 'toast' + (isError ? ' error' : ''); t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (t.hidden = true), isError ? 7000 : 5000);
+    toastTimer = setTimeout(() => (t.hidden = true), isError ? 7000 : 5500);
   }
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
@@ -1094,34 +1267,64 @@
   }
 
   function bindUi() {
-    $('btnOpenDem').onclick = () => $('fileDem').click();
+    const openDem = () => $('fileDem').click();
+    $('btnOpenDem').onclick = openDem;
+    $('btnOpenDem2').onclick = openDem;
     $('fileDem').onchange = (e) => { loadFiles(e.target.files); e.target.value = ''; };
     $('btnSample').onclick = loadSample;
-    document.querySelector('[data-action=open]').onclick = () => $('fileDem').click();
+    document.querySelector('[data-action=open]').onclick = openDem;
     document.querySelector('[data-action=sample]').onclick = loadSample;
+    $('btnRemoveDem').onclick = removeDem;
     $('btnHelp').onclick = () => $('dlgHelp').showModal();
-    $('selCrs').onchange = (e) => setCrs(e.target.value, false);
+    $('selCrs').onchange = (e) => {
+      const prev = S.epsg;
+      setCrs(e.target.value, false);
+      if (hasVectors() && prev && prev !== S.epsg) toast('座標系を変更しました。既設路網・エリアは変更前の座標系で配置されているため、ずれる場合は読み込み直してください。', true);
+    };
 
-    ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyRoads', 'lyNetwork', 'opShade', 'opSlope', 'opStream', 'opRoads'].forEach((id) => $(id).addEventListener('input', () => view.requestRender()));
+    // タブ
+    document.querySelectorAll('.tab').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+    $('btnGoDesign').onclick = () => {
+      setTab('design');
+      const r = selRoute();
+      if (r && !r.pts.start) setMode('start');
+    };
+
+    // 表示・凡例パネル
+    ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyRoads', 'lyNetwork', 'lyAvoid', 'lyTarget',
+      'opDem', 'opShade', 'opSlope', 'opStream', 'opRoads', 'opNetwork'].forEach((id) => $(id).addEventListener('input', () => view.requestRender()));
     $('selContour').onchange = () => loadContours().catch((e) => toast(e.message, true));
     $('selBase').onchange = (e) => {
       tiles.source = e.target.value || null;
       $('attribution').hidden = !tiles.source;
-      if (tiles.source && !S.epsg) toast(S.meta ? '背景地図を重ねるには、画面上部で座標系を選んでください。' : '地形データを読み込むと背景地図が表示されます。', true);
+      if (tiles.source && !S.epsg) toast(S.meta ? '背景地図を重ねるには、画面上部で座標系を選んでください。' : 'DEMデータを読み込むと背景地図が表示されます。', true);
       view.requestRender();
     };
+    $('btnLayerToggle').onclick = () => {
+      const p = $('layerPanel');
+      const collapsed = p.classList.toggle('collapsed');
+      $('btnLayerToggle').setAttribute('aria-expanded', !collapsed);
+      p.querySelector('.lp-caret').textContent = collapsed ? '▸' : '▾';
+    };
 
-    // 既設路網・回避エリア
+    // 既設路網・エリア
     $('btnOpenNetwork').onclick = () => $('fileNetwork').click();
     $('fileNetwork').onchange = (e) => { loadNetwork(e.target.files); e.target.value = ''; };
-    $('btnClearNetwork').onclick = () => { S.network = null; renderNetworkInfo(); view.requestRender(); };
-    $('btnOpenArea').onclick = () => $('fileArea').click();
-    $('fileArea').onchange = (e) => { loadAreaFile(e.target.files); e.target.value = ''; };
+    $('btnClearNetwork').onclick = () => { if (confirm(`読み込んだ既設路網をすべて（${S.networks.length} 件）削除しますか？`)) removeNetwork(null); };
+    $('networkList').onclick = (e) => { const b = e.target.closest('button[data-net]'); if (b) removeNetwork(+b.dataset.net); };
+    for (const [cat, Cap] of [['avoid', 'Avoid'], ['target', 'Target']]) {
+      $(`btnOpen${Cap}`).onclick = () => $(`file${Cap}`).click();
+      $(`file${Cap}`).onchange = (e) => { loadAreaFile(cat, e.target.files); e.target.value = ''; };
+      $(`btnClear${Cap}`).onclick = () => clearAreas(cat);
+      $(`${cat}List`).onclick = (e) => {
+        const b = e.target.closest('button[data-area]');
+        if (b && !S.busy) removeAreas([+b.dataset.area]);
+      };
+    }
     $('brushR').oninput = (e) => { $('brushRVal').textContent = `${e.target.value} m`; view.requestRender(); };
-    $('areaList').onclick = (e) => {
-      const b = e.target.closest('button[data-area]');
-      if (b && !S.busy) removeArea(+b.dataset.area);
-    };
+    $('drawUndo').onclick = undoPolyVertex;
+    $('drawDone').onclick = finishPolygon;
+    $('drawExit').onclick = () => setMode(null);
 
     // 路線
     document.querySelectorAll('.tool').forEach((b) => {
@@ -1144,7 +1347,7 @@
     $('btnRoute').onclick = () => { const r = selRoute(); if (r) requestRoutes([r.id]); };
     $('btnClear').onclick = () => {
       if (S.busy) return;
-      if (S.routes.some((r) => r.result || r.pts.start) && !confirm('設計したすべての路線を消去しますか？（回避エリアは残ります）')) return;
+      if (S.routes.some((r) => r.result || r.pts.start) && !confirm('設計したすべての路線を消去しますか？（エリア・既設路網は残ります）')) return;
       resetRoutes();
       setMode(S.meta ? 'start' : null);
       view.requestRender();
@@ -1161,7 +1364,7 @@
 
     $('zoomIn').onclick = () => view.zoomAt(view.w / 2, view.h / 2, 1.5);
     $('zoomOut').onclick = () => view.zoomAt(view.w / 2, view.h / 2, 1 / 1.5);
-    $('zoomFit').onclick = () => { const m = S.meta; if (m) view.fit(m.x0, m.y0, m.x1, m.y1); };
+    $('zoomFit').onclick = fitDem;
     $('btnProfileToggle').onclick = () => {
       const p = $('profilePanel');
       p.classList.toggle('collapsed');
@@ -1169,12 +1372,13 @@
     };
     document.addEventListener('keydown', (e) => {
       if ($('dlgHelp').open || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      const poly = S.draft && S.draft.type === 'polygon';
       if (e.key === 'Escape') setMode(null);
-      else if (S.mode === 'poly' && e.key === 'Enter') { e.preventDefault(); finishPolygon(); }
-      else if (S.mode === 'poly' && e.key === 'Backspace') { e.preventDefault(); undoPolyVertex(); }
+      else if (poly && e.key === 'Enter') { e.preventDefault(); finishPolygon(); }
+      else if (poly && e.key === 'Backspace') { e.preventDefault(); undoPolyVertex(); }
     });
 
-    // ドラッグ＆ドロップ（GeoTIFF は地形データ、Shapefile/GeoJSON は既設路網として読込）
+    // ドラッグ＆ドロップ（GeoTIFF はDEMデータ、Shapefile/GeoJSON は既設路網として読込）
     const wrap = $('mapWrap');
     let depth = 0;
     wrap.addEventListener('dragenter', (e) => { e.preventDefault(); depth++; $('dropHint').hidden = false; });
@@ -1190,8 +1394,9 @@
     buildCrsSelect();
     buildSlopeLegend();
     bindUi();
+    resetRoutes();
     setMode(null);
-    renderRoutePanel();
+    renderDataPanel();
     updateScaleBar();
     if (location.protocol === 'file:') {
       document.querySelector('.empty-card').innerHTML =

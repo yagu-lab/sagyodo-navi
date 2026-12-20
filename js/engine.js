@@ -376,7 +376,7 @@
     const dist = distanceTransform(seed, w, h, res);
     const near = new Float32Array(N);
     for (let p = 0; p < N; p++) near[p] = clamp(1 - dist[p] / BRANCH_BUF, 0, 1);
-    progress && progress('既設作業道の候補を検出中…', 0.68);
+    progress && progress('既設路網（推定）を検出中…', 0.68);
     // 幅2〜4mの道を捉えるため、元解像度（0.5m程度）で判定する
     let fr = Math.max(1, Math.round(0.5 / dem.res));
     while (Math.max(dem.w, dem.h) / fr > MAX_DISPLAY_DIM) fr++;

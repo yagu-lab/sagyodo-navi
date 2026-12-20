@@ -18,6 +18,10 @@ const handlers = {
     progress('サンプル地形を生成中…', 0.05);
     return prepare(SDEngine.makeSample(), progress);
   },
+  clear() {
+    AN = null; // DEMデータの削除（メモリを解放）
+    return { value: true };
+  },
   contours(msg) {
     need();
     const c = SDEngine.contours(AN, msg.interval, 5);
