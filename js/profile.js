@@ -5,7 +5,7 @@
 (function (G) {
   'use strict';
 
-  const COLORS = { ground: '#9aa59f', ok: '#2e9d5b', warn: '#f08c00', ng: '#d6336c', water: 'rgba(28,110,232,.18)', sb: '#6741d9', grid: '#e6ebe8', axis: '#4c5a52' };
+  const COLORS = { ground: '#9aa59f', ok: '#2e9d5b', warn: '#f08c00', ng: '#d6336c', water: 'rgba(28,110,232,.18)', sb: '#343a40', grid: '#e6ebe8', axis: '#4c5a52' };
   const M = { l: 56, r: 18, t: 14, b: 44 };
   const BAND = 10; // 地盤傾斜帯の高さ
 
@@ -130,7 +130,7 @@
         ctx.stroke();
         i0 = i1;
       }
-      // スイッチバック位置（紫の縦線と「SB」記号）
+      // スイッチバック位置（濃い灰色の縦破線と「SB」記号）
       const sbs = p.sbDist || [];
       ctx.font = 'bold 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       for (let k = 0; k < sbs.length; k++) {
