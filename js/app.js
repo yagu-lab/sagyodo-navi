@@ -796,6 +796,15 @@
     const m = [1, 2, 5, 10].map((k) => k * p).filter((v) => v <= target).pop() || p;
     $('scaleBar').querySelector('.scale-line').style.width = `${m * view.scale}px`;
     $('scaleBar').querySelector('span').textContent = m >= 1000 ? `${m / 1000} km` : `${m} m`;
+    placeCredit();   // 縮尺の幅が変わると、出典の置ける範囲も変わる
+  }
+  /** サンプルの出典を、左右のパネルに挟まれた地図の中央に置く（狭いときは縮尺と重ならないよう右へずらす） */
+  function placeCredit() {
+    const c = $('mapCredit');
+    if (c.hidden) return;
+    const lp = $('layerPanel'), right = lp.classList.contains('collapsed') ? 0 : lp.offsetWidth;
+    const mapW = $('mapWrap').clientWidth, minL = 12 + $('scaleBar').offsetWidth + 8;
+    c.style.left = `${Math.max(minL, (mapW - right - c.offsetWidth) / 2)}px`;
   }
 
   /* ------------------------------------------------------------------ *
@@ -910,6 +919,7 @@
     const c = $('mapCredit'), on = !!(S.meta && S.meta.sample === 'real');
     c.hidden = !on;
     if (on && !c.innerHTML) c.innerHTML = SAMPLE_CREDIT;
+    placeCredit();
   }
   function renderDemInfo() {
     const m = S.meta;
@@ -1185,20 +1195,31 @@
     view.requestRender();
   }
   /**
-   * 一括見え消し「路網だけ表示」：背景（陰影・傾斜・等高線）と路線だけを残し、補助の表示を一時的に隠す。
-   * 押す前のチェックの状態を覚えておき、もう一度押すとそのとおりに戻す（データは消さない）。
+   * 一括見え消し「路網だけ表示」：背景地図（地理院地図）の上に路線だけを重ねる。DEM の表示（陰影・傾斜・等高線・沢筋）と
+   * 補助の表示（既設路網・エリア・目安ライン）は一時的に隠す。背景地図を選んでいなければ淡色地図にする。
+   * 押す前のチェックと背景地図の状態を覚えておき、もう一度押すとそのとおりに戻す（データは消さない）。
+   * 座標系が分からず背景地図を重ねられないときは、地形が分かるよう陰影起伏図だけ残す。
    */
-  const FOCUS_HIDE = ['lyStream', 'lyNetwork', 'lyRoads', 'lyAvoid', 'lyTarget', 'lyGuide'];
+  const FOCUS_HIDE = ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyNetwork', 'lyRoads', 'lyAvoid', 'lyTarget', 'lyGuide'];
   const FOCUS_SHOW = ['lyMain', 'lyBranch', 'lyAuto'];
+  function setBase(v) {
+    const sel = $('selBase');
+    if (sel.value === v) return;
+    sel.value = v;
+    sel.onchange({ target: sel });
+  }
   function toggleFocus() {
     const ids = FOCUS_HIDE.concat(FOCUS_SHOW);
     if (S.focusSaved) {
       for (const id of ids) $(id).checked = S.focusSaved[id];
+      setBase(S.focusSaved.base);
       S.focusSaved = null;
     } else {
-      S.focusSaved = Object.fromEntries(ids.map((id) => [id, $(id).checked]));
+      S.focusSaved = Object.assign(Object.fromEntries(ids.map((id) => [id, $(id).checked])), { base: $('selBase').value });
       for (const id of FOCUS_HIDE) $(id).checked = false;
       for (const id of FOCUS_SHOW) $(id).checked = true;
+      if (S.epsg) { if (!$('selBase').value) setBase('pale'); }
+      else { $('lyShade').checked = true; toast('座標系が分からないため背景地図を重ねられません。陰影起伏図の上に路線を表示しています（画面上部の「座標系」を選ぶと背景地図に重ねられます）。', true); }
       if (S.hover) S.hover = null;
     }
     renderFocusBtn();
@@ -2100,7 +2121,8 @@
       view.requestRender();
     };
     // 起動時の案内は、右上の「表示・凡例」パネルを除いた範囲の中央に置く（折りたたみ・画面幅の変化にも追従）
-    const lpSpace = () => $('mapWrap').style.setProperty('--lp-space', `${$('layerPanel').offsetWidth + 12}px`);
+    const lpSpace = () => { $('mapWrap').style.setProperty('--lp-space', `${$('layerPanel').offsetWidth + 12}px`); placeCredit(); };
+    if (window.ResizeObserver) new ResizeObserver(placeCredit).observe($('mapWrap'));
     if (window.ResizeObserver) new ResizeObserver(lpSpace).observe($('layerPanel'));
     lpSpace();
     $('btnLayerToggle').onclick = () => {
@@ -2108,6 +2130,7 @@
       const collapsed = p.classList.toggle('collapsed');
       $('btnLayerToggle').setAttribute('aria-expanded', !collapsed);
       p.querySelector('.lp-caret').textContent = collapsed ? '▸' : '▾';
+      placeCredit();
     };
 
     // 既設路網・エリア

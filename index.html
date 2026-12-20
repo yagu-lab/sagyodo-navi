@@ -26,7 +26,7 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.0.13.1</span>
+        <span class="brand-ver" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.0.13.2</span>
       </div>
     </div>
     <div class="top-actions">
@@ -270,7 +270,7 @@
         <div class="layer-panel" id="layerPanel">
           <button class="lp-head" id="btnLayerToggle" aria-expanded="true"><span>🗺 表示・凡例</span><span class="lp-caret">▾</span></button>
           <!-- 一括見え消し：背景（陰影・傾斜・等高線）と路線だけを残す。もう一度押すと元の表示に戻る（パネルをたたんでも出す） -->
-          <div class="lp-focus"><button type="button" id="btnFocus" class="focus-btn" aria-pressed="false" disabled title="背景（陰影起伏図・傾斜区分図・等高線）と路線（幹線・支線・支線（自動））だけを表示し、沢筋・既設路網・回避エリア・対象エリア・目安ラインを一時的に隠します（データは消えません）。もう一度押すと元の表示に戻ります。"><span class="fi">◐</span><span class="ft">路網だけ表示</span></button></div>
+          <div class="lp-focus"><button type="button" id="btnFocus" class="focus-btn" aria-pressed="false" disabled title="背景地図（地理院地図。選んでいなければ淡色地図）と路線（幹線・支線・支線（自動））だけを表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ラインを一時的に隠します（データは消えません）。もう一度押すと元の表示に戻ります。"><span class="fi">◐</span><span class="ft">路網だけ表示</span></button></div>
           <div class="lp-body">
             <div class="lp-group">
               <div class="lp-title"><span>DEMデータ</span><input type="range" id="opDem" min="0" max="100" value="100" class="op" title="DEMから作った表示（陰影・傾斜・等高線・沢筋）全体の濃さ。路網・エリア・路線の表示は変わりません"></div>
@@ -351,11 +351,11 @@
           </div>
         </div>
 
-        <!-- 地図の下端：縮尺と、サンプル表示中の出典を1列に並べる -->
+        <!-- 地図の下端：左に縮尺、左右のパネルに挟まれた地図の中央にサンプルの出典 -->
         <div class="map-foot" id="mapFoot">
           <div id="scaleBar" class="scale-bar"><div class="scale-line"></div><span></span></div>
-          <div id="mapCredit" class="map-credit" hidden></div>
         </div>
+        <div id="mapCredit" class="map-credit" hidden></div>
         <div id="attribution" class="attribution" hidden>背景：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a></div>
 
         <!-- エリア描画中の操作バー -->
@@ -463,7 +463,7 @@
       </ol>
       <h3>地図の操作</h3>
       <ul class="help-list">
-        <li>「表示・凡例」の一番上の「<b>◐ 路網だけ表示</b>」を押すと、背景（陰影起伏図・傾斜区分図・等高線）と路線（幹線・支線・支線（自動））だけを残し、沢筋・既設路網・回避エリア・対象エリア・目安ラインを一時的に隠します（データは消えません）。もう一度押す（「↩ 元の表示に戻す」）と、押す前の表示に戻ります。</li>
+        <li>「表示・凡例」の一番上の「<b>◐ 路網だけ表示</b>」を押すと、背景地図（地理院地図。選んでいなければ淡色地図）の上に路線（幹線・支線・支線（自動））だけを重ねて表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ラインを一時的に隠します（データは消えません。背景地図にはインターネット接続と座標系の指定が必要です）。もう一度押す（「↩ 元の表示に戻す」）と、押す前の表示に戻ります。</li>
         <li>ドラッグで移動、マウスホイールで拡大・縮小。「⤢」でデータ全体を表示。右上の「表示・凡例」で表示の切り替えと濃さを調整できます（見出しのクリックで折りたたみ）。</li>
         <li>点はドラッグで移動、右クリックで削除。ほかの路線の線や点にマウスを重ねると指差しのカーソルになって線が光り、クリックで選択できます。</li>
         <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>
