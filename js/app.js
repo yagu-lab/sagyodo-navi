@@ -1364,7 +1364,8 @@
   function coverText() {
     const C = S.cover;
     if (!C) return '';
-    const head = `道から遠い場所<span class="muted">（目安間隔の1.5倍＝斜面に沿って ${fmt(C.thr)} m 超）</span>`;
+    const head = `道から遠い場所<span class="muted">（最寄りの道まで ${fmt(C.thr)} m 超）</span>` +
+      `<span class="info-dot inl" title="${escapeHtml(coverNote())}">ⓘ</span>`;
     if (!C.regions.length) return `${head}：<b>なし</b>`;
     const ha = {}, why = {};
     for (const g of C.regions) {
@@ -1375,6 +1376,21 @@
     const parts = Object.keys(GAP).filter((k) => ha[k]).map((k) => `<span class="gap-k" style="--c:rgb(${GAP[k].rgb})" title="${GAP[k].desc}">${GAP[k].label} ${fmtArea(ha[k] * 10000)}</span>` +
       (k === 'link' && sub.length ? `<span class="muted">〔${sub.join('・')}〕</span>` : ''));
     return `${head}：対象の <b>${fmt(C.far * 100)}%</b>（${parts.join('・')}）`;
+  }
+  /** 「道から遠い場所」の定義の噛み砕いた説明（結果欄の ⓘ。Ver.1.23・ユーザー依頼：23m の由来が分かるように） */
+  function coverNote() {
+    const sp = S.guides.spacing;   // 結果欄に道から遠い場所が出るのは目安ラインがあるときだけ
+    return `目安ラインの間隔（${fmt(sp)} m）どおりに道が入れば、どの場所も上下どちらかの道まで斜面に沿って最大 ${fmt(sp / 2)} m（間隔の半分）以内に収まります。` +
+      `その1.5倍（${fmt(sp * 0.75)} m）より遠い、木を引き出しにくい場所の割合です。地図では理由ごとの色で示します。`;
+  }
+  /**
+   * 支線（自動）を作った後の結果欄の一文（Ver.1.23・ユーザーと文案を決めた）。自動の計算は指針の条件を満たす線形だけを
+   * 選んだという事実を根拠にし、残った所の仕上げは現場の判断に委ねる（「最大限」「すべて」とは言わない）
+   */
+  function autoDoneNote(C) {
+    return C.regions.length
+      ? '✔ 支線（自動）は、作設指針の条件（縦断勾配・地盤傾斜・交差なし）を満たす所に配置しています。札の付いた所は、尾根先や沢の合流点など現場の判断が生きる所です。「支線」タブで自由に仕上げられます。'
+      : '✔ 支線（自動）は、作設指針の条件（縦断勾配・地盤傾斜・交差なし）を満たす所に配置し、対象エリア全体を、目安間隔で道から届く範囲に収めました。';
   }
   /** 道から遠い場所を理由ごとの色で塗る（路線・目安ラインの下） */
   function drawGaps(ctx, v) {
@@ -1598,11 +1614,11 @@
     selectRoute(made[0].id);
     await refreshCover();
     const C = S.cover, n = C ? C.regions.length : 0;
-    toast(`${made.length} 本の支線（自動）を作りました。` + (n
-      ? `道から遠い場所（目安間隔の1.5倍超）が ${n} か所（対象の ${fmt(C.far * 100)}%）残っています。地図の色と札が理由です（急斜面・沢筋・つなげず〔遠回り・勾配で届かず・交差回避〕・ラインなし）`
-        + ($('lyGap').checked ? '' : '。いまは非表示です（「表示・凡例」の「道から遠い場所」で表示できます）')
-        + '。必要なら「支線」で手動で引いてください。'
-      : '道から遠い場所（目安間隔の1.5倍超）はありません。'));
+    // 残った所の見方は結果欄（「目安ライン」枠）に常に出すので、お知らせは短く
+    toast(`${made.length} 本の支線（自動）を配置しました。` + (n
+      ? `道から遠い場所 ${n} か所（対象の ${fmt(C.far * 100)}%）の見方は「目安ライン」枠の結果欄に出ています。`
+        + ($('lyGap').checked ? '' : '地図ではいまは非表示です（「表示・凡例」の「道から遠い場所」で表示できます）。')
+      : '対象エリア全体を、目安間隔で道から届く範囲に収めました。'));
   }
   /** 種類ごとにまとめて削除（「② 探索結果」の見出しの🗑、「支線（自動）」タブの「まとめて削除」） */
   function deleteKind(kind) {
@@ -1642,7 +1658,10 @@
       if (G.nearTotal >= 1) html += `<br><span class="near-text">沢に近い区間 計 ${fmt(G.nearTotal)} m</span><span class="muted">（橙の破線。渓流沿いの注意。支線（自動）は渓流沿いを通りにくくして探索します。現地で確かめてください）</span>`;
       if (autos.some((r) => r.gid !== G.stamp)) html += '<br><span class="warn-text">今ある支線（自動）は、前の目安ラインから作ったものです。「支線（自動）」タブの「作り直す」で入れ替わります。</span>';
       if (G.roadsSig !== roadsSig()) html += '<br><span class="warn-text">基線の道が変わりました。「引き直す」で反映されます。</span>';
-      if (S.cover) html += `<br>${coverText()}${S.cover.planned && S.cover.regions.length ? '<span class="muted">（道＋目安ラインで測った値）</span>' : ''}`;
+      if (S.cover) {
+        html += `<br>${coverText()}${S.cover.planned && S.cover.regions.length ? '<span class="muted">（道＋目安ラインで測った値）</span>' : ''}`;
+        if (!S.cover.planned) html += `<div class="auto-done">${autoDoneNote(S.cover)}</div>`;
+      }
     }
     if (S.meta && !T.length && !tooWide) html += `<br><span class="muted">対象エリアの指定がないため、<b>DEM全域（${fmtArea(S.meta.validArea)}）</b>を対象にしています。範囲を絞るときは「1 地形・エリア」で対象エリアを指定します。</span>`;
     $('guideInfo').innerHTML = html;

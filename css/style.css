@@ -416,6 +416,9 @@ button, select, input { font: inherit; color: inherit; }
 .ln-guide-near { background: repeating-linear-gradient(90deg, #e8590c 0 6px, transparent 6px 9px); height: 3px; }
 .lg-sub { padding-left: 22px; font-size: 11px; color: var(--ink-2); }
 .near-text { color: #c2410c; font-weight: 600; }
+.info-dot.inl { margin-left: 3px; }
+/* 支線（自動）を作った後の結果欄の一文（指針の条件を満たして配置した旨と、仕上げの案内） */
+.auto-done { margin-top: 5px; padding: 5px 8px; border-left: 3px solid var(--ok); background: var(--forest-3); border-radius: 0 6px 6px 0; color: var(--ink-2); line-height: 1.5; }
 .legend-col .lg-chk { gap: 5px; font-size: 11px; }
 /* 支線網の自動提案 */
 .guide-s { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.2em; align-items: center; gap: 8px; font-size: 12.5px; margin: 4px 0 8px; }
