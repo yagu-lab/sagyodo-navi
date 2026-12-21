@@ -563,7 +563,8 @@
   const DRAIN_COLOR = '#1971c2';
   const drainMemo = new WeakMap();
   const DRAIN_SOIL_KEY = 'sagyodo-navi.drainSoil';
-  const DRAIN_SHOW_KEY = 'sagyodo-navi.drainShow';   // 排水施設の表示／非表示（使う人の好み。次に開いたときの初期状態になる。「新規」でも消さない）
+  // 表示／非表示を覚えるチェック（使う人の好み。手で切り替えた状態が次に開いたときの初期状態になる。「新規」でも消さない）
+  const SHOW_KEYS = { lyDrain: 'sagyodo-navi.drainShow', lyGap: 'sagyodo-navi.gapShow' };
   const drainSoil = () => ($('selDrainSoil').value === 'soft' ? 'soft' : 'normal');
   function drainsOf(r) {
     const res = r && r.result;
@@ -1380,10 +1381,14 @@
     const C = S.cover;
     if (C && C.img && $('lyGap').checked) drawRaster(ctx, v, C.img, 1, false);
   }
-  /** 理由の札（路線・点の記号に隠れないよう最前面に）。地図の端・左上のズームボタン・右のパネルで切れないよう内側へ寄せる */
+  /**
+   * 理由の札（路線・点の記号に隠れないよう最前面に）。地図の端・左上のズームボタン・右のパネルで切れないよう内側へ寄せる。
+   * 支線（自動）を作る前（計画の値）は出さない：色塗りと結果欄の数値だけにする（Ver.1.22。目安ラインを引いただけの段階は
+   * 「ラインなし」の札ばかりが並んで見づらいため・ユーザー依頼）。札は、作った後に残った所（確定した値）にだけ立てる
+   */
   function drawGapLabels(ctx, v) {
     const C = S.cover;
-    if (!C || !C.img || !$('lyGap').checked) return;
+    if (!C || !C.img || C.planned || !$('lyGap').checked) return;
     ctx.globalAlpha = 1;
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1594,7 +1599,9 @@
     await refreshCover();
     const C = S.cover, n = C ? C.regions.length : 0;
     toast(`${made.length} 本の支線（自動）を作りました。` + (n
-      ? `道から遠い場所（目安間隔の1.5倍超）が ${n} か所（対象の ${fmt(C.far * 100)}%）残っています。地図の色と札が理由です（急斜面・沢筋・つなげず〔遠回り・勾配で届かず・交差回避〕・ラインなし）。必要なら「支線」で手動で引いてください。`
+      ? `道から遠い場所（目安間隔の1.5倍超）が ${n} か所（対象の ${fmt(C.far * 100)}%）残っています。地図の色と札が理由です（急斜面・沢筋・つなげず〔遠回り・勾配で届かず・交差回避〕・ラインなし）`
+        + ($('lyGap').checked ? '' : '。いまは非表示です（「表示・凡例」の「道から遠い場所」で表示できます）')
+        + '。必要なら「支線」で手動で引いてください。'
       : '道から遠い場所（目安間隔の1.5倍超）はありません。'));
   }
   /** 種類ごとにまとめて削除（「② 探索結果」の見出しの🗑、「支線（自動）」タブの「まとめて削除」） */
@@ -2693,16 +2700,16 @@
     ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyRoads', 'lyNetwork', 'lyAvoid', 'lyTarget', 'lyGuide', 'lyGap', 'lyGrade',
       'opDem', 'opShade', 'opSlope', 'opStream', 'opRoads', 'opNetwork'].forEach((id) => $(id).addEventListener('input', () => view.requestRender()));
     $('btnFocus').onclick = toggleFocus;
+    // 排水施設（推奨）・道から遠い場所の表示を覚える。手で切り替えたときだけ（「路網だけ表示」による一時的な切り替えは覚えない）
+    for (const [id, key] of Object.entries(SHOW_KEYS)) {
+      try { const d = localStorage.getItem(key); if (d) $(id).checked = d === '1'; } catch (e) { /* 保存不可 */ }
+      $(id).addEventListener('change', (e) => {
+        if (e.isTrusted && !S.focusSaved) try { localStorage.setItem(key, e.target.checked ? '1' : '0'); } catch (er) { /* 保存不可 */ }
+      });
+    }
     // 排水施設（推奨）：表示と土質（線形は変わらないので、確かめずにすぐ描き直す。土質はブラウザに保存）
-    try {
-      const v = localStorage.getItem(DRAIN_SOIL_KEY); if (v) $('selDrainSoil').value = v;
-      const d = localStorage.getItem(DRAIN_SHOW_KEY); if (d) $('lyDrain').checked = d === '1';
-    } catch (e) { /* 保存不可 */ }
-    $('lyDrain').addEventListener('change', (e) => {
-      // 手で切り替えたときだけ覚える（「路網だけ表示」による一時的な切り替えは覚えない）
-      if (e.isTrusted && !S.focusSaved) try { localStorage.setItem(DRAIN_SHOW_KEY, e.target.checked ? '1' : '0'); } catch (er) { /* 保存不可 */ }
-      renderRoutePanel(); view.requestRender();
-    });
+    try { const v = localStorage.getItem(DRAIN_SOIL_KEY); if (v) $('selDrainSoil').value = v; } catch (e) { /* 保存不可 */ }
+    $('lyDrain').addEventListener('change', () => { renderRoutePanel(); view.requestRender(); });
     $('selDrainSoil').onchange = (e) => {
       try { localStorage.setItem(DRAIN_SOIL_KEY, e.target.value); } catch (er) { /* 保存不可 */ }
       renderRoutePanel(); view.requestRender();
