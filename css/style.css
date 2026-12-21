@@ -29,9 +29,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
-body { display: flex; flex-direction: column; font-size: 14px; }
 /* 日本語は文節（意味の塊）で改行し、行末に1〜2文字だけ取り残される改行を避ける */
-body { word-break: auto-phrase; line-break: strict; text-wrap: pretty; }
+body { display: flex; flex-direction: column; font-size: 14px; word-break: auto-phrase; line-break: strict; text-wrap: pretty; }
 h1, h2, h3, .panel-title, .acc-title, .result-msg b { text-wrap: balance; }
 button, select, input { font: inherit; color: inherit; }
 
@@ -353,8 +352,6 @@ button, select, input { font: inherit; color: inherit; }
 .route-list .rsw { width: 14px; height: 5px; border-radius: 3px; flex: none; }
 .route-list .imeta .ng { color: var(--ng); font-weight: 700; }
 .route-list .imeta .wait { color: var(--muted); }
-.net-summary { font-size: 12px; background: #f3f6f4; border-radius: 6px; padding: 6px 9px; margin-bottom: 8px; color: var(--ink-2); line-height: 1.6; }
-.net-summary b { color: var(--forest); font-variant-numeric: tabular-nums; }
 
 /* 凡例の記号 */
 .sw { display: inline-block; width: 16px; height: 4px; border-radius: 2px; vertical-align: middle; flex: none; }
@@ -368,8 +365,8 @@ button, select, input { font: inherit; color: inherit; }
 .ln-branch { background: var(--c-branch); height: 4px; }
 .ln-auto { background: var(--c-auto); height: 4px; }
 .legend-kinds { grid-template-columns: auto auto auto !important; justify-content: space-between; margin-bottom: 6px; }
-.legend-kinds .chk { gap: 4px; }
-.legend-kinds .ln { flex: none; }
+.legend-kinds .chk { gap: 4px; white-space: nowrap; font-size: 11px; }
+.legend-kinds .ln { flex: none; width: 14px; }
 .legend-grade { border: 1px solid #e6ece8; border-radius: 7px; padding: 5px 7px; margin-bottom: 6px; background: #fbfcfb; }
 .legend-grade .legend-col { grid-template-columns: 1fr 1.2fr 1fr; margin-top: 3px; }
 .legend-grade .lg-chk { display: flex; align-items: center; flex-wrap: wrap; }
@@ -416,6 +413,9 @@ button, select, input { font: inherit; color: inherit; }
 .legend-col span { display: flex; align-items: center; gap: 5px; }
 .legend-col .wide { grid-column: 1 / -1; }
 .ln-guide { background: repeating-linear-gradient(90deg, #0b7285 0 6px, transparent 6px 9px); height: 3px; }
+.ln-guide-near { background: repeating-linear-gradient(90deg, #e8590c 0 6px, transparent 6px 9px); height: 3px; }
+.lg-sub { padding-left: 22px; font-size: 11px; color: var(--ink-2); }
+.near-text { color: #c2410c; font-weight: 600; }
 .legend-col .lg-chk { gap: 5px; font-size: 11px; }
 /* 支線網の自動提案 */
 .guide-s { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.2em; align-items: center; gap: 8px; font-size: 12.5px; margin: 4px 0 8px; }
@@ -503,12 +503,6 @@ button, select, input { font: inherit; color: inherit; }
 .eye-btn[aria-pressed=false] { background: #fff; color: #0b7285; }
 .eye-btn:disabled { opacity: .4; cursor: not-allowed; }
 .eye-ico { font-size: 12px; line-height: 1; }
-.seg-sm { border-color: #b9dde3; }
-.seg-sm .seg-opt + .seg-opt { border-left-color: #b9dde3; }
-.seg-sm .seg-opt > span { min-height: 32px; padding: 4px 2px; }
-.seg-sm .seg-opt b { font-size: 11px; font-weight: 700; }
-.seg-sm .seg-opt:hover > span { background: #e3f3f6; }
-.seg-sm .seg-opt input:checked + span { background: #0b7285; }
 .gb-desc { font-size: 11px; line-height: 1.6; color: var(--ink-2); margin: 7px 0 4px; }
 .gb-desc b { color: #0b5563; }
 .guide-box .guide-s { margin: 6px 0 2px; }
@@ -540,12 +534,10 @@ button, select, input { font: inherit; color: inherit; }
 .net-total { margin-top: 10px; color: var(--ink-2); }
 .net-total:empty { display: none; }
 .net-total b { color: var(--forest); font-variant-numeric: tabular-nums; }
-.result-actions { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.result-actions { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); justify-content: space-between; }
 .lg-note { font-size: 10.5px; color: var(--muted); }
-.seg-sm .seg-opt small { font-size: 9.5px; white-space: nowrap; }
-.seg-sm .seg-opt > span { min-height: 38px; }
 
-/* ③ 探索条件：方針のすぐ下の「すべての路線を再探索」 */
+/* 小窓（探索条件の変更・プロジェクトのDEM） */
 .dialog-sm { max-width: 460px; }
 .dialog-sm p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.6; }
 .dlg-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
@@ -555,9 +547,8 @@ button, select, input { font: inherit; color: inherit; }
 .exp-opt { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 13px; padding: 3px 0; cursor: pointer; }
 .exp-opt small { flex-basis: 100%; padding-left: 22px; color: var(--muted); font-size: 11.5px; }
 .exp-opt:has(input:disabled) { opacity: .45; cursor: default; }
-.result-actions { justify-content: space-between; }
 
-/* ---------- v0.8.0：上部の「元に戻す」「全リセット」 ---------- */
+/* ---------- 「② 探索結果」の種類ごとの見出しのボタン（👁・🗑） ---------- */
 .top-tools { display: flex; align-items: center; gap: 6px; margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(255,255,255,.18); }
 /* ファイル操作（新規・開く・保存）：つながった3つのボタン */
 .file-group { display: inline-flex; border: 1px solid rgba(255,255,255,.3); border-radius: 8px; background: rgba(255,255,255,.08); margin-right: 4px; }
@@ -597,10 +588,8 @@ button, select, input { font: inherit; color: inherit; }
 .rg-btn.del:hover { border-color: #f0c5d3; background: #fff1f5; }
 .rgroup.off .route-list { opacity: .5; }
 .rgroup.off .rg-name::after { content: '（非表示）'; font-weight: 500; color: var(--muted); }
-.legend-kinds .chk { white-space: nowrap; font-size: 11px; }
-.legend-kinds .ln { width: 14px; }
 .nowrap { white-space: nowrap; }
-/* 路網の空白（Ver.1.19）：理由ごとの色見本（凡例）と、結果欄の理由ごとの面積 */
+/* 道から遠い場所（Ver.1.19）：理由ごとの色見本（凡例）と、結果欄の理由ごとの面積 */
 .lg-gap { flex-wrap: wrap; row-gap: 2px; }
 .gap-keys { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; padding-left: 22px; font-size: 10.5px; color: var(--muted); }
 .gap-keys i, .gap-k { font-style: normal; white-space: nowrap; }

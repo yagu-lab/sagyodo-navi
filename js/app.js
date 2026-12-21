@@ -18,6 +18,7 @@
 
   const $ = (id) => document.getElementById(id);
   const E = window.SDEngine;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const fmt = (v, d = 0) => (v == null || v !== v ? '-' : Number(v).toLocaleString('ja-JP', { minimumFractionDigits: d, maximumFractionDigits: d }));
   const PARAM_KEY = 'sagyodo-navi.params.v1';
   const SNAP_PX = 14;      // スナップの吸着距離（画面ピクセル）
@@ -87,7 +88,7 @@
     roads: null,            // 既設路網（推定） {mask, w, h, res, x0, y0, count, length}
     contour: null,          // {minor: Path2D, major: Path2D, x0, y0}
     networks: [],           // 既設路網（読込） {id, name, lines:[{pts, name}], length}
-    cover: null,            // 路網の空白 {sig, far, thr, regions:[{x,y,ha,reason}], planned, img}
+    cover: null,            // 道から遠い場所 {sig, far, thr, regions:[{x,y,ha,reason}], planned, img}
     guides: null,           // 支線の目安ライン {spacing, lines:[{level, z, pts, length}], baseLines, total, areaHa, sig, roadsSig, stamp}
     areas: [],              // エリア {id, cat:'avoid'|'target', type:'polygon', rings, name} | {..., type:'brush', pts, r}
     routes: [],             // 路線 {id, kind:'main'|'branch'|'auto', name, color, parent, pts:{start, vias, goal}, result, partial, fail}
@@ -102,6 +103,8 @@
     closing: false,         // 多角形の描画中、カーソルが始点に重なっている（クリックで閉じる）
     hoverIdx: -1,
     busy: false,
+    paramsSet: null,        // 今の路線を探索した探索条件（JSON。条件の変更の確認・「元に戻す」・保存に使う）
+    focusSaved: null,       // 「路網だけ表示」を押す前の表示の状態（押していなければ null）
   };
   let nextId = 1;
 
@@ -158,6 +161,8 @@
   /* ------------------------------------------------------------------ *
    * 幾何ユーティリティ
    * ------------------------------------------------------------------ */
+  /** 折れ線の長さ */
+  const polyLen = (l) => l.reduce((t, p, i) => (i ? t + Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0), 0);
   /** 折れ線上の最近傍点 → {p, d} */
   function nearestOnLine(pts, x, y) {
     let best = null;
@@ -236,11 +241,7 @@
   }
   /** 1つのエリアの面積（ブラシは線の長さ×幅の概算） */
   function areaSize(a) {
-    if (a.type === 'brush') {
-      let L = 0;
-      for (let i = 1; i < a.pts.length; i++) L += Math.hypot(a.pts[i][0] - a.pts[i - 1][0], a.pts[i][1] - a.pts[i - 1][1]);
-      return L * 2 * a.r + Math.PI * a.r * a.r;
-    }
+    if (a.type === 'brush') return polyLen(a.pts) * 2 * a.r + Math.PI * a.r * a.r;
     let A = 0;
     for (const ring of a.rings) {
       let s = 0;
@@ -394,6 +395,8 @@
     ctx.restore();
     drawRaster(ctx, v, F, a, false);
   }
+  /** 角の丸い四角（roundRect のない古いブラウザでは四角） */
+  const roundRect = (ctx, x, y, w, h, r) => (ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h));
   function pathOf(ctx, v, pts, close) {
     ctx.beginPath();
     pts.forEach(([x, y], i) => { const [sx, sy] = v.toScreen(x, y); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
@@ -414,6 +417,7 @@
     drawGuides,
     drawRoutes,
     drawMarkers,
+    drawGapLabels,
     drawOverlay,
   );
 
@@ -489,7 +493,7 @@
     }
   }
 
-  const GUIDE_COLOR = '#0b7285';
+  const GUIDE_COLOR = '#0b7285', GUIDE_NEAR_COLOR = '#e8590c';
   /** 支線の目安ライン（青緑の破線）と、その基線＝幹線・支線・既設路網（青緑の半透明の帯） */
   function drawGuides(ctx, v) {
     const G = S.guides;
@@ -502,6 +506,9 @@
       ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 4.5; ctx.setLineDash([]); ctx.stroke();
       ctx.strokeStyle = GUIDE_COLOR; ctx.lineWidth = 2.2; ctx.setLineDash([9, 5]); ctx.stroke();
     }
+    // 沢接近の区間（渓流から 12m 以内を沢に沿って走る所。指針「渓流沿いからは離す」の注意）は橙で上書きする
+    ctx.strokeStyle = GUIDE_NEAR_COLOR; ctx.lineWidth = 3; ctx.setLineDash([9, 5]);
+    for (const l of G.lines) for (const seg of l.near || []) { pathOf(ctx, v, seg); ctx.stroke(); }
     ctx.setLineDash([]);
   }
 
@@ -605,7 +612,7 @@
       const off = isSel ? 16 : 12, bx = ex + (ex - jx) / L * off, by = ey + (ey - jy) / L * off;
       const w = isSel ? 24 : 19, h = isSel ? 15 : 12;
       ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(bx - w / 2, by - h / 2, w, h, h / 2) : ctx.rect(bx - w / 2, by - h / 2, w, h);
+      roundRect(ctx, bx - w / 2, by - h / 2, w, h, h / 2);
       ctx.fillStyle = SB_COLOR; ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = 3; ctx.fill(); ctx.shadowBlur = 0;
       ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
       ctx.font = `bold ${isSel ? 10 : 8.5}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -711,7 +718,7 @@
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     const tw = ctx.measureText(text).width, x0 = center ? x - (tw + 14) / 2 : x;
     ctx.fillStyle = bg;
-    ctx.beginPath(); ctx.roundRect(x0, y - 11, tw + 14, 22, 6); ctx.fill();
+    ctx.beginPath(); roundRect(ctx, x0, y - 11, tw + 14, 22, 6); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.fillText(text, x0 + 7, y);
   }
 
@@ -892,13 +899,14 @@
     $('scaleBar').querySelector('span').textContent = m >= 1000 ? `${m / 1000} km` : `${m} m`;
     placeCredit();   // 縮尺の幅が変わると、出典の置ける範囲も変わる
   }
+  /** 右の「表示・凡例」パネルが地図にかぶる幅（たたんでいれば 0） */
+  const layerPanelW = () => ($('layerPanel').classList.contains('collapsed') ? 0 : $('layerPanel').offsetWidth);
   /** サンプルの出典を、左右のパネルに挟まれた地図の中央に置く（狭いときは縮尺と重ならないよう右へずらす） */
   function placeCredit() {
     const c = $('mapCredit');
     if (c.hidden) return;
-    const lp = $('layerPanel'), right = lp.classList.contains('collapsed') ? 0 : lp.offsetWidth;
     const mapW = $('mapWrap').clientWidth, minL = 12 + $('scaleBar').offsetWidth + 8;
-    c.style.left = `${Math.max(minL, (mapW - right - c.offsetWidth) / 2)}px`;
+    c.style.left = `${Math.max(minL, (mapW - layerPanelW() - c.offsetWidth) / 2)}px`;
   }
 
   /* ------------------------------------------------------------------ *
@@ -979,10 +987,10 @@
   function fitDem() {
     const m = S.meta;
     if (!m) return;
-    const lp = $('layerPanel');
+    const lpw = layerPanelW();
     showCredit();
     // 下端の縮尺・出典（高さ＋余白）には地形がかからないようにする
-    view.fit(m.x0, m.y0, m.x1, m.y1, 30, lp.classList.contains('collapsed') ? 0 : lp.offsetWidth + 12, Math.max(0, $('mapFoot').offsetHeight + 12 - 30 + 8));
+    view.fit(m.x0, m.y0, m.x1, m.y1, 30, lpw ? lpw + 12 : 0, Math.max(0, $('mapFoot').offsetHeight + 12 - 30 + 8));
   }
   async function loadContours() {
     if (!S.meta) return;
@@ -1107,8 +1115,7 @@
       if (!lines.length) throw new Error(polys ? '線データが見つかりませんでした（面データは「回避エリア」「対象エリア」で読み込めます）。' : '線データが見つかりませんでした。');
       if (!overlapsDem(lines.map((l) => l.pts))) throw new Error('読み込んだ路網が' + NO_OVERLAP);
       adoptCrs(res);
-      let len = 0;
-      for (const l of lines) for (let i = 1; i < l.pts.length; i++) len += Math.hypot(l.pts[i][0] - l.pts[i - 1][0], l.pts[i][1] - l.pts[i - 1][1]);
+      const len = lines.reduce((t, l) => t + polyLen(l.pts), 0);
       remember('既設路網の読込');
       S.networks.push({ id: nextId++, lines, length: len, name: files.length === 1 ? files[0].name : `${files[0].name} ほか` });
       $('lyNetwork').checked = true;
@@ -1256,21 +1263,26 @@
     if (!confirm(`${CAT[cat].label}をすべて（${list.length} 件）削除しますか？`)) return;
     removeAreas(list.map((a) => a.id));
   }
-  function areasPayload(cat = 'avoid') {
-    return areasOf(cat).map((a) => (a.type === 'polygon' ? { type: 'polygon', rings: a.rings } : { type: 'brush', pts: a.pts, r: a.r }));
-  }
+  /** Worker に渡すエリアの形（id・名前などは渡さない） */
+  const areaMsg = (a) => (a.type === 'polygon' ? { type: 'polygon', rings: a.rings } : { type: 'brush', pts: a.pts, r: a.r });
+  const areasPayload = (cat = 'avoid') => areasOf(cat).map(areaMsg);
 
   /* ------------------------------------------------------------------ *
    * 支線網の自動提案（斜面長間隔の目安ライン → 支線（自動））
    * ------------------------------------------------------------------ */
   const targetSig = () => areasOf('target').map((a) => a.id).join(',');
+  /** 支線（自動）にする目安ラインの区切り：沢を渡る所で切り、長いものを等分したもの（engine の pieces。低い順）。
+   *  Ver.1.18 までに保存した目安ラインには pieces がないので、ラインをそのまま使う */
+  const guidePieces = (G) => G.lines.flatMap((l) => l.pieces || [l.pts]);
   /** 目安ラインの基線にする道：既設路網（読込）と、自分で引いた幹線・支線（支線（自動）は含めない＝作り直しで基線が動かないように） */
   const baseRoutes = () => S.routes.filter((r) => r.result && r.kind !== 'auto');
   const baseRoads = () => S.networks.flatMap((n) => n.lines.map((l) => l.pts)).concat(baseRoutes().map(lineOf));
   /** 基線の道が変わったかを見分ける署名（変わったら「引き直し」を促す） */
   const roadsSig = () => S.networks.map((n) => n.id).concat(baseRoutes().map((r) => `${r.id}:${Math.round(r.result.stats.length)}`)).join(',');
+  /** 今ある道の線すべて：既設路網（読込）と、探索済みの全路線（スイッチバックの踊り場を含む） */
+  const allRoadLines = () => S.networks.flatMap((n) => n.lines.map((l) => l.pts)).concat(S.routes.filter((r) => r.result).flatMap(routeLines));
   /** Worker に渡す対象エリア（指定がなければ DEM全域） */
-  const targetsMsg = () => effTargets().map((a) => (a.type === 'polygon' ? { type: 'polygon', rings: a.rings } : { type: 'brush', pts: a.pts, r: a.r }));
+  const targetsMsg = () => effTargets().map(areaMsg);
   async function computeGuides() {
     if (!S.meta || S.busy) return;
     if (demWide() && demWideHa() > DEM_WIDE_MAX_HA) { toast(demWideMsg(), true); return; }
@@ -1288,22 +1300,23 @@
     view.requestRender();
   }
 
-  /* ---------- 路網の空白と、その理由（Ver.1.19） ---------- */
+  /* ---------- 道から遠い場所と、その理由（Ver.1.19） ---------- */
   /**
-   * 空白＝対象エリアのうち、どの道からも斜面に沿って 間隔×0.75 より遠い所（engine の coverage）。
-   * 目安ラインどおりに道が入れば、どこも道から 間隔/2 以内になる。その 1.5 倍を超える所を集材しにくい空白として、
-   * 地形から理由を付けて地図に色分けで示す。支線（自動）がまだなければ「道＋目安ライン」で測る（計画の空白）。
+   * 道から遠い場所＝対象エリアのうち、どの道からも斜面に沿って 間隔×0.75（目安間隔の1.5倍＝間隔の半分の1.5倍）より
+   * 遠い所（engine の coverage）。目安ラインどおりに道が入れば、どこも道から 間隔/2 以内になるので、それを超える所を
+   * 集材しにくい所として、地形から理由を付けて地図に色分けで示す。支線（自動）がまだなければ「道＋目安ライン」で測る
+   * （計画の値）。
    */
   const GAP = {
     steep: { label: '急斜面', rgb: [214, 51, 108], desc: '傾斜35°以上が多く、道を通しにくい所' },
-    valley: { label: '沢筋', rgb: [25, 113, 194], desc: '沢・谷底に沿う所（沢をまたいだ集材や道の作設を避ける所）' },
+    valley: { label: '沢筋', rgb: [25, 113, 194], desc: '沢・谷底に沿う所（渓流沿いは道を避ける所）' },
     link: { label: 'つなげず', rgb: [230, 119, 0], desc: '目安ラインはあるが、交差や大きな遠回りなしでは支線（自動）をつなげなかった所' },
     noguide: { label: 'ラインなし', rgb: [112, 72, 232], desc: '目安ラインが引けなかった所（道の間が狭い・エリアの隅・短い斜面など）' },
   };
   let coverTimer = 0, coverSeq = 0;
   const coverSig = () => (S.guides && S.meta ? [S.guides.stamp, S.networks.map((n) => n.id).join(','),
     S.routes.filter((r) => r.result).map((r) => `${r.id}:${Math.round(r.result.stats.length)}`).join(',')].join('|') : '');
-  /** 路線・目安ラインが変わったら、少し待ってから空白を測り直す（続けて変わるときは最後の1回だけ） */
+  /** 路線・目安ラインが変わったら、少し待ってから測り直す（続けて変わるときは最後の1回だけ） */
   function scheduleCover() {
     const sig = coverSig();
     if (!sig) { if (S.cover) { S.cover = null; view.requestRender(); } return; }
@@ -1316,11 +1329,10 @@
     const sig = coverSig(), G = S.guides;
     if (!sig) { S.cover = null; return; }
     const autos = routesOf('auto').some((r) => r.result);
-    const roads = S.networks.flatMap((n) => n.lines.map((l) => l.pts)).concat(S.routes.filter((r) => r.result).flatMap(routeLines));
-    const guides = G.lines.map((l) => l.pts), seq = ++coverSeq;
+    const roads = allRoadLines(), guides = guidePieces(G), nearGuides = G.lines.flatMap((l) => l.near || []), seq = ++coverSeq;
     let c;
     try {
-      c = await call('coverage', { targets: targetsMsg(), lines: autos ? roads : roads.concat(guides), guides, spacing: G.spacing, params: readParams() });
+      c = await call('coverage', { targets: targetsMsg(), lines: autos ? roads : roads.concat(guides), guides, nearGuides, spacing: G.spacing, params: readParams() });
     } catch (e) { console.error(e); return; }
     if (seq !== coverSeq || sig !== coverSig()) return;   // 測っている間に変わった（新しい方が測り直す）
     let img = null;
@@ -1338,30 +1350,38 @@
     renderGuidePanel();
     view.requestRender();
   }
-  /** 空白の割合と理由ごとの面積の一文 */
+  /** 道から遠い場所の割合と、理由ごとの面積の一文 */
   function coverText() {
     const C = S.cover;
     if (!C) return '';
-    if (!C.regions.length) return `道から遠い空白（斜面に沿って ${fmt(C.thr)} m 超）：<b>なし</b>`;
+    const head = `道から遠い場所<span class="muted">（目安間隔の1.5倍＝斜面に沿って ${fmt(C.thr)} m 超）</span>`;
+    if (!C.regions.length) return `${head}：<b>なし</b>`;
     const ha = {};
     for (const g of C.regions) ha[g.reason] = (ha[g.reason] || 0) + g.ha;
     const parts = Object.keys(GAP).filter((k) => ha[k]).map((k) => `<span class="gap-k" style="--c:rgb(${GAP[k].rgb})" title="${GAP[k].desc}">${GAP[k].label} ${fmtArea(ha[k] * 10000)}</span>`);
-    return `道から遠い空白：対象の <b>${fmt(C.far * 100)}%</b>（${parts.join('・')}）`;
+    return `${head}：対象の <b>${fmt(C.far * 100)}%</b>（${parts.join('・')}）`;
   }
-  /** 空白を理由ごとの色で塗り、札（理由）を立てる */
+  /** 道から遠い場所を理由ごとの色で塗る（路線・目安ラインの下） */
   function drawGaps(ctx, v) {
     const C = S.cover;
+    if (C && C.img && $('lyGap').checked) drawRaster(ctx, v, C.img, 1, false);
+  }
+  /** 理由の札（路線・点の記号に隠れないよう最前面に）。地図の端・左上のズームボタン・右のパネルで切れないよう内側へ寄せる */
+  function drawGapLabels(ctx, v) {
+    const C = S.cover;
     if (!C || !C.img || !$('lyGap').checked) return;
-    drawRaster(ctx, v, C.img, 1, false);
     ctx.globalAlpha = 1;
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const right = v.w - layerPanelW(), left = $('mapWrap').querySelector('.map-tools').offsetWidth + 16;
     for (const g of C.regions) {
-      const k = GAP[g.reason], [sx, sy] = v.toScreen(g.x, g.y), t = `空白：${k.label}`, tw = ctx.measureText(t).width + 12;
-      if (sx < -tw || sy < -20 || sx > ctx.canvas.width + tw || sy > ctx.canvas.height + 20) continue;
+      const k = GAP[g.reason], t = `道から遠い場所：${k.label}`, tw = ctx.measureText(t).width + 12;
+      let [sx, sy] = v.toScreen(g.x, g.y);
+      if (sx < 0 || sy < 0 || sx > right || sy > v.h) continue;
+      sx = clamp(sx, left + tw / 2, right - tw / 2 - 4); sy = clamp(sy, 13, v.h - 13);
       ctx.fillStyle = 'rgba(255,255,255,.92)';
       ctx.strokeStyle = `rgb(${k.rgb})`; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.roundRect(sx - tw / 2, sy - 9, tw, 18, 9); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); roundRect(ctx, sx - tw / 2, sy - 9, tw, 18, 9); ctx.fill(); ctx.stroke();
       ctx.fillStyle = `rgb(${k.rgb.map((x) => Math.round(x * 0.75))})`;
       ctx.fillText(t, sx, sy + 0.5);
     }
@@ -1425,7 +1445,6 @@
     view.requestRender();
   }
   /* ---------- 支線（自動）の作成 ---------- */
-  const polyLen = (l) => l.reduce((t, p, i) => (i ? t + Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0), 0);
   /** 折れ線を約 step m おきの点にする */
   function densify(pts, step = 2) {
     const out = [pts[0]];
@@ -1441,11 +1460,7 @@
     let cur = [];
     const flush = () => { if (cur.length > 1 && polyLen(cur) >= minLen) runs.push(cur); cur = []; };
     // 外枠（tol だけ広げる）がラインに掛かる道だけを調べる（路線が多いときの計算を減らす）
-    const near = lines.map((l) => {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const [x, y] of l) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-      return { l, b: [x0 - tol, y0 - tol, x1 + tol, y1 + tol] };
-    });
+    const near = lines.map((l) => { const [x0, y0, x1, y1] = bboxOf([l]); return { l, b: [x0 - tol, y0 - tol, x1 + tol, y1 + tol] }; });
     for (const p of densify(pts)) {
       const hit = near.some(({ l, b }) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] && (nearestOnLine(l, p[0], p[1]) || { d: Infinity }).d < tol);
       if (hit) flush(); else cur.push(p);
@@ -1473,7 +1488,7 @@
    *     回廊から 0.4×間隔 より外れて走る長さが max(25m, 延長の15%) 以内）、目安ラインに沿う（ラインの 55% 以上が
    *     路線から 0.4×間隔 以内）ものを採用する。だめなら次の候補を試す。
    *  3. どの候補もだめなら、長いラインは半分に分けてそれぞれ試す（片側だけでも拾う）。
-   *  4. 最後に、どの道からも 0.4×間隔 より離れた目安ラインの部分（空白）を拾い、同じ手順で埋める（2回まで）。
+   *  4. 最後に、どの道からも 0.4×間隔 より離れた目安ラインの部分（拾い残し）を、同じ手順で埋める（2回まで）。
    *     ここでは、エリアの隅などにできる短めのライン（max(30m, 間隔) 以上）も対象にする。
    * 起点＝分岐点、終点＝ラインの遠い方の端。経由点は置かず、分岐点→近い端→遠い端の「回廊」に沿わせて探索する。
    */
@@ -1481,10 +1496,9 @@
     const G = S.guides;
     if (!G || !G.lines.length || S.busy) return;
     const sp = G.spacing, tol = 0.4 * sp, minLine = Math.max(40, sp * 1.5), minPiece = Math.max(30, sp);
-    // 支線にする単位は、目安ラインを沢を渡る所で切り、長いものを等分した区切り（engine の pieces。低い順）
-    const pieces = G.lines.flatMap((l) => l.pieces || [l.pts]).map((pts) => ({ pts, len: polyLen(pts) }));
+    const pieces = guidePieces(G).map((pts) => ({ pts, len: polyLen(pts) }));
     const lines = pieces.filter((l) => l.len >= minLine).map((l) => l.pts);
-    // 空白埋めでは、エリアの隅などにできる短めのライン（max(30m, 間隔) 以上）も対象にする
+    // 拾い残しの埋め直しでは、エリアの隅などにできる短めのライン（max(30m, 間隔) 以上）も対象にする
     const fillLines = pieces.filter((l) => l.len >= minPiece).map((l) => l.pts);
     if (!fillLines.length) { toast('支線（自動）にできる長さの目安ラインがありません。'); return; }
     // 今ある支線（自動）は消して作り直す（古い支線（自動）に重ねて作ると、路網が二重になるため）
@@ -1499,8 +1513,6 @@
     remember(old.length ? '支線（自動）の作り直し' : '支線（自動）の作成');
     if (old.length) removeRoutes([...oldIds]);
     const made = [];
-    const allLines = () => S.routes.filter((r) => r.result).flatMap(routeLines)
-      .concat(S.networks.flatMap((n) => n.lines.map((l) => l.pts)));
     /** 目安ラインの一部 pts を1本の支線（自動）にする。できたら true */
     const tryPiece = async (pts, K) => {
       const roads = S.networks.flatMap((n) => n.lines.map((l) => ({ pts: l.pts, ref: null })))
@@ -1538,12 +1550,12 @@
           queue.splice(i + 1, 0, { pts: d.slice(0, m + 1), depth: q.depth + 1 }, { pts: d.slice(m), depth: q.depth + 1 });
         }
       }
-      // 4. 空白を埋める：道で拾えていない目安ラインの部分から、近くの道（先に作った支線（自動）を含む）へつなぐ
+      // 4. 拾い残しを埋める：道で拾えていない目安ラインの部分から、近くの道（先に作った支線（自動）を含む）へつなぐ
       for (let pass = 0; pass < 2; pass++) {
-        const gaps = fillLines.flatMap((pts) => uncoveredRuns(pts, allLines(), tol, minPiece));
+        const gaps = fillLines.flatMap((pts) => uncoveredRuns(pts, allRoadLines(), tol, minPiece));
         let n = 0;
         for (let i = 0; i < gaps.length; i++) {
-          progress(`空白を埋めています… ${made.length} 本`, 0.8 + 0.1 * pass + 0.1 * i / gaps.length);
+          progress(`拾い残したラインをつないでいます… ${made.length} 本`, 0.8 + 0.1 * pass + 0.1 * i / gaps.length);
           if (await tryPiece(gaps[i], 3)) n++;
         }
         if (!n) break;
@@ -1556,8 +1568,8 @@
     await refreshCover();
     const C = S.cover, n = C ? C.regions.length : 0;
     toast(`${made.length} 本の支線（自動）を作りました。` + (n
-      ? `道から遠い空白が ${n} か所（対象の ${fmt(C.far * 100)}%）残っています。地図の色と札が理由です（急斜面・沢筋・つなげず・ラインなし）。必要なら「支線」で手動で引いてください。`
-      : '道から遠い空白はありません。'));
+      ? `道から遠い場所（目安間隔の1.5倍超）が ${n} か所（対象の ${fmt(C.far * 100)}%）残っています。地図の色と札が理由です（急斜面・沢筋・つなげず・ラインなし）。必要なら「支線」で手動で引いてください。`
+      : '道から遠い場所（目安間隔の1.5倍超）はありません。'));
   }
   /** 種類ごとにまとめて削除（「② 探索結果」の見出しの🗑、「支線（自動）」タブの「まとめて削除」） */
   function deleteKind(kind) {
@@ -1585,7 +1597,7 @@
     const autos = routesOf('auto');
     $('btnGuideRoutes').disabled = !G || !G.lines.length || S.busy;
     $('btnGuideRoutes').querySelector('.bt').textContent = autos.length ? '作り直す' : '自動で作成';
-    $('btnGuideRoutesClear').disabled = !routesOf('auto').length || S.busy;
+    $('btnGuideRoutesClear').disabled = !autos.length || S.busy;
     let html;
     if (!S.meta) html = '<span class="muted">先に DEMデータを読み込んでください。</span>';
     else if (tooWide) html = `<span class="warn-text">${demWideMsg()}</span>`;
@@ -1594,6 +1606,7 @@
     else {
       const A = G.areaHa, cur = lengthInTargets(baseRoutes());   // 支線（自動）は目安ラインと入れ替わるものなので足さない（二重計上を防ぐ）
       html = `<b>${fmt(G.lines.length)}</b> 本・計 <b>${fmt(G.total)} m</b>　整備後の路網密度 約 <b>${fmt((cur + G.total) / A)} m/ha</b>`;
+      if (G.nearTotal >= 1) html += `<br><span class="near-text">沢に近い区間 計 ${fmt(G.nearTotal)} m</span><span class="muted">（橙の破線。渓流沿いの注意。支線（自動）は渓流沿いを通りにくくして探索します。現地で確かめてください）</span>`;
       if (autos.some((r) => r.gid !== G.stamp)) html += '<br><span class="warn-text">今ある支線（自動）は、前の目安ラインから作ったものです。「支線（自動）」タブの「作り直す」で入れ替わります。</span>';
       if (G.roadsSig !== roadsSig()) html += '<br><span class="warn-text">基線の道が変わりました。「引き直す」で反映されます。</span>';
       if (S.cover) html += `<br>${coverText()}${S.cover.planned && S.cover.regions.length ? '<span class="muted">（道＋目安ラインで測った値）</span>' : ''}`;
@@ -1859,7 +1872,6 @@
     }).join('');
     $('routeGroups').innerHTML = groups || '<p class="muted small empty-list">まだ路線はありません。「① 探索」で起点・終点を置くと、ここに一覧が並びます。</p>';
     $('networkTotal').innerHTML = networkSummary();
-    scheduleCover();
     $('btnDeselect').disabled = !sel;
     $('btnClear').disabled = !S.routes.length || S.busy;
     $('btnExport').disabled = !S.routes.some((r) => r.result) || S.busy;
@@ -2017,12 +2029,7 @@
     if (n < 2) return;
     const clear = (p) => lines.every((l) => { const m = nearestOnLine(l, p[0], p[1]); return !m || m.d >= CLEAR; });
     // 終点＝G の末尾側。2m ずつ内側へ（ライン長の 40% まで）
-    const dense = [];
-    for (let i = 0; i + 1 < n; i++) {
-      const [ax, ay] = G[i], [bx, by] = G[i + 1], k = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
-      for (let s = 0; s < k; s++) dense.push([ax + (bx - ax) * s / k, ay + (by - ay) * s / k]);
-    }
-    dense.push(G[n - 1]);
+    const dense = densify(G, 2);
     const lim = Math.floor(dense.length * 0.4);
     if (!clear(r.pts.goal)) { for (let j = dense.length - 1; j >= dense.length - 1 - lim; j--) if (clear(dense[j])) { r.pts.goal = dense[j].slice(); break; } }
   }
@@ -2060,32 +2067,49 @@
   const routePoints = (r) => [r.pts.start, r.pts.goal].filter(Boolean);
   /** 路線の道（本線＋スイッチバックの踊り場）の折れ線 */
   const routeLines = (r) => [r.result.line].concat((r.result.switchbacks || []).map((b) => [b.at, b.end]));
+  /** 線分 pq と rs の交点（交わらなければ null） */
+  function segCross([px, py], [qx, qy], [rx, ry], [sx, sy]) {
+    const d = (qx - px) * (sy - ry) - (qy - py) * (sx - rx);
+    if (!d) return null;
+    const t = ((rx - px) * (sy - ry) - (ry - py) * (sx - rx)) / d, u = ((rx - px) * (qy - py) - (ry - py) * (qx - px)) / d;
+    return t < 0 || t > 1 || u < 0 || u > 1 ? null : [px + t * (qx - px), py + t * (qy - py)];
+  }
+  /** 折れ線 L の j 番目の線分が掛かる 20m 升目の鍵（交差を調べる相手を升目で絞る） */
+  const CROSS_CELL = 20;
+  function segCells(L, j) {
+    const C = CROSS_CELL, ks = [];
+    const x0 = Math.floor(Math.min(L[j][0], L[j + 1][0]) / C), x1 = Math.floor(Math.max(L[j][0], L[j + 1][0]) / C);
+    const y0 = Math.floor(Math.min(L[j][1], L[j + 1][1]) / C), y1 = Math.floor(Math.max(L[j][1], L[j + 1][1]) / C);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) ks.push(`${x},${y}`);
+    return ks;
+  }
+  /** 折れ線 L の線分を升目に登録した索引（鍵 → 線分の番号の一覧） */
+  function segIndex(L) {
+    const cell = new Map();
+    for (let j = 0; j + 1 < L.length; j++) for (const k of segCells(L, j)) (cell.get(k) || cell.set(k, []).get(k)).push(j);
+    return cell;
+  }
+  /** 折れ線の一覧の外枠 [x0, y0, x1, y1] */
+  function bboxOf(lines) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const l of lines) for (const [x, y] of l) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return [x0, y0, x1, y1];
+  }
+  /** 外枠どうしが離れているか */
+  const boxesApart = (a, b) => a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3];
   /** 折れ線 a と b の交点のうち、keep（接続点）から JUNCTION_R より離れたもの */
   function crossingPoints(a, b, keep) {
     const out = [];
-    if (!a || !b) return out;
-    const bb = (l) => l.reduce((m, [x, y]) => [Math.min(m[0], x), Math.min(m[1], y), Math.max(m[2], x), Math.max(m[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
-    const A1 = bb(a), B1 = bb(b);
-    if (A1[0] > B1[2] || B1[0] > A1[2] || A1[1] > B1[3] || B1[1] > A1[3]) return out;
-    const C = 20, cell = new Map(), key = (x, y) => `${Math.floor(x / C)},${Math.floor(y / C)}`;
-    for (let j = 0; j + 1 < b.length; j++) {
-      const x0 = Math.floor(Math.min(b[j][0], b[j + 1][0]) / C), x1 = Math.floor(Math.max(b[j][0], b[j + 1][0]) / C);
-      const y0 = Math.floor(Math.min(b[j][1], b[j + 1][1]) / C), y1 = Math.floor(Math.max(b[j][1], b[j + 1][1]) / C);
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = `${x},${y}`; (cell.get(k) || cell.set(k, []).get(k)).push(j); }
-    }
+    if (!a || !b || boxesApart(bboxOf([a]), bboxOf([b]))) return out;
+    const cell = segIndex(b);
     for (let i = 0; i + 1 < a.length; i++) {
-      const [px, py] = a[i], [qx, qy] = a[i + 1], seen = new Set();
-      for (const k of [key(px, py), key(qx, qy), key((px + qx) / 2, (py + qy) / 2)]) {
+      const seen = new Set();
+      for (const k of segCells(a, i)) {
         for (const j of cell.get(k) || []) {
           if (seen.has(j)) continue;
           seen.add(j);
-          const [rx, ry] = b[j], [sx, sy] = b[j + 1];
-          const d = (qx - px) * (sy - ry) - (qy - py) * (sx - rx);
-          if (!d) continue;
-          const t = ((rx - px) * (sy - ry) - (ry - py) * (sx - rx)) / d, u = ((rx - px) * (qy - py) - (ry - py) * (qx - px)) / d;
-          if (t < 0 || t > 1 || u < 0 || u > 1) continue;
-          const x = px + t * (qx - px), y = py + t * (qy - py);
-          if (!keep.some((p) => Math.hypot(p[0] - x, p[1] - y) < JUNCTION_R)) out.push([x, y]);
+          const x = segCross(a[i], a[i + 1], b[j], b[j + 1]);
+          if (x && !keep.some((p) => Math.hypot(p[0] - x[0], p[1] - x[1]) < JUNCTION_R)) out.push(x);
         }
       }
     }
@@ -2102,25 +2126,15 @@
    * 線分を 20m の升目に一度だけ登録し、各線分は同じ升目にある 2つ以上先の線分とだけ調べる（路線の点の数に比例する時間で済む）。
    */
   function selfCrossings(r) {
-    const L = r.result.line, out = [], C = 20, cell = new Map();
-    const cellsOf = (j) => {
-      const ks = [], x0 = Math.floor(Math.min(L[j][0], L[j + 1][0]) / C), x1 = Math.floor(Math.max(L[j][0], L[j + 1][0]) / C);
-      const y0 = Math.floor(Math.min(L[j][1], L[j + 1][1]) / C), y1 = Math.floor(Math.max(L[j][1], L[j + 1][1]) / C);
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) ks.push(`${x},${y}`);
-      return ks;
-    };
-    for (let j = 0; j + 1 < L.length; j++) for (const k of cellsOf(j)) (cell.get(k) || cell.set(k, []).get(k)).push(j);
+    const L = r.result.line, out = [], cell = segIndex(L);
     for (let i = 0; i + 1 < L.length; i++) {
-      const [px, py] = L[i], [qx, qy] = L[i + 1], seen = new Set();
-      for (const k of cellsOf(i)) {
+      const seen = new Set();
+      for (const k of segCells(L, i)) {
         for (const j of cell.get(k)) {
           if (j < i + 2 || seen.has(j)) continue;
           seen.add(j);
-          const [rx, ry] = L[j], [sx, sy] = L[j + 1];
-          const d = (qx - px) * (sy - ry) - (qy - py) * (sx - rx);
-          if (!d) continue;
-          const t = ((rx - px) * (sy - ry) - (ry - py) * (sx - rx)) / d, u = ((rx - px) * (qy - py) - (ry - py) * (qx - px)) / d;
-          if (t >= 0 && t <= 1 && u >= 0 && u <= 1) out.push([px + t * (qx - px), py + t * (qy - py)]);
+          const x = segCross(L[i], L[i + 1], L[j], L[j + 1]);
+          if (x) out.push(x);
         }
       }
     }
@@ -2128,13 +2142,9 @@
   }
   /** 路線 r がほかの路線（探索待ちを除く）や自分自身と交差するか */
   function crossesOthers(r) {
-    if (crossInfo(r).self) return true;
-    const a = crossInfo(r).box;
-    return S.routes.some((o) => {
-      if (o === r || !o.result || routeQueue.has(o.id)) return false;
-      const b = crossInfo(o).box;
-      return !(a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3]) && routeCrossings(r, o).length > 0;
-    });
+    const A = crossInfo(r);
+    if (A.self) return true;
+    return S.routes.some((o) => o !== r && o.result && !routeQueue.has(o.id) && !boxesApart(A.box, crossInfo(o).box) && routeCrossings(r, o).length > 0);
   }
   /**
    * 計画路線どうし（と自分自身）の交差箇所の数。
@@ -2145,9 +2155,7 @@
   function crossInfo(r) {
     let m = crossMemo.get(r.result);
     if (!m) {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const l of routeLines(r)) for (const [x, y] of l) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-      m = { self: selfCrossings(r).length, box: [x0, y0, x1, y1], pair: new WeakMap() };
+      m = { self: selfCrossings(r).length, box: bboxOf(routeLines(r)), pair: new WeakMap() };
       crossMemo.set(r.result, m);
     }
     return m;
@@ -2159,8 +2167,7 @@
       const A = crossInfo(ok[i]);
       n += A.self;
       for (let j = i + 1; j < ok.length; j++) {
-        const B = crossInfo(ok[j]), a = A.box, b = B.box;
-        if (a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3]) continue;
+        if (boxesApart(A.box, crossInfo(ok[j]).box)) continue;
         let c = A.pair.get(ok[j].result);
         if (c === undefined) {
           // 接続点（起点・終点）は路線の点なので、点を動かすと result も新しくなり、覚えた数は使われない
@@ -2248,7 +2255,6 @@
     }
     return F;
   }
-  const xmlEsc = (v) => String(v).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
   /** fmt: 'geojson-plane' | 'geojson-wgs' | 'kml' | 'gpx' */
   function buildExport(fmtKey, routes, opt) {
     const F = exportFeatures(routes, opt);
@@ -2277,20 +2283,20 @@
     if (fmtKey === 'kml') {
       const co = (c) => { const [lon, lat] = ll(c); return `${lon.toFixed(8)},${lat.toFixed(8)}${c.length > 2 && c[2] === c[2] ? ',' + c[2].toFixed(2) : ''}`; };
       const kmlColor = (hex, a = 'ff') => { const h = hex.replace('#', ''); return a + h.slice(4, 6) + h.slice(2, 4) + h.slice(0, 2); };
-      const ext = (props) => `<ExtendedData>${Object.entries(props).map(([k, v]) => `<Data name="${xmlEsc(k)}">${PROP_LABEL[k] ? `<displayName>${xmlEsc(PROP_LABEL[k])}</displayName>` : ''}<value>${xmlEsc(v)}</value></Data>`).join('')}</ExtendedData>`;
+      const ext = (props) => `<ExtendedData>${Object.entries(props).map(([k, v]) => `<Data name="${escapeHtml(k)}">${PROP_LABEL[k] ? `<displayName>${escapeHtml(PROP_LABEL[k])}</displayName>` : ''}<value>${escapeHtml(v)}</value></Data>`).join('')}</ExtendedData>`;
       const styles = KINDS.map((k) => `<Style id="k-${k}"><LineStyle><color>${kmlColor(KIND[k].color)}</color><width>${k === 'main' ? 4 : 3}</width></LineStyle></Style>`).join('') +
         `<Style id="sb"><LineStyle><color>${kmlColor(SB_COLOR)}</color><width>5</width></LineStyle></Style>` +
         `<Style id="drain"><IconStyle><color>${kmlColor(DRAIN_COLOR)}</color><scale>0.7</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle></Style>`;
-      const folder = (name, list) => (list.length ? `<Folder><name>${xmlEsc(name)}</name>${list.join('')}</Folder>` : '');
+      const folder = (name, list) => (list.length ? `<Folder><name>${escapeHtml(name)}</name>${list.join('')}</Folder>` : '');
       const pm = (f) => {
         const geom = f.kind === 'drain' ? `<Point><coordinates>${co(f.coords[0])}</coordinates></Point>`
           : `<LineString><tessellate>1</tessellate><coordinates>${f.coords.map(co).join(' ')}</coordinates></LineString>`;
         const st = f.kind === 'route' ? `k-${f.r.kind}` : f.kind;
         const desc = f.kind === 'drain' ? `${f.props.reason}（${f.props.route}・起点から ${f.props.dist} m）` : f.kind === 'sb' ? `${f.props.note}・長さ ${f.props.landingLength} m` : DISCLAIMER;
-        return `<Placemark><name>${xmlEsc(f.name)}</name><description>${xmlEsc(desc)}</description><styleUrl>#${st}</styleUrl>${ext(f.props)}${geom}</Placemark>`;
+        return `<Placemark><name>${escapeHtml(f.name)}</name><description>${escapeHtml(desc)}</description><styleUrl>#${st}</styleUrl>${ext(f.props)}${geom}</Placemark>`;
       };
       const text = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>作業道NAVI 路線案</name>` +
-        `<description>${xmlEsc(`${meta}。${DISCLAIMER}`)}</description>${styles}` +
+        `<description>${escapeHtml(`${meta}。${DISCLAIMER}`)}</description>${styles}` +
         folder('路線', F.filter((f) => f.kind === 'route').map(pm)) + folder('スイッチバック（踊り場）', F.filter((f) => f.kind === 'sb').map(pm)) +
         folder('排水施設（推奨位置）', F.filter((f) => f.kind === 'drain').map(pm)) + '</Document></kml>\n';
       return { text, ext: 'kml', mime: 'application/vnd.google-earth.kml+xml' };
@@ -2300,17 +2306,22 @@
     const wpts = F.filter((f) => f.kind !== 'route').map((f) => {
       const c = f.coords[0];   // スイッチバックは分岐点、排水施設はその位置
       const desc = f.kind === 'drain' ? `${f.props.reason}（${f.props.route}・起点から ${f.props.dist} m）` : `${f.props.route} スイッチバック（踊り場 ${f.props.landingLength} m）`;
-      return `<wpt ${lat(c)}><name>${xmlEsc(f.name)}</name><desc>${xmlEsc(desc)}</desc><type>${f.kind === 'drain' ? 'drain' : 'switchback'}</type></wpt>`;
+      return `<wpt ${lat(c)}><name>${escapeHtml(f.name)}</name><desc>${escapeHtml(desc)}</desc><type>${f.kind === 'drain' ? 'drain' : 'switchback'}</type></wpt>`;
     }).join('\n');
     const trks = F.filter((f) => f.kind === 'route').map((f) => {
       const pr = f.props;
       const desc = `${pr.kindLabel}・延長 ${pr.length} m・平均縦断勾配 ${pr.avgGrade}°・最大 ${pr.maxGrade}°・スイッチバック ${pr.sbCount} 箇所（踊り場 ${pr.sbSpurLength} m）・横断溝 ${pr.drainCross}・洗い越し ${pr.drainFord}（推奨）。${DISCLAIMER}`;
       const pts = f.coords.map((c) => `<trkpt ${lat(c)}>${c[2] === c[2] ? `<ele>${c[2].toFixed(2)}</ele>` : ''}</trkpt>`).join('');
-      return `<trk><name>${xmlEsc(f.name)}</name><desc>${xmlEsc(desc)}</desc><type>${xmlEsc(pr.kindLabel)}</type><trkseg>${pts}</trkseg></trk>`;
+      return `<trk><name>${escapeHtml(f.name)}</name><desc>${escapeHtml(desc)}</desc><type>${escapeHtml(pr.kindLabel)}</type><trkseg>${pts}</trkseg></trk>`;
     }).join('\n');
     const text = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="作業道NAVI" xmlns="http://www.topografix.com/GPX/1/1">` +
-      `<metadata><name>作業道NAVI 路線案</name><desc>${xmlEsc(`${meta}。${DISCLAIMER}`)}</desc></metadata>\n${wpts}\n${trks}\n</gpx>\n`;
+      `<metadata><name>作業道NAVI 路線案</name><desc>${escapeHtml(`${meta}。${DISCLAIMER}`)}</desc></metadata>\n${wpts}\n${trks}\n</gpx>\n`;
     return { text, ext: 'gpx', mime: 'application/gpx+xml' };
+  }
+  /** ファイル名に付ける日時（年月日_時分） */
+  function timeStamp() {
+    const d = new Date(), pad = (v) => String(v).padStart(2, '0');
+    return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
   }
   function download(text, name, mime) {
     const url = URL.createObjectURL(new Blob([text], { type: mime }));
@@ -2341,11 +2352,9 @@
     const routes = exportRoutes(scope);
     if (!routes.length) return;
     const out = buildExport(fmtKey, routes, { sb: $('expSb').checked, drain: $('expDrain').checked });
-    const d = new Date(), pad = (v) => String(v).padStart(2, '0');
-    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
     const tag = scope === 'sel' ? routes[0].name.replace(/[\\/:*?"<>|（）() ]/g, '') : 'routes';
     const suffix = fmtKey === 'geojson-plane' ? `_EPSG${S.epsg || 'unknown'}` : fmtKey === 'geojson-wgs' ? '_WGS84' : '';
-    download(out.text, `sagyodo-navi_${tag}${suffix}_${stamp}.${out.ext}`, out.mime);
+    download(out.text, `sagyodo-navi_${tag}${suffix}_${timeStamp()}.${out.ext}`, out.mime);
     toast(`${routes.length} 路線を ${out.ext.toUpperCase()} で出力しました。${DISCLAIMER}。`);
   }
 
@@ -2391,10 +2400,8 @@
     };
   }
   function projFileName() {
-    const d = new Date(), pad = (v) => String(v).padStart(2, '0');
-    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
     const stem = S.meta.sample ? 'サンプル' : String(S.meta.name || 'dem').replace(/\.[^.]*$/, '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
-    return `${stem}_作業道NAVI_${stamp}.json`;
+    return `${stem}_作業道NAVI_${timeStamp()}.json`;
   }
   async function saveProject() {
     if (!S.meta) { toast('DEMデータを読み込んでから保存してください。', true); return; }
@@ -2466,9 +2473,7 @@
     if (P.params) { writeParams(Object.assign(readParams(), P.params)); saveParams(); }
     S.paramsSet = JSON.stringify(readParams());
     if (P.display && P.display.drainSoil) $('selDrainSoil').value = P.display.drainSoil === 'soft' ? 'soft' : 'normal';
-    if (P.guideUi) {
-      if (P.guideUi.spacing) { $('guideS').value = P.guideUi.spacing; $('guideSVal').textContent = `${$('guideS').value} m`; }
-    }
+    if (P.guideUi && P.guideUi.spacing) { $('guideS').value = P.guideUi.spacing; $('guideSVal').textContent = `${$('guideS').value} m`; }
     resetRoutes();
     S.networks = Array.isArray(P.networks) ? P.networks : [];
     S.areas = Array.isArray(P.areas) ? P.areas : [];
