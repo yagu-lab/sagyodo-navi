@@ -1489,11 +1489,13 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * 支線網の自動提案：斜面長間隔の目安ライン（フェーズ3。Ver.1.19 で作り方を全面的に見直し）
+   * 支線網の自動提案：斜面長間隔の目安ライン（フェーズ3。Ver.1.19 で作り方を全面的に見直し、Ver.1.21 で等高線に沿わせた）
    * ------------------------------------------------------------------ */
   const GUIDE_LAM = 0.7;    // 等高線方向に進むときのコストの倍率（斜面に沿った距離が等高線に沿って帯状に広がる）
   const GUIDE_PIECE = 5;    // 支線（自動）にする目安ラインの1区切りの長さの上限（×間隔）
   const GUIDE_TOL = 0.25;  // 登る（下る）向きだけの道のりで、通ってきた最も高い（低い）所から許す逆向きの高さ（m。微地形の凸凹）
+  const GUIDE_SNAP = 0.25;  // 目安ラインを等勾配へ寄せるときに動かせる距離の上限（×間隔）
+  const GUIDE_SMOOTH = 25;  // 寄せる先の高さを決めるときに均す道のり（m。前後それぞれ）
   /** 半径 R セルの正方形の中の最大値（sign=-1 で最小値）。分離型（横→縦） */
   function runMax(src, w, h, R, sign) {
     const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
@@ -1519,8 +1521,9 @@
    *  dir=+1：登る向きだけ（道のりの最も高い所から GUIDE_TOL より下らない）、dir=-1：下る向きだけ、dir=0：向きを問わない
    *  1歩のコスト：最大傾斜方向の成分は斜面長、等高線方向の成分は lam 倍（lam=1 なら地表に沿った距離そのもの）
    *  block[q] のセルには入らない（渓流など）
+   *  org を渡すと、各セルへ「たどってきた種の org の値」を写す（目安ラインの、境の高さ）
    */
-  function slopeDist(W, out, seeds, dir, lam, block) {
+  function slopeDist(W, out, seeds, dir, lam, block, org) {
     const { w, h, res, z, gx, gy } = W, N = w * h;
     const done = new Uint8Array(N), peak = dir ? new Float32Array(N) : null;
     const heap = new Heap(1 << 16);
@@ -1548,6 +1551,7 @@
         const nd = d1 + cost;
         if (nd < out[q2]) {
           out[q2] = nd;
+          if (org) org[q2] = org[q];
           if (peak) peak[q2] = dir > 0 ? Math.max(peak[q], z2) : Math.min(peak[q], z2);
           heap.push(nd, q2);
         }
@@ -1555,22 +1559,96 @@
     }
   }
 
+  /** 窓 W の地盤高（双一次補間。範囲外は NaN） */
+  function windowZ(W, x, y) {
+    const { w, h, res, z } = W, fc = (x - W.ox) / res, fr = (W.oy - y) / res, c0 = Math.floor(fc), r0 = Math.floor(fr);
+    if (c0 < 0 || r0 < 0 || c0 + 1 >= w || r0 + 1 >= h) return NaN;
+    const tx = fc - c0, ty = fr - r0, q = r0 * w + c0;
+    return (z[q] * (1 - tx) + z[q + 1] * tx) * (1 - ty) + (z[q + w] * (1 - tx) + z[q + w + 1] * tx) * ty;
+  }
+  /**
+   * 目安ラインのうち、20m あたりの勾配が tg（上限勾配の tan）を超える長さ（m）。道にできない急なラインの物差し
+   * （Ver.1.21。テストで確かめる値。ラインを 20m ずつに区切り、両端の高さの差で測る。10m 未満の端は数えない）
+   */
+  function steepLength(W, lines, tg) {
+    let L = 0;
+    for (const pts of lines) {
+      const P = densifyPts(pts, 2);
+      for (let i = 0, j = 0, s = 0; i < P.length - 1; i = j, s = 0) {
+        for (j = i; j < P.length - 1 && s < 20; j++) s += Math.hypot(P[j + 1][0] - P[j][0], P[j + 1][1] - P[j][1]);
+        const dz = Math.abs(windowZ(W, P[j][0], P[j][1]) - windowZ(W, P[i][0], P[i][1]));
+        if (s >= 10 && dz > tg * s) L += s;
+      }
+    }
+    return L;
+  }
+  /**
+   * 目安ラインを等勾配へ寄せる（guideLines の最後の仕上げ）。ラインに沿った地盤の高さを前後 GUIDE_SMOOTH m で均し、
+   * 隣の点との勾配が tg（標準勾配の tan）以内になるよう前後から抑えた高さを「寄せる先」とし、各点を最大傾斜の向きに
+   * 動かす（3回。元の位置から maxShift m まで）。小さな尾根・谷を横切って上り下りする凸凹がなくなり、ラインが
+   * 等高線に沿う（道にできる勾配になる）。sgx・sgy は均した地形の勾配（東・北向き）
+   * @returns 約 2m おきの点列
+   */
+  function snapToGrade(W, sgx, sgy, pts, tg, maxShift) {
+    const { w, h, res } = W, zAt = (x, y) => windowZ(W, x, y);
+    const P0 = densifyPts(pts, 2), n = P0.length, Pn = P0.map((p) => p.slice()), zs = new Float64Array(n), s = new Float64Array(n), zt = new Float64Array(n);
+    for (let it = 0; it < 3; it++) {
+      for (let i = 0; i < n; i++) {
+        zs[i] = zAt(Pn[i][0], Pn[i][1]);
+        if (i) s[i] = s[i - 1] + Math.hypot(Pn[i][0] - Pn[i - 1][0], Pn[i][1] - Pn[i - 1][1]);
+      }
+      // 前後 GUIDE_SMOOTH m の平均（尺取り）
+      for (let i = 0, j0 = 0, j1 = 0, sum = 0, m = 0; i < n; i++) {
+        while (j1 < n && s[j1] - s[i] <= GUIDE_SMOOTH) { if (zs[j1] === zs[j1]) { sum += zs[j1]; m++; } j1++; }
+        while (s[i] - s[j0] > GUIDE_SMOOTH) { if (zs[j0] === zs[j0]) { sum -= zs[j0]; m--; } j0++; }
+        zt[i] = m ? sum / m : zs[i];
+      }
+      for (let i = 1; i < n; i++) { const d = tg * (s[i] - s[i - 1]); zt[i] = clamp(zt[i], zt[i - 1] - d, zt[i - 1] + d); }
+      for (let i = n - 2; i >= 0; i--) { const d = tg * (s[i + 1] - s[i]); zt[i] = clamp(zt[i], zt[i + 1] - d, zt[i + 1] + d); }
+      for (let i = 0; i < n; i++) {
+        if (zs[i] !== zs[i] || zt[i] !== zt[i]) continue;
+        const c = Math.round((Pn[i][0] - W.ox) / res), r = Math.round((W.oy - Pn[i][1]) / res);
+        if (c < 0 || r < 0 || c >= w || r >= h) continue;
+        const gx = sgx[r * w + c], gy = sgy[r * w + c], G2 = gx * gx + gy * gy;
+        if (G2 < 0.0025) continue;   // ほぼ平ら（勾配 0.05 未満）は動かさない
+        const sh = (zt[i] - zs[i]) / G2;   // 最大傾斜の向き (gx, gy)/G に (zt−zs)/G だけ
+        let dx = Pn[i][0] + sh * gx - P0[i][0], dy = Pn[i][1] + sh * gy - P0[i][1];
+        const dd = Math.hypot(dx, dy);
+        if (dd > maxShift) { dx *= maxShift / dd; dy *= maxShift / dd; }
+        Pn[i][0] = P0[i][0] + dx; Pn[i][1] = P0[i][1] + dy;
+      }
+    }
+    return Pn;
+  }
+
   /**
    * 対象エリア内に「斜面長」で spacing 以下の間隔の、等高線に沿った目安ラインを引く。基線は道（既設路網・幹線・支線）。
    * 各セルについて、下の境からの斜面長 D と上の境までの斜面長 U を「斜面に沿った最短の道のり」で測る（slopeDist）：
-   *  - 境は道（中心線からの距離が初期値）と、道のない側の仮の境＝谷底（渓流・半径10m の最低点）・尾根（半径10m の最高点）。
-   *    仮の境は 間隔/2 外にある道とみなす（初期値 S/2）ので、いちばん端のラインは谷底・尾根から 間隔/2 の所に来る。
+   *  - 境は道（中心線からの距離が初期値）と、道のない側の仮の境＝谷底・尾根。仮の境は 間隔/2 外にある道とみなす
+   *    （初期値 S/2）ので、いちばん端のラインは谷底・尾根から 間隔/2 の所に来る。
+   *    谷底＝半径10m の最低点と、流れの勾配（半径5m で均した地形の勾配）が道の標準勾配以下の渓流。尾根＝半径10m の最高点。
+   *    斜面をまっすぐ下る急な沢は谷底にしない（Ver.1.21）：境からの距離は等高線の方向に測られるので、急な沢を境にすると
+   *    沢と平行に斜面を下る（道にできない急な）ラインになっていた。急な沢も越えない（境と境の間を分ける）ことは変わらない。
    *  - D は登る向きだけ、U は下る向きだけの道のり（尾根を越えて反対側の斜面へは回り込まない）。渓流は越えない。
    *  - 1歩のコストは、最大傾斜方向の成分を斜面長、等高線方向の成分を GUIDE_LAM（0.7）倍で数える。距離が等高線に沿って
-   *    帯状に広がるので、道の端より横の斜面や尾根の張り出しにも値が届く。
-   *  - 最大傾斜線を1本ずつたどる方式（Ver.1.18 まで）は、尾根や張り出した斜面で隣のセルどうしの行き先が左右の別の道に
-   *    分かれて値が飛び、その周りにラインを引けず、ラインのない所ができていた。最短の道のりは「複数の境からの距離の
-   *    小さい方」なので、境目でも値が飛ばない。
-   * ラインの置き方（Ver.1.19 で刻み方を1つにまとめた）：境の間 T=D+U を、間隔が spacing を超えない最少の本数で等分する。
-   *  本数が変わる所で線が飛ばないよう、T が n×spacing を超えた直後の 0.15×spacing の間は分割数を n→n+1 へ連続に増やす。
+   *    帯状に広がるので、道の端より横の斜面や尾根の張り出しにも値が届く。最短の道のりは「複数の境からの距離の小さい方」
+   *    なので、境目でも値が飛ばない（Ver.1.18 までの、最大傾斜線を1本ずつたどる方式は、尾根で値が飛んでラインが途切れた）。
+   * ラインの置き方：
+   *  - 上下に境がある所は、境の間を、間隔が spacing を超えない最少の本数で等分する。T=D+U が n×spacing を超えた直後の
+   *    0.15×spacing の間は、本数が変わる所で線が飛ばないよう、分割数を n→n+1 へ連続に増やす。
+   *    分け方は2通り：斜面長の比 D/T と、高さの比（境の高さ zLow・zHigh の間のどこにあるか）。高さの比の等値線は等高線
+   *    そのものだが、道どうしに挟まれた斜面では道の向きに沿わない。そこで斜面長の比で引いたラインの勾配が標準勾配を
+   *    超える所だけ、上限勾配にかけて高さの比へ寄せる（Ver.1.21）。境の高さは、仮の境は 間隔/2 を地域の傾斜で高さに直して
+   *    ずらす。
+   *  - 片側にしか境がない所（谷底や尾根が範囲の外にある斜面）は、その境から間隔ごと（Ver.1.21。それまでは引かなかった）。
+   *  - 最後に、各ラインを等勾配へ寄せる（snapToGrade）：ラインに沿った高さを前後 GUIDE_SMOOTH（25m）で均し、勾配を
+   *    標準勾配以内に抑えた高さへ、最大傾斜の向きに最大 GUIDE_SNAP×間隔 だけ動かす（小さな尾根・谷を横切る凸凹を除く）。
    *  道に横から近づく部分（水平 max(6m, 0.3×spacing) 以内）・道から 間隔/2 未満の所・短い切れ端（max(20m, spacing) 未満）は除く。
+   * 物差し（Ver.1.21）：目安ラインのうち、20m あたりの勾配が縦断勾配の上限（14°）を超える長さの割合（道にできない所）と、
+   *  「道から遠い場所」の割合（coverage）。前者は Ver.1.19〜1.20 のサンプル 31%・ほかの7地形 19〜52% → Ver.1.21 で 1〜7%。
    * @param opts {spacing, targets:[area], roads:[[[x,y],...]], params}
-   * @returns {ok, spacing, lines:[{level, z, pts, length, near 沢接近の区間, pieces 支線（自動）にする区切り}], total, nearTotal, areaHa, gridRes}
+   * @returns {ok, spacing, lines:[{level, z, pts, length, near 沢接近の区間, pieces 支線（自動）にする区切り}], total, nearTotal,
+   *   areaHa, gridRes, steepLen 上限勾配を超える長さ（物差し）}
    */
   function guideLines(A, opts) {
     const S = clamp(opts.spacing || 30, 10, 200);
@@ -1595,36 +1673,65 @@
         forCellsNearSeg(W, line[i], line[i + 1], nearD, (q) => { cut[q] = 1; });
       }
     }
-    // 谷底・尾根（道のない側の仮の境）：渓流（集水面積 0.5ha 以上）と、半径 10m で最も低い所が谷底、最も高い所が尾根。
-    // 道の代わりに、斜面から 間隔/2 外にある仮の道とみなす（初期値 S/2）。谷底・尾根には道がないので、いちばん端のラインは
-    // 谷底・尾根から 間隔/2 の所（帯の中央）に来る
+    // 谷底・尾根（道のない側の仮の境）：谷底は半径 10m で最も低い所と、流れの勾配が道の標準勾配以下の渓流（斜面を下る急な
+    // 沢は境にしない）。尾根は半径 10m で最も高い所。道の代わりに、斜面から 間隔/2 外にある仮の道とみなす（初期値 S/2）
     const stream = new Uint8Array(N), seedD = [], seedU = [];
     const R = Math.max(1, Math.round(10 / res)), zmax = runMax(z, w, h, R, 1), zmin = runMax(z, w, h, R, -1);
+    const rg = Math.max(1, Math.round(5 / res)), bgx = boxBlur(W.gx, w, h, rg), bgy = boxBlur(W.gy, w, h, rg);
+    const tStd = Math.tan(P.gradeStd * Math.PI / 180), tMax = Math.tan(P.gradeMax * Math.PI / 180);
     for (let q = 0; q < N; q++) {
       const zq = z[q];
       if (zq !== zq) continue;
       if (acc[q] >= BRANCH_A) stream[q] = 1;
       if (road[q]) { seedD.push(q); continue; }
-      if (stream[q] || zq <= zmin[q]) { D[q] = S / 2; seedD.push(q); }
+      if ((stream[q] && Math.hypot(bgx[q], bgy[q]) <= tStd) || zq <= zmin[q]) { D[q] = S / 2; seedD.push(q); }
       if (zq >= zmax[q]) seedU.push(q);
     }
+    // 地域の傾斜（sin。半径 15m で均す）：仮の境の 間隔/2 を高さに直す・片側だけの所の高さの比に使う
+    const sn = new Float32Array(N);
+    for (let q = 0; q < N; q++) { const g = Math.hypot(W.gx[q], W.gy[q]); sn[q] = g / Math.sqrt(1 + g * g); }
+    const sinR = boxBlur(sn, w, h, Math.max(1, Math.round(15 / res)));
     // 1) 下の境（道・谷底）からの斜面長 D と、上の境（道・尾根）までの斜面長 U。どちらも「近い方の境」までの最短なので、
-    //    境が切り替わる所（尾根の張り出し・道の端の先など）でも値が飛ばない
-    const U = new Float32Array(N).fill(Infinity);
+    //    境が切り替わる所（尾根の張り出し・道の端の先など）でも値が飛ばない。zLow・zHigh はたどってきた境の高さ
+    const U = new Float32Array(N).fill(Infinity), zLow = new Float32Array(N), zHigh = new Float32Array(N);
     for (const q of seedD) if (road[q]) U[q] = D[q];
     for (const q of seedU) U[q] = S / 2;
-    const roadCells = seedD.filter((q) => road[q]);
-    slopeDist(W, D, seedD, 1, GUIDE_LAM, stream);
-    slopeDist(W, U, roadCells.concat(seedU), -1, GUIDE_LAM, stream);
-    // 2) 段の番号 V（整数の所が目安ライン）。上下の境の間 T=D+U を、間隔が spacing を超えない最少の本数で等分する
-    const V = new Float32Array(N).fill(NaN), half = S / 2, BETA = 0.15;
+    const roadCells = seedD.filter((q) => road[q]), seedsU = roadCells.concat(seedU);
+    for (const q of seedD) zLow[q] = z[q] - D[q] * sinR[q];
+    for (const q of seedsU) zHigh[q] = z[q] + U[q] * sinR[q];
+    slopeDist(W, D, seedD, 1, GUIDE_LAM, stream, zLow);
+    slopeDist(W, U, seedsU, -1, GUIDE_LAM, stream, zHigh);
+    // 2) 段の番号 V（整数の所が目安ライン）。上下に境がある所は 斜面長の比 V と 高さの比 Vz、片側だけの所はその境から間隔ごと
+    const V = new Float32Array(N).fill(NaN), Vz = new Float32Array(N).fill(NaN), half = S / 2, BETA = 0.15;
     for (let q = 0; q < N; q++) {
       if (!inT[q]) continue;
-      const d = D[q], u = U[q];
-      if (!(d < Infinity && u < Infinity)) continue;
-      const T = d + u, n = Math.floor(T / S), ne = n + clamp((T - n * S) / (BETA * S), 0, 1);
-      V[q] = T > 0 ? d * ne / T : 0;
+      const d = D[q], u = U[q], hasD = d < Infinity, hasU = u < Infinity;
+      if (!hasD && !hasU) continue;
       if (u < half || d < half) cut[q] = 1;
+      const s1 = Math.max(0.05, sinR[q]);
+      if (hasD && hasU) {
+        const T = d + u, n = Math.floor(T / S), ne = n + clamp((T - n * S) / (BETA * S), 0, 1), dz = zHigh[q] - zLow[q];
+        V[q] = T > 0 ? d * ne / T : 0;
+        Vz[q] = dz > 0.5 ? ne * clamp((z[q] - zLow[q]) / dz, 0, 1) : V[q];
+      } else if (hasD) {
+        V[q] = d / S; Vz[q] = (z[q] - zLow[q]) / s1 / S;
+      } else {
+        V[q] = -u / S; Vz[q] = -(zHigh[q] - z[q]) / s1 / S;   // 上の境から下へ数える（負の段）
+      }
+    }
+    // 斜面長の比で引いたラインの勾配（V の等値線の向きの地形の勾配）が標準勾配を超える所だけ、上限勾配にかけて高さの比へ寄せる
+    {
+      const Vb = boxBlur(V, w, h, Math.max(1, Math.round(2 / res))), wt = new Float32Array(N);
+      for (let r = 1; r < h - 1; r++) {
+        for (let c = 1; c < w - 1; c++) {
+          const q = r * w + c, vx = Vb[q + 1] - Vb[q - 1], vy = Vb[q - w] - Vb[q + w], vg = Math.hypot(vx, vy);   // x 東・y 北
+          if (V[q] !== V[q] || !(vg > 1e-6)) continue;
+          const gr = Math.abs(W.gx[q] * -vy + W.gy[q] * vx) / vg;
+          wt[q] = clamp((gr - tStd) / (tMax - tStd), 0, 1);
+        }
+      }
+      const ws = boxBlur(wt, w, h, Math.max(1, Math.round(half / res)));
+      for (let q = 0; q < N; q++) if (V[q] === V[q]) V[q] += ws[q] * (Vz[q] - V[q]);
     }
     // 3) 等値線。V を少し均して（半径 約 0.12×間隔）、本数が変わる所の小さな段差をなだらかにする。
     //    それでも大きく不連続な所（道から届く斜面と届かない斜面の境など）は線を引かない：均す前の V で段差（隣のセルとの差が
@@ -1643,7 +1750,7 @@
     }
     const jumpD = boxBlur(jumpM, w, h, rb + 1);
     for (let q = 0; q < N; q++) if (jumpD[q] > 0) Vs[q] = NaN;
-    const polys = isoPolylines(Vs, w, h, 1, (4 * res + 0.15 * S) / S, 1, Infinity);
+    const polys = isoPolylines(Vs, w, h, 1, (4 * res + 0.15 * S) / S, -Infinity, Infinity).filter((pl) => pl.k !== 0);   // 段 0 は境そのもの
     // 4) world 座標へ。道に近い部分で切り、短い切れ端を除き、間引いて滑らかに
     const minLen = Math.max(20, S);
     const toXY = ([cc, rr]) => [W.ox + cc * res, W.oy - rr * res];
@@ -1687,7 +1794,25 @@
         }
       }
     }
-    for (let i = lines.length - 1; i >= 0; i--) if (lines[i].length < minLen) lines.splice(i, 1);
+    // 4') 等勾配へ寄せる（勾配は半径 3m で均した地形のもの）。寄せた後も、道に近い所・エリアの外で切る
+    const rs = Math.max(1, Math.round(3 / res)), sgx = boxBlur(W.gx, w, h, rs), sgy = boxBlur(W.gy, w, h, rs), snapped = [];
+    for (const l of lines) {
+      let cur = [];
+      const flush = () => {
+        if (cur.length > 1) {
+          const sm = chaikin(simplifyDP(cur, res * 0.8), 2), L = polyLength(sm);
+          if (L >= minLen) snapped.push({ level: l.level, z: l.z, pts: sm, length: L });
+        }
+        cur = [];
+      };
+      for (const p of snapToGrade(W, sgx, sgy, l.pts, tStd, GUIDE_SNAP * S)) {
+        const q = W.toCell(p[0], p[1]);
+        if (q < 0 || cut[q] || !inT[q]) flush(); else cur.push(p);
+      }
+      flush();
+    }
+    lines.length = 0;
+    lines.push(...snapped);
     lines.sort((a, b) => a.z - b.z);
     // 5) 沢接近の区間 near と、支線（自動）にする単位 pieces（表示する目安ラインは切らない）
     //  ・near：渓流（集水面積 BRANCH_A 以上）から水平 BRANCH_BUF（12m。探索の「渓流沿い」と同じ）以内を、沢に沿って走る区間
@@ -1737,6 +1862,7 @@
     const total = lines.reduce((t, l) => t + l.length, 0);
     return {
       ok: true, spacing: S, lines, total, nearTotal, areaHa: nT * res * res / 10000, gridRes: res,
+      steepLen: steepLength(W, lines.map((l) => l.pts), tMax),
     };
   }
 
@@ -1745,10 +1871,13 @@
    * 目安ラインどおりに道が入れば、どこも道から 間隔/2 以内になる。その 1.5 倍を超える所を、集材しにくい所とみなす。
    * つながった所ごとにまとめ（面積 max(0.05ha, (間隔/2)²) 未満は除く）、地形から理由を付ける：
    *  steep：傾斜 35°以上が半分以上 ／ valley：渓流（集水面積 0.5ha 以上）から 5m 以内が3割以上、または
-   *  通っている目安ラインが主に沢接近の区間 ／ link：目安ラインは通っている（交差や大きな遠回りなしでは支線を
+   *  通っている目安ラインが主に沢接近の区間 ／ link：目安ラインは通っている（支線（自動）を
    *  つなげなかった）／ noguide：目安ラインがない
-   * @param opts {targets, lines:[[[x,y],...]] 道, guides:[[[x,y],...]] 目安ライン, nearGuides 沢接近の区間, spacing, params}
-   * @returns {far 道から遠い場所の割合, thr, regions:[{x,y,ha,reason}], mask:{w,h,res,ox,oy,code:Uint8Array}}
+   * link には内訳 why（Ver.1.21）：通っている「支線（自動）にできなかった区切り」（opts.fails）の理由のうち最も長いもの。
+   *  detour＝道は見つかったが遠回り・ラインに沿わない、reach＝勾配などの条件の中で道が見つからない、cross＝交差する形しかない
+   * @param opts {targets, lines:[[[x,y],...]] 道, guides:[[[x,y],...]] 目安ライン, nearGuides 沢接近の区間,
+   *   fails:[{pts, why}] できなかった区切り, spacing, params}
+   * @returns {far 道から遠い場所の割合, thr, regions:[{x,y,ha,reason,why}], mask:{w,h,res,ox,oy,code:Uint8Array}}
    */
   function coverage(A, opts) {
     const S = clamp(opts.spacing || 30, 10, 200), P = mergeParams(opts.params);
@@ -1778,6 +1907,12 @@
     };
     mark(opts.nearGuides, 2);
     mark(opts.guides, 1);
+    // 支線（自動）にできなかった目安ラインの区切りと、その理由（つなげずの内訳。app が「自動で作成」のときに記録）
+    const WHY = ['detour', 'reach', 'cross'], failAt = new Uint8Array(N);
+    for (const f of opts.fails || []) {
+      const v = WHY.indexOf(f.why) + 1, line = f.pts;
+      if (v) for (let i = 0; i + 1 < line.length; i++) forCellsNearSeg(W, line[i], line[i + 1], Math.max(1.5, res), (q) => { failAt[q] = v; });
+    }
     {
       const sm = new Float32Array(N);
       for (let q = 0; q < N; q++) if (acc[q] >= BRANCH_A) sm[q] = 1;
@@ -1793,12 +1928,14 @@
       const id = regions.length, cells = [];
       let sp = 0; stack[sp++] = q0; lab[q0] = id;
       let nS = 0, nV = 0, nG = 0, nN = 0;
+      const nW = [0, 0, 0, 0];
       while (sp) {
         const q = stack[--sp], c = q % w, r = (q / w) | 0;
         cells.push(q);
         if (slope[q] >= 35) nS++;
         if (nearStream[q]) nV++;
         if (onGuide[q] === 1) nG++; else if (onGuide[q] === 2) nN++;
+        nW[failAt[q]]++;
         for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
           const c2 = c + dc, r2 = r + dr;
           if ((dr || dc) && c2 >= 0 && r2 >= 0 && c2 < w && r2 < h) { const q2 = r2 * w + c2; if (far[q2] && lab[q2] < 0) { lab[q2] = id; stack[sp++] = q2; } }
@@ -1807,7 +1944,10 @@
       const n = cells.length;
       const minG = Math.max(15, 0.5 * S) / res;
       const reason = nS >= 0.5 * n ? 0 : nV >= 0.3 * n || (nN >= minG && nN >= nG) ? 1 : nG >= minG ? 2 : 3;
-      regions.push({ n, reason });
+      // つなげずの内訳：通っている「できなかった区切り」の理由で最も長いもの
+      let why = 0;
+      for (let k = 1, best = 0; k <= WHY.length; k++) if (nW[k] > best) { best = nW[k]; why = k; }
+      regions.push({ n, reason, why: reason === 2 && why ? WHY[why - 1] : undefined });
       if (n < minCells) { regions[id].skip = true; continue; }
       for (const q of cells) code[q] = reason + 1;
       // 表示の札は、その中で道から最も遠いセル（細長い所でも中に札が立つ）
@@ -1815,7 +1955,7 @@
       for (const q of cells) if (d[q] > d[qm]) qm = q;
       Object.assign(regions[id], { x: W.ox + (qm % w) * res, y: W.oy - ((qm / w) | 0) * res, ha: n * res * res / 10000 });
     }
-    const out = regions.filter((g) => !g.skip).map((g) => ({ x: g.x, y: g.y, ha: g.ha, reason: REASON[g.reason] }));
+    const out = regions.filter((g) => !g.skip).map((g) => ({ x: g.x, y: g.y, ha: g.ha, reason: REASON[g.reason], why: g.why }));
     return { far: nFar / nT, thr, regions: out, mask: { w, h, res, ox: W.ox, oy: W.oy, code } };
   }
 

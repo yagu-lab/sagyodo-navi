@@ -89,6 +89,7 @@
     contour: null,          // {minor: Path2D, major: Path2D, x0, y0}
     networks: [],           // 既設路網（読込） {id, name, lines:[{pts, name}], length}
     cover: null,            // 道から遠い場所 {sig, far, thr, regions:[{x,y,ha,reason}], planned, img}
+    autoFails: null,        // 支線（自動）にできなかった目安ラインの区切りと理由 {gid, list:[{pts, why}]}（「つなげず」の内訳）
     guides: null,           // 支線の目安ライン {spacing, lines:[{level, z, pts, length}], baseLines, total, areaHa, sig, roadsSig, stamp}
     areas: [],              // エリア {id, cat:'avoid'|'target', type:'polygon', rings, name} | {..., type:'brush', pts, r}
     routes: [],             // 路線 {id, kind:'main'|'branch'|'auto', name, color, parent, pts:{start, vias, goal}, result, partial, fail}
@@ -114,7 +115,7 @@
   /** 今の状態の写し。路線は点（pts）を複製し、探索結果・エリア・既設路網・目安ラインは作り直す時に差し替わるだけなので共有する */
   function snapshot(label) {
     return {
-      label, sel: S.sel, kind: S.kind, guides: S.guides, areas: S.areas.slice(), networks: S.networks.slice(),
+      label, sel: S.sel, kind: S.kind, guides: S.guides, autoFails: S.autoFails, areas: S.areas.slice(), networks: S.networks.slice(),
       params: S.paramsSet,   // 路線を探索したときの探索条件（「元に戻す」で条件も一緒に戻す）
       routes: S.routes.map((r) => Object.assign({}, r, { pts: { start: r.pts.start, vias: r.pts.vias.slice(), goal: r.pts.goal } })),
     };
@@ -137,7 +138,7 @@
     if (!history.length) return;
     if (S.busy || routeQueue.size) { toast('探索中は元に戻せません。終わってからもう一度押してください。', true); return; }
     const h = history.pop();
-    Object.assign(S, { routes: h.routes, areas: h.areas, networks: h.networks, guides: h.guides, kind: h.kind });
+    Object.assign(S, { routes: h.routes, areas: h.areas, networks: h.networks, guides: h.guides, autoFails: h.autoFails, kind: h.kind });
     if (h.params && h.params !== S.paramsSet) { writeParams(JSON.parse(h.params)); syncSbParams(); S.paramsSet = h.params; saveParams(); }
     S.sel = h.routes.some((r) => r.id === h.sel) ? h.sel : null;
     S.hover = null; S.hoverIdx = -1; S.draft = null;
@@ -1008,7 +1009,7 @@
     S.meta = null;
     S.img = { shade: null, slope: null, stream: null, roads: null };
     resetFocus();
-    S.roads = null; S.contour = null; S.draft = null; S.snap = null; S.cursor = null; S.guides = null;
+    S.roads = null; S.contour = null; S.draft = null; S.snap = null; S.cursor = null; S.guides = null; S.autoFails = null;
     resetRoutes();
     clearHistory();
     call('clear', {}).catch(() => { /* 無視 */ });
@@ -1300,7 +1301,7 @@
     view.requestRender();
   }
 
-  /* ---------- 道から遠い場所と、その理由（Ver.1.19） ---------- */
+  /* ---------- 道から遠い場所と、その理由（Ver.1.19。Ver.1.21 で「つなげず」に内訳） ---------- */
   /**
    * 道から遠い場所＝対象エリアのうち、どの道からも斜面に沿って 間隔×0.75（目安間隔の1.5倍＝間隔の半分の1.5倍）より
    * 遠い所（engine の coverage）。目安ラインどおりに道が入れば、どこも道から 間隔/2 以内になるので、それを超える所を
@@ -1310,9 +1311,16 @@
   const GAP = {
     steep: { label: '急斜面', rgb: [214, 51, 108], desc: '傾斜35°以上が多く、道を通しにくい所' },
     valley: { label: '沢筋', rgb: [25, 113, 194], desc: '沢・谷底に沿う所（渓流沿いは道を避ける所）' },
-    link: { label: 'つなげず', rgb: [230, 119, 0], desc: '目安ラインはあるが、交差や大きな遠回りなしでは支線（自動）をつなげなかった所' },
+    link: { label: 'つなげず', rgb: [230, 119, 0], desc: '目安ラインはあるが、支線（自動）をつなげなかった所（札のかっこ内が理由：遠回り・勾配で届かず・交差回避）' },
     noguide: { label: 'ラインなし', rgb: [112, 72, 232], desc: '目安ラインが引けなかった所（道の間が狭い・エリアの隅・短い斜面など）' },
   };
+  /** 「つなげず」の内訳（支線（自動）の作成で、その目安ラインがどの関門で採用されなかったか） */
+  const LINK_WHY = {
+    detour: { label: '遠回り', desc: '道は見つかったが、延長が長すぎる・目安ラインから大きく外れる・ラインの半分以上をなぞれない' },
+    reach: { label: '勾配で届かず', desc: '縦断勾配の上限・傾斜35°以上の回避・ほかの道を横切らない などの条件の中で、道が見つからない' },
+    cross: { label: '交差回避', desc: 'ほかの路線か自分自身と交差する形しか見つからない' },
+  };
+  const gapLabel = (g) => GAP[g.reason].label + (g.why ? `（${LINK_WHY[g.why].label}）` : '');
   let coverTimer = 0, coverSeq = 0;
   const coverSig = () => (S.guides && S.meta ? [S.guides.stamp, S.networks.map((n) => n.id).join(','),
     S.routes.filter((r) => r.result).map((r) => `${r.id}:${Math.round(r.result.stats.length)}`).join(',')].join('|') : '');
@@ -1330,9 +1338,10 @@
     if (!sig) { S.cover = null; return; }
     const autos = routesOf('auto').some((r) => r.result);
     const roads = allRoadLines(), guides = guidePieces(G), nearGuides = G.lines.flatMap((l) => l.near || []), seq = ++coverSeq;
+    const fails = autos && S.autoFails && S.autoFails.gid === G.stamp ? S.autoFails.list : [];
     let c;
     try {
-      c = await call('coverage', { targets: targetsMsg(), lines: autos ? roads : roads.concat(guides), guides, nearGuides, spacing: G.spacing, params: readParams() });
+      c = await call('coverage', { targets: targetsMsg(), lines: autos ? roads : roads.concat(guides), guides, nearGuides, fails, spacing: G.spacing, params: readParams() });
     } catch (e) { console.error(e); return; }
     if (seq !== coverSeq || sig !== coverSig()) return;   // 測っている間に変わった（新しい方が測り直す）
     let img = null;
@@ -1356,9 +1365,14 @@
     if (!C) return '';
     const head = `道から遠い場所<span class="muted">（目安間隔の1.5倍＝斜面に沿って ${fmt(C.thr)} m 超）</span>`;
     if (!C.regions.length) return `${head}：<b>なし</b>`;
-    const ha = {};
-    for (const g of C.regions) ha[g.reason] = (ha[g.reason] || 0) + g.ha;
-    const parts = Object.keys(GAP).filter((k) => ha[k]).map((k) => `<span class="gap-k" style="--c:rgb(${GAP[k].rgb})" title="${GAP[k].desc}">${GAP[k].label} ${fmtArea(ha[k] * 10000)}</span>`);
+    const ha = {}, why = {};
+    for (const g of C.regions) {
+      ha[g.reason] = (ha[g.reason] || 0) + g.ha;
+      if (g.why) why[g.why] = (why[g.why] || 0) + g.ha;
+    }
+    const sub = Object.keys(LINK_WHY).filter((k) => why[k]).map((k) => `<span title="${LINK_WHY[k].desc}">${LINK_WHY[k].label} ${fmtArea(why[k] * 10000)}</span>`);
+    const parts = Object.keys(GAP).filter((k) => ha[k]).map((k) => `<span class="gap-k" style="--c:rgb(${GAP[k].rgb})" title="${GAP[k].desc}">${GAP[k].label} ${fmtArea(ha[k] * 10000)}</span>` +
+      (k === 'link' && sub.length ? `<span class="muted">〔${sub.join('・')}〕</span>` : ''));
     return `${head}：対象の <b>${fmt(C.far * 100)}%</b>（${parts.join('・')}）`;
   }
   /** 道から遠い場所を理由ごとの色で塗る（路線・目安ラインの下） */
@@ -1373,12 +1387,16 @@
     ctx.globalAlpha = 1;
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const right = v.w - layerPanelW(), left = $('mapWrap').querySelector('.map-tools').offsetWidth + 16;
+    const right = v.w - layerPanelW(), left = $('mapWrap').querySelector('.map-tools').offsetWidth + 16, placed = [];
     for (const g of C.regions) {
-      const k = GAP[g.reason], t = `道から遠い場所：${k.label}`, tw = ctx.measureText(t).width + 12;
+      const k = GAP[g.reason], t = `道から遠い場所：${gapLabel(g)}`, tw = ctx.measureText(t).width + 12;
       let [sx, sy] = v.toScreen(g.x, g.y);
       if (sx < 0 || sy < 0 || sx > right || sy > v.h) continue;
       sx = clamp(sx, left + tw / 2, right - tw / 2 - 4); sy = clamp(sy, 13, v.h - 13);
+      // 先に置いた札と重なるときは、上（端なら下）へ 1段ずつずらす
+      const hit = () => placed.some((b) => Math.abs(b.x - sx) < (b.w + tw) / 2 + 4 && Math.abs(b.y - sy) < 20);
+      for (let i = 0, dir = sy > v.h / 2 ? -1 : 1; i < 6 && hit(); i++) sy = clamp(sy + dir * 21, 13, v.h - 13);
+      placed.push({ x: sx, y: sy, w: tw });
       ctx.fillStyle = 'rgba(255,255,255,.92)';
       ctx.strokeStyle = `rgb(${k.rgb})`; ctx.lineWidth = 1.5;
       ctx.beginPath(); roundRect(ctx, sx - tw / 2, sy - 9, tw, 18, 9); ctx.fill(); ctx.stroke();
@@ -1512,9 +1530,13 @@
     if (msg.length && !confirm(msg.join('\n') + '\nよろしいですか？（「元に戻す」で取り消せます）')) return;
     remember(old.length ? '支線（自動）の作り直し' : '支線（自動）の作成');
     if (old.length) removeRoutes([...oldIds]);
-    const made = [];
-    /** 目安ラインの一部 pts を1本の支線（自動）にする。できたら true */
+    const made = [], fails = [];
+    /**
+     * 目安ラインの一部 pts を1本の支線（自動）にする。できたら true。できなければ理由を fails に記録する（「つなげず」の内訳。
+     * どれか1案でも道が見つかれば「遠回り」、交差する形しか見つからなければ「交差回避」、それ以外は「勾配で届かず」）
+     */
     const tryPiece = async (pts, K) => {
+      let why = 'reach';
       const roads = S.networks.flatMap((n) => n.lines.map((l) => ({ pts: l.pts, ref: null })))
         .concat(S.routes.filter((r) => r.result).map((r) => ({ pts: r.result.line, ref: r.id })));
       const used = routesOf('auto').map((r) => r.pts.start).filter(Boolean);
@@ -1533,8 +1555,11 @@
         const Lr = r.result && r.result.stats.length;
         const ok = r.result && Lr <= 1.3 * (c.conn + len) + 25 && followRatio(r, pts, tol) >= 0.55 && offCorridor(r, tol) <= Math.max(25, 0.15 * Lr);
         if (ok) { made.push(r); view.requestRender(); return true; }
+        if (r.result) why = 'detour';
+        else if (r.fail && r.fail.reason === 'crossing' && why !== 'detour') why = 'cross';
         S.routes = S.routes.filter((x) => x !== r);   // 遠回り・交差・失敗の案は捨てて次の候補へ
       }
+      fails.push({ pts, why });   // 後から試した（短い）区切りの理由が優先される（分岐点の候補がない時も「勾配で届かず」）
       return false;
     };
     await runBusy('支線（自動）を作成中…', async (progress) => {
@@ -1561,6 +1586,7 @@
         if (!n) break;
       }
     });
+    S.autoFails = { gid: G.stamp, list: fails };
     renderRoutePanel();
     view.requestRender();
     if (!made.length) { toast('交差や大きな遠回りのない支線（自動）が見つかりませんでした。', true); return; }
@@ -1568,7 +1594,7 @@
     await refreshCover();
     const C = S.cover, n = C ? C.regions.length : 0;
     toast(`${made.length} 本の支線（自動）を作りました。` + (n
-      ? `道から遠い場所（目安間隔の1.5倍超）が ${n} か所（対象の ${fmt(C.far * 100)}%）残っています。地図の色と札が理由です（急斜面・沢筋・つなげず・ラインなし）。必要なら「支線」で手動で引いてください。`
+      ? `道から遠い場所（目安間隔の1.5倍超）が ${n} か所（対象の ${fmt(C.far * 100)}%）残っています。地図の色と札が理由です（急斜面・沢筋・つなげず〔遠回り・勾配で届かず・交差回避〕・ラインなし）。必要なら「支線」で手動で引いてください。`
       : '道から遠い場所（目安間隔の1.5倍超）はありません。'));
   }
   /** 種類ごとにまとめて削除（「② 探索結果」の見出しの🗑、「支線（自動）」タブの「まとめて削除」） */
@@ -2392,6 +2418,7 @@
       networks: S.networks,
       areas: S.areas,
       guides: S.guides,
+      autoFails: S.autoFails,
       routes: S.routes.map((r) => ({
         id: r.id, kind: r.kind, name: r.name, parent: r.parent, pts: r.pts, guide: r.guide || null, gid: r.gid,
         result: r.result ? { line: r.result.line, switchbacks: r.result.switchbacks || [], gridRes: r.result.gridRes } : null,
@@ -2500,6 +2527,7 @@
       }
     });
     S.guides = P.guides && Array.isArray(P.guides.lines) ? P.guides : null;
+    S.autoFails = P.autoFails && Array.isArray(P.autoFails.list) ? P.autoFails : null;
     clearHistory();
     projDirty = false;
     renderFileBtns();
