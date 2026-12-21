@@ -920,15 +920,18 @@
     if (!files.length || S.busy) return;
     // プロジェクトファイル（「保存」で作った .json）を落としたときは開く
     if (files.length === 1 && /\.json$/i.test(files[0].name) && (await files[0].slice(0, 300).text()).includes(PROJ_FORMAT)) { openProjectFile(files[0]); return; }
-    if (!files.some((f) => /\.tiff?$/i.test(f.name))) {
+    const nTif = files.filter((f) => /\.tiff?$/i.test(f.name)).length;
+    if (!nTif) {
       if (S.meta && files.some((f) => /\.(zip|shp|geojson|json)$/i.test(f.name))) { loadNetwork(files); return; }
       toast('GeoTIFF（.tif / .tiff）ファイルを選んでください。', true);
       return;
     }
+    // DEM は1ファイル（位置情報のワールドファイル .tfw は一緒に選べる）。タイルはつながない（Ver.1.25）
+    if (nTif > 1) { toast('DEMは1ファイルずつ開いてください。タイルに分かれたDEMは、1枚に結合したものを開いてください。', true); return; }
     if (!pendingProject && S.routes.some((r) => r.result) && !confirm('新しいDEMデータを読み込むと、設計した路線は消去されます。よろしいですか？')) return;
     // 大きなファイルは読み込む前に確かめる（ブラウザのメモリに一度に展開するため。開発用PCでは 422MB・1,320ha を約5秒で読めたが、パソコンによる）
     const MB = files.reduce((t, f) => t + f.size, 0) / 1048576;
-    if (MB > DEM_BIG_MB && !confirm(`選んだファイルは合計 ${fmt(MB)} MB と大きめです。\n読み込みに時間がかかり、メモリの少ないパソコンでは途中で止まることがあります（約1,600ha＝4km四方を超えるDEMは 1m に間引いて読み込みます。小さいほど快適）。\n範囲を絞ったDEMがあれば、そちらがおすすめです。このまま読み込みますか？`)) return;
+    if (MB > DEM_BIG_MB && !confirm(`選んだファイルは ${fmt(MB)} MB と大きめです。\n読み込みに時間がかかり、メモリの少ないパソコンでは途中で止まることがあります（約1,600ha＝4km四方を超えるDEMは 1m に間引いて読み込みます。小さいほど快適）。\n範囲を絞ったDEMがあれば、そちらがおすすめです。このまま読み込みますか？`)) return;
     await runBusy('ファイルを読み込み中…', async (progress) => {
       const payload = [];
       for (const f of files) payload.push({ name: f.name, buffer: await f.arrayBuffer() });

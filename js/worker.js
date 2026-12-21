@@ -22,7 +22,7 @@ const ringPts = (list) => list.flatMap((a) => (a.type === 'polygon' ? a.rings.fl
 
 const handlers = {
   async loadFiles(msg, progress) {
-    const dem = await readDemFiles(msg.files, progress);
+    const dem = await readDem(msg.files, progress);
     return prepare(dem, progress);
   },
   /**
@@ -35,7 +35,7 @@ const handlers = {
     try {
       const res = await fetch('../sample/sample_dem.tif');
       if (!res.ok) throw new Error(String(res.status));
-      dem = await readDemFiles([{ name: 'sample_dem.tif', buffer: await res.arrayBuffer() }], progress);
+      dem = await readDem([{ name: 'sample_dem.tif', buffer: await res.arrayBuffer() }], progress);
       Object.assign(dem, { name: 'サンプル（兵庫県 50cmメッシュDEM の一部）', sample: 'real' });
     } catch (e) {
       progress('サンプル地形を生成中…', 0.05);
@@ -162,7 +162,7 @@ function prepare(dem, progress) {
   progress('表示を準備中…', 0.95);
   const value = {
     meta: {
-      name: dem.name, files: dem.files || 1, w: dem.w, h: dem.h, res: dem.res,
+      name: dem.name, w: dem.w, h: dem.h, res: dem.res,
       x0: dem.x0, y0: dem.y0, x1: dem.x0 + dem.w * dem.res, y1: dem.y0 - dem.h * dem.res,
       epsg: dem.epsg || null, crsText: dem.crsText || '', dtype: dem.dtype || 'Float32',
       decimated: dem.decimated || 1, zmin, zmax, analysisRes: AN.res, fineRes: dem.res * SDEngine.fineFactor(dem.res),
@@ -185,97 +185,66 @@ function parseWorldFile(text) {
   return { rx: A, ry: E, x0: C - A / 2, y0: F - E / 2 };
 }
 
-async function readDemFiles(files, progress) {
-  const tifs = files.filter((f) => /\.tiff?$/i.test(f.name));
-  if (!tifs.length) throw new Error('GeoTIFF ファイル（.tif / .tiff）が見つかりません。');
-  const worlds = {};
-  for (const f of files) {
-    if (/\.(tfw|tifw|tiffw|wld)$/i.test(f.name)) worlds[f.name.replace(/\.[^.]+$/, '').toLowerCase()] = new TextDecoder().decode(f.buffer);
-  }
-  // 1) 各ファイルのメタ情報
-  const items = [];
-  for (let n = 0; n < tifs.length; n++) {
-    const f = tifs[n];
-    progress(`ファイルを解析中…（${n + 1}/${tifs.length}）${f.name}`, 0.02 + 0.05 * n / tifs.length);
-    const tiff = await GeoTIFF.fromArrayBuffer(f.buffer);
-    const img = await tiff.getImage();
-    const w = img.getWidth(), h = img.getHeight();
-    const gk = img.getGeoKeys() || {};
-    let rx, ry, ox, oy;
-    const wf = worlds[f.name.replace(/\.[^.]+$/, '').toLowerCase()];
-    if (wf) {
-      const p = parseWorldFile(wf);
-      if (!p) throw new Error(`${f.name}: ワールドファイルを読み取れませんでした。`);
-      ({ rx, ry, x0: ox, y0: oy } = p);
-    } else {
-      try {
-        [rx, ry] = img.getResolution();
-        [ox, oy] = img.getOrigin();
-      } catch (e) {
-        throw new Error(`${f.name}: 位置情報（座標）が含まれていない GeoTIFF です。同名のワールドファイル（.tfw）も一緒に選択してください。`);
-      }
-      if (gk.GTRasterTypeGeoKey === 2) { ox -= rx / 2; oy -= ry / 2; } // PixelIsPoint → 左上隅へ
+/**
+ * DEM（GeoTIFF 1ファイル）を読む。位置情報が GeoTIFF に入っていないときは、同名のワールドファイル（.tfw 等）を一緒に渡す。
+ * 複数のタイルはつながない（Ver.1.25。タイルに分かれた DEM は、配布サイト等で1枚に結合したものを開いてもらう）。
+ * 読込のセル数が MAX_DEM_CELLS を超えるときは、整数倍に間引く。
+ */
+async function readDem(files, progress) {
+  const f = files.find((q) => /\.tiff?$/i.test(q.name));   // .tif が2つ以上のときは、app が読む前に知らせて止める
+  if (!f) throw new Error('GeoTIFF ファイル（.tif / .tiff）が見つかりません。');
+  const base = f.name.replace(/\.[^.]+$/, '').toLowerCase();
+  const world = files.find((q) => /\.(tfw|tifw|tiffw|wld)$/i.test(q.name) && q.name.replace(/\.[^.]+$/, '').toLowerCase() === base);
+  progress(`ファイルを解析中…${f.name}`, 0.02);
+  const tiff = await GeoTIFF.fromArrayBuffer(f.buffer);
+  const img = await tiff.getImage();
+  const w = img.getWidth(), h = img.getHeight();
+  const gk = img.getGeoKeys() || {};
+  let rx, ry, ox, oy;
+  if (world) {
+    const p = parseWorldFile(new TextDecoder().decode(world.buffer));
+    if (!p) throw new Error(`${f.name}: ワールドファイルを読み取れませんでした。`);
+    ({ rx, ry, x0: ox, y0: oy } = p);
+  } else {
+    try {
+      [rx, ry] = img.getResolution();
+      [ox, oy] = img.getOrigin();
+    } catch (e) {
+      throw new Error(`${f.name}: 位置情報（座標）が含まれていない GeoTIFF です。同名のワールドファイル（.tfw）も一緒に選択してください。`);
     }
-    const fmt = img.getSampleFormat(0), bps = img.getBitsPerSample(0);
-    const dtype = fmt === 3 ? `Float${bps}` : fmt === 2 ? `Int${bps}` : `UInt${bps}`;
-    const crsText = [gk.GTCitationGeoKey, gk.PCSCitationGeoKey].filter(Boolean).join(' / ');
-    items.push({
-      f, img, w, h, rx: Math.abs(rx), ryAbs: Math.abs(ry), ox, oy,
-      flipY: ry > 0, // 下から上へ並ぶ稀なデータ
-      nodata: img.getGDALNoData(), epsg: CRS.detectFromGeoKeys(gk), crsText, dtype,
-    });
+    if (gk.GTRasterTypeGeoKey === 2) { ox -= rx / 2; oy -= ry / 2; } // PixelIsPoint → 左上隅へ
   }
-  // 2) 整合性チェックと結合範囲
-  const res = items[0].rx;
-  for (const it of items) {
-    if (Math.abs(it.rx - res) / res > 0.01 || Math.abs(it.ryAbs - res) / res > 0.01) {
-      throw new Error('解像度（メッシュサイズ）が異なるファイル、または縦横で解像度が異なるファイルは同時に読み込めません。');
-    }
-  }
-  const epsgs = [...new Set(items.map((i) => i.epsg).filter(Boolean))];
-  if (epsgs.length > 1) throw new Error('異なる座標系のファイルが混在しています: ' + epsgs.map((e) => 'EPSG:' + e).join(', '));
-  let X0 = Infinity, Y0 = -Infinity, X1 = -Infinity, Y1 = Infinity;
-  for (const it of items) {
-    const top = it.flipY ? it.oy + it.h * res : it.oy;
-    it.top = top;
-    X0 = Math.min(X0, it.ox); X1 = Math.max(X1, it.ox + it.w * res);
-    Y0 = Math.max(Y0, top); Y1 = Math.min(Y1, top - it.h * res);
-  }
-  const fullW = Math.round((X1 - X0) / res), fullH = Math.round((Y0 - Y1) / res);
-  let f = 1;
-  while ((fullW / f) * (fullH / f) > MAX_DEM_CELLS) f++;
-  const W = Math.ceil(fullW / f), H = Math.ceil(fullH / f);
+  const res = Math.abs(rx);
+  if (Math.abs(Math.abs(ry) - res) / res > 0.01) throw new Error('縦と横で解像度（メッシュサイズ）が異なるファイルには対応していません。');
+  const flipY = ry > 0;   // 下から上へ並ぶ稀なデータ
+  const top = flipY ? oy + h * res : oy;
+  const fmt = img.getSampleFormat(0), bps = img.getBitsPerSample(0);
+  const dtype = fmt === 3 ? `Float${bps}` : fmt === 2 ? `Int${bps}` : `UInt${bps}`;
+  const nd = img.getGDALNoData();
+  let k = 1;
+  while ((w / k) * (h / k) > MAX_DEM_CELLS) k++;
+  const W = Math.ceil(w / k), H = Math.ceil(h / k);
   const data = new Float32Array(W * H).fill(NaN);
-  // 3) 帯状に読み込みながら（必要なら間引いて）配置
-  for (let n = 0; n < items.length; n++) {
-    const it = items[n];
-    const offI = Math.round((it.ox - X0) / res), offJ = Math.round((Y0 - it.top) / res);
-    const strip = Math.max(f, Math.floor(1048576 / it.w / f) * f);
-    for (let r0 = 0; r0 < it.h; r0 += strip) {
-      progress(`標高データを読込中…（${n + 1}/${items.length}）`, 0.08 + 0.02 * (n + r0 / it.h) / items.length);
-      const r1 = Math.min(it.h, r0 + strip);
-      const ras = await it.img.readRasters({ window: [0, r0, it.w, r1], samples: [0] });
-      const band = ras[0];
-      const nd = it.nodata;
-      for (let rr = r0; rr < r1; rr++) {
-        const srcRow = it.flipY ? it.h - 1 - rr : rr;
-        const J = Math.floor((offJ + srcRow) / f);
-        if (J < 0 || J >= H) continue;
-        const base = (rr - r0) * it.w;
-        for (let c = 0; c < it.w; c += f) {
-          const I = Math.floor((offI + c) / f);
-          if (I < 0 || I >= W) continue;
-          let v = band[base + c];
-          if (v === nd || !(v > -1000 && v < 9000)) continue; // NoData / NaN / 異常値を除外
-          data[J * W + I] = v;
-        }
+  // 帯状に読み込みながら（必要なら間引いて）並べる
+  const strip = Math.max(k, Math.floor(1048576 / w / k) * k);
+  for (let r0 = 0; r0 < h; r0 += strip) {
+    progress('標高データを読込中…', 0.08 + 0.02 * r0 / h);
+    const r1 = Math.min(h, r0 + strip);
+    const band = (await img.readRasters({ window: [0, r0, w, r1], samples: [0] }))[0];
+    for (let rr = r0; rr < r1; rr++) {
+      const srcRow = flipY ? h - 1 - rr : rr;
+      if (srcRow % k) continue;
+      const J = srcRow / k, row = (rr - r0) * w;
+      for (let c = 0; c < w; c += k) {
+        const v = band[row + c];
+        if (v === nd || !(v > -1000 && v < 9000)) continue; // NoData / NaN / 異常値を除外
+        data[J * W + c / k] = v;
       }
     }
   }
   return {
-    w: W, h: H, res: res * f, x0: X0, y0: Y0, data,
-    epsg: epsgs[0] || null, crsText: items[0].crsText, dtype: items[0].dtype,
-    files: items.length, decimated: f,
-    name: items.length === 1 ? items[0].f.name : `${items[0].f.name} ほか ${items.length - 1} ファイル`,
+    w: W, h: H, res: res * k, x0: ox, y0: top, data,
+    epsg: CRS.detectFromGeoKeys(gk), crsText: [gk.GTCitationGeoKey, gk.PCSCitationGeoKey].filter(Boolean).join(' / '), dtype,
+    decimated: k, name: f.name,
   };
 }

@@ -26,13 +26,14 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.24</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.25</span>
       </div>
     </div>
     <div class="top-actions">
-      <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を開きます。複数タイルの同時選択も可能です。&#10;DEMの広さと解析の細かさ（0.5mメッシュの場合）：約400haまでは全体を1m格子で解析します。それより広いDEMでも、対象エリアを指定すれば、その中と周辺約300mを1m格子で解析します（指定しないと全体が1.5〜3m）。約1,600ha（4km四方）を超えるDEMは1mに間引いて読み込みます。範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨。">
+      <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を1ファイル開きます（タイルに分かれたDEMは、1枚に結合したものを開いてください）。&#10;DEMの広さと解析の細かさ（0.5mメッシュの場合）：約400haまでは全体を1m格子で解析します。それより広いDEMでも、対象エリアを指定すれば、その中と周辺約300mを1m格子で解析します（指定しないと全体が1.5〜3m）。約1,600ha（4km四方）を超えるDEMは1mに間引いて読み込みます。範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨。">
         <span class="ico">📂</span>DEMデータを開く
       </button>
+      <!-- DEM は1ファイル。multiple は、位置情報のワールドファイル（.tfw 等）を .tif と一緒に選べるようにするためだけ（.tif が2つ以上なら知らせて読まない） -->
       <input type="file" id="fileDem" accept=".tif,.tiff,.tfw,.tifw,.wld" multiple hidden>
       <button id="btnSample" class="btn" title="兵庫県の 50cmメッシュDEM の一部（600m×450m）で操作を試せます">サンプルで試す</button>
       <label class="crs-select" title="データの座標系（平面直角座標系）。自動認識できない場合はここで選んでください">
@@ -387,7 +388,7 @@
           <div class="empty-card">
             <div class="empty-icon">⛰</div>
             <h3>DEMデータを読み込んでください</h3>
-            <p>GeoTIFF（.tif）をここへドラッグするか、下のボタンから選んでください（複数タイルも可）。</p>
+            <p>GeoTIFF（.tif）を1ファイル、ここへドラッグするか、下のボタンから選んでください。</p>
             <div class="empty-actions">
               <button class="btn btn-primary" data-action="open">📂 DEMデータを開く</button>
               <button class="btn" data-action="sample">サンプルで試す</button>
@@ -483,7 +484,7 @@
         <tr><th>メッシュ</th><td id="pdRes"></td></tr>
         <tr><th>座標系</th><td id="pdCrs"></td></tr>
       </table>
-      <p class="muted small">複数のタイルに分かれたDEMは、保存したときと同じタイルをまとめて選んでください。範囲が違うDEMを選ぶと、確認が出ます。</p>
+      <p class="muted small">保存したときと同じDEMを選んでください。範囲が違うDEMを選ぶと、確認が出ます。</p>
       <div class="dlg-btns">
         <button value="cancel" class="btn">キャンセル</button>
         <button value="pick" class="btn btn-primary" autofocus>📂 DEMデータを選ぶ</button>
@@ -524,7 +525,7 @@
       <p class="help-lead">画面は「左パネル（操作と路線一覧）」「地図（右上に表示・凡例）」「画面下（選んだ路線の評価と縦断面図）」の3つに分かれています。左パネル上部のタブで「<b>1 地形・エリア</b>」（データの準備）と「<b>2 ルート設計</b>」（線形の作成）を切り替えて使います。</p>
       <h3>1 地形・エリア</h3>
       <ol class="help-steps">
-        <li><b>DEMデータ</b>：0.5mメッシュ等の DEM（GeoTIFF）を開きます。複数タイルは自動で1枚につなぎます。座標系が自動で分からない場合は、画面上部の「座標系」で系番号を選んでください。</li>
+        <li><b>DEMデータ</b>：0.5mメッシュ等の DEM（GeoTIFF）を1ファイル開きます。タイル（図郭）に分かれたDEMは、つなぎません。1枚に結合したものを開いてください（位置情報が別ファイルの場合は、同名のワールドファイル .tfw も一緒に選びます）。座標系が自動で分からない場合は、画面上部の「座標系」で系番号を選んでください。</li>
         <li><b>既設路網</b>：林道・既設作業道の線データ（Shapefile / GeoJSON）を読み込めます。データがなくても、地形から推定した「既設路網（推定）」（茶色）が表示されます。</li>
         <li><b>回避エリア</b>：路線を通さない範囲を「多角形で囲む」「ブラシで塗る」またはファイルで指定します。</li>
         <li><b>対象エリア</b>：伐採・集材の対象範囲を同じ方法で指定すると、その範囲で路網密度（m/ha）・目安ライン・支線（自動）を計算します。<b>指定しない場合は DEM全域</b>（60 ha まで）を対象にするので、まずはそのまま試せます。それより広い DEM では対象エリアを指定してください。</li>
