@@ -922,7 +922,7 @@
     if (!pendingProject && S.routes.some((r) => r.result) && !confirm('新しいDEMデータを読み込むと、設計した路線は消去されます。よろしいですか？')) return;
     // 大きなファイルは読み込む前に確かめる（ブラウザのメモリに一度に展開するため。開発用PCでは 422MB・1,320ha を約5秒で読めたが、パソコンによる）
     const MB = files.reduce((t, f) => t + f.size, 0) / 1048576;
-    if (MB > DEM_BIG_MB && !confirm(`選んだファイルは合計 ${fmt(MB)} MB と大きめです。\n読み込みに時間がかかり、メモリの少ないパソコンでは途中で止まることがあります（目安：4km四方・約1,600ha まで。小さいほど快適）。\n範囲を絞ったDEMがあれば、そちらがおすすめです。このまま読み込みますか？`)) return;
+    if (MB > DEM_BIG_MB && !confirm(`選んだファイルは合計 ${fmt(MB)} MB と大きめです。\n読み込みに時間がかかり、メモリの少ないパソコンでは途中で止まることがあります（約1,600ha＝4km四方を超えるDEMは 1m に間引いて読み込みます。小さいほど快適）。\n範囲を絞ったDEMがあれば、そちらがおすすめです。このまま読み込みますか？`)) return;
     await runBusy('ファイルを読み込み中…', async (progress) => {
       const payload = [];
       for (const f of files) payload.push({ name: f.name, buffer: await f.arrayBuffer() });
