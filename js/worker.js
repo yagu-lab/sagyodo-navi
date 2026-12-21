@@ -105,6 +105,12 @@ const handlers = {
     need();
     return { value: SDEngine.guideLines(pick(ringPts(msg.targets || [])), msg) };
   },
+  /** 路網の空白と、その理由（道から斜面に沿って 間隔×0.75 より遠い所） */
+  coverage(msg) {
+    need();
+    const c = SDEngine.coverage(pick(ringPts(msg.targets || [])), msg);
+    return { value: c, transfer: c.mask ? [c.mask.code.buffer] : [] };
+  },
   branchPlan(msg) {
     need();
     return { value: SDEngine.branchPlan(pick(msg.lines.flatMap((l) => l.pts)), msg) };

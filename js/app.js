@@ -40,12 +40,6 @@
   const KIND_LAYER = { main: 'lyMain', branch: 'lyBranch', auto: 'lyAuto' };
   const kindShown = (k) => $(KIND_LAYER[k]).checked;
   const shown = (r) => r.id === S.sel || kindShown(r.kind);
-  // 目安ラインの刻み方（基線はどれも幹線・支線・既設路網）
-  const GUIDE_BASE = {
-    even: { label: '均等割り', desc: '上下の道の間を<b>等分</b>し、間隔を設定値以下にそろえます。道の外側は近い道から刻みます。' },
-    up: { label: '下の道から', desc: '<b>下の道</b>から上へ間隔ごとに刻みます。上の道まで間隔の半分未満のラインは引きません。' },
-    down: { label: '上の道から', desc: '<b>上の道</b>から下へ間隔ごとに刻みます。下の道まで間隔の半分未満のラインは引きません。' },
-  };
   /** 'avoid-poly' 等のエリア描画モードを {cat, shape} に分解 */
   const drawModeOf = (m) => (m && m.includes('-') ? { cat: m.split('-')[0], shape: m.split('-')[1] } : null);
 
@@ -70,7 +64,7 @@
     };
   }
   // 地形の解析を使う処理は、対象エリアの 1m 解析（広いDEMのとき）が済んでから行う
-  const NEEDS_FOCUS = new Set(['route', 'guides', 'branchPlan', 'evaluate', 'query']);
+  const NEEDS_FOCUS = new Set(['route', 'guides', 'coverage', 'branchPlan', 'evaluate', 'query']);
   function call(type, payload, onProgress, transfer) {
     if (NEEDS_FOCUS.has(type)) return ensureFocus(onProgress).then(() => post(type, payload, onProgress, transfer));
     return post(type, payload, onProgress, transfer);
@@ -93,7 +87,8 @@
     roads: null,            // 既設路網（推定） {mask, w, h, res, x0, y0, count, length}
     contour: null,          // {minor: Path2D, major: Path2D, x0, y0}
     networks: [],           // 既設路網（読込） {id, name, lines:[{pts, name}], length}
-    guides: null,           // 支線の目安ライン {base, spacing, lines:[{level, z, pts, length}], baseLines, total, areaHa, extended, free, sig, roadsSig}
+    cover: null,            // 路網の空白 {sig, far, thr, regions:[{x,y,ha,reason}], planned, img}
+    guides: null,           // 支線の目安ライン {spacing, lines:[{level, z, pts, length}], baseLines, total, areaHa, sig, roadsSig, stamp}
     areas: [],              // エリア {id, cat:'avoid'|'target', type:'polygon', rings, name} | {..., type:'brush', pts, r}
     routes: [],             // 路線 {id, kind:'main'|'branch'|'auto', name, color, parent, pts:{start, vias, goal}, result, partial, fail}
     sel: null,              // 選択中の路線 id（null＝選択なし）
@@ -415,6 +410,7 @@
     (ctx, v) => { if ($('lyRoads').checked) drawRaster(ctx, v, S.img.roads, opac('opRoads'), false); },
     drawNetworks,
     drawAreas,
+    drawGaps,
     drawGuides,
     drawRoutes,
     drawMarkers,
@@ -1268,20 +1264,21 @@
    * 支線網の自動提案（斜面長間隔の目安ライン → 支線（自動））
    * ------------------------------------------------------------------ */
   const targetSig = () => areasOf('target').map((a) => a.id).join(',');
-  const guideBase = () => (document.querySelector('input[name="gBase"]:checked') || {}).value || 'even';
   /** 目安ラインの基線にする道：既設路網（読込）と、自分で引いた幹線・支線（支線（自動）は含めない＝作り直しで基線が動かないように） */
   const baseRoutes = () => S.routes.filter((r) => r.result && r.kind !== 'auto');
   const baseRoads = () => S.networks.flatMap((n) => n.lines.map((l) => l.pts)).concat(baseRoutes().map(lineOf));
   /** 基線の道が変わったかを見分ける署名（変わったら「引き直し」を促す） */
   const roadsSig = () => S.networks.map((n) => n.id).concat(baseRoutes().map((r) => `${r.id}:${Math.round(r.result.stats.length)}`)).join(',');
+  /** Worker に渡す対象エリア（指定がなければ DEM全域） */
+  const targetsMsg = () => effTargets().map((a) => (a.type === 'polygon' ? { type: 'polygon', rings: a.rings } : { type: 'brush', pts: a.pts, r: a.r }));
   async function computeGuides() {
     if (!S.meta || S.busy) return;
     if (demWide() && demWideHa() > DEM_WIDE_MAX_HA) { toast(demWideMsg(), true); return; }
-    const spacing = +$('guideS').value, base = guideBase(), roads = baseRoads();
+    const spacing = +$('guideS').value, roads = baseRoads();
     if (!roads.length) { toast('目安ラインは道から測ります。先に幹線を引くか、既設路網を読み込んでください。', true); return; }
     remember('目安ラインを引く');
     await runBusy('支線の目安ラインを計算中…', async () => {
-      const g = await call('guides', { spacing, base, targets: effTargets().map((a) => (a.type === 'polygon' ? { type: 'polygon', rings: a.rings } : { type: 'brush', pts: a.pts, r: a.r })), roads, params: readParams() });
+      const g = await call('guides', { spacing, targets: targetsMsg(), roads, params: readParams() });
       if (!g.ok) { S.guides = null; toast(g.reason === 'outside' ? '対象エリアがDEMデータの範囲外です。' : '対象エリアと、基線になる道を確かめてください。', true); return; }
       S.guides = Object.assign(g, { baseLines: roads, sig: targetSig(), roadsSig: roadsSig(), stamp: Date.now() });   // 基線＝使った道（地図で青緑の帯）
       setGuideVisible(true);
@@ -1289,6 +1286,85 @@
     });
     renderGuidePanel();
     view.requestRender();
+  }
+
+  /* ---------- 路網の空白と、その理由（Ver.1.19） ---------- */
+  /**
+   * 空白＝対象エリアのうち、どの道からも斜面に沿って 間隔×0.75 より遠い所（engine の coverage）。
+   * 目安ラインどおりに道が入れば、どこも道から 間隔/2 以内になる。その 1.5 倍を超える所を集材しにくい空白として、
+   * 地形から理由を付けて地図に色分けで示す。支線（自動）がまだなければ「道＋目安ライン」で測る（計画の空白）。
+   */
+  const GAP = {
+    steep: { label: '急斜面', rgb: [214, 51, 108], desc: '傾斜35°以上が多く、道を通しにくい所' },
+    valley: { label: '沢筋', rgb: [25, 113, 194], desc: '沢・谷底に沿う所（沢をまたいだ集材や道の作設を避ける所）' },
+    link: { label: 'つなげず', rgb: [230, 119, 0], desc: '目安ラインはあるが、交差や大きな遠回りなしでは支線（自動）をつなげなかった所' },
+    noguide: { label: 'ラインなし', rgb: [112, 72, 232], desc: '目安ラインが引けなかった所（道の間が狭い・エリアの隅・短い斜面など）' },
+  };
+  let coverTimer = 0, coverSeq = 0;
+  const coverSig = () => (S.guides && S.meta ? [S.guides.stamp, S.networks.map((n) => n.id).join(','),
+    S.routes.filter((r) => r.result).map((r) => `${r.id}:${Math.round(r.result.stats.length)}`).join(',')].join('|') : '');
+  /** 路線・目安ラインが変わったら、少し待ってから空白を測り直す（続けて変わるときは最後の1回だけ） */
+  function scheduleCover() {
+    const sig = coverSig();
+    if (!sig) { if (S.cover) { S.cover = null; view.requestRender(); } return; }
+    if (S.cover && S.cover.sig === sig) return;
+    clearTimeout(coverTimer);
+    coverTimer = setTimeout(() => (S.busy || pumping ? scheduleCover() : refreshCover()), 600);
+  }
+  async function refreshCover() {
+    clearTimeout(coverTimer);
+    const sig = coverSig(), G = S.guides;
+    if (!sig) { S.cover = null; return; }
+    const autos = routesOf('auto').some((r) => r.result);
+    const roads = S.networks.flatMap((n) => n.lines.map((l) => l.pts)).concat(S.routes.filter((r) => r.result).flatMap(routeLines));
+    const guides = G.lines.map((l) => l.pts), seq = ++coverSeq;
+    let c;
+    try {
+      c = await call('coverage', { targets: targetsMsg(), lines: autos ? roads : roads.concat(guides), guides, spacing: G.spacing, params: readParams() });
+    } catch (e) { console.error(e); return; }
+    if (seq !== coverSeq || sig !== coverSig()) return;   // 測っている間に変わった（新しい方が測り直す）
+    let img = null;
+    if (c.mask && c.regions.length) {
+      const { w, h, res, ox, oy, code } = c.mask, rgba = new Uint8ClampedArray(w * h * 4), keys = Object.keys(GAP);
+      for (let q = 0; q < w * h; q++) {
+        if (!code[q]) continue;
+        const [r, g, b] = GAP[keys[code[q] - 1]].rgb;
+        rgba[4 * q] = r; rgba[4 * q + 1] = g; rgba[4 * q + 2] = b; rgba[4 * q + 3] = 90;
+      }
+      img = { bmp: await toBitmap(rgba, w, h), x0: ox - res / 2, y0: oy + res / 2, w, h, res };
+    }
+    if (sig !== coverSig()) return;
+    S.cover = { sig, far: c.far, thr: c.thr, regions: c.regions, planned: !autos, img };
+    renderGuidePanel();
+    view.requestRender();
+  }
+  /** 空白の割合と理由ごとの面積の一文 */
+  function coverText() {
+    const C = S.cover;
+    if (!C) return '';
+    if (!C.regions.length) return `道から遠い空白（斜面に沿って ${fmt(C.thr)} m 超）：<b>なし</b>`;
+    const ha = {};
+    for (const g of C.regions) ha[g.reason] = (ha[g.reason] || 0) + g.ha;
+    const parts = Object.keys(GAP).filter((k) => ha[k]).map((k) => `<span class="gap-k" style="--c:rgb(${GAP[k].rgb})" title="${GAP[k].desc}">${GAP[k].label} ${fmtArea(ha[k] * 10000)}</span>`);
+    return `道から遠い空白：対象の <b>${fmt(C.far * 100)}%</b>（${parts.join('・')}）`;
+  }
+  /** 空白を理由ごとの色で塗り、札（理由）を立てる */
+  function drawGaps(ctx, v) {
+    const C = S.cover;
+    if (!C || !C.img || !$('lyGap').checked) return;
+    drawRaster(ctx, v, C.img, 1, false);
+    ctx.globalAlpha = 1;
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const g of C.regions) {
+      const k = GAP[g.reason], [sx, sy] = v.toScreen(g.x, g.y), t = `空白：${k.label}`, tw = ctx.measureText(t).width + 12;
+      if (sx < -tw || sy < -20 || sx > ctx.canvas.width + tw || sy > ctx.canvas.height + 20) continue;
+      ctx.fillStyle = 'rgba(255,255,255,.92)';
+      ctx.strokeStyle = `rgb(${k.rgb})`; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(sx - tw / 2, sy - 9, tw, 18, 9); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = `rgb(${k.rgb.map((x) => Math.round(x * 0.75))})`;
+      ctx.fillText(t, sx, sy + 0.5);
+    }
   }
   function clearGuides() {
     if (S.guides) remember('目安ラインの消去');
@@ -1309,7 +1385,7 @@
    * 押す前のチェックと背景地図の状態を覚えておき、もう一度押すとそのとおりに戻す（データは消さない）。
    * 座標系が分からず背景地図を重ねられないときは、地形が分かるよう陰影起伏図だけ残す。
    */
-  const FOCUS_HIDE = ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyNetwork', 'lyRoads', 'lyAvoid', 'lyTarget', 'lyGuide', 'lyDrain'];
+  const FOCUS_HIDE = ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyNetwork', 'lyRoads', 'lyAvoid', 'lyTarget', 'lyGuide', 'lyGap', 'lyDrain'];
   const FOCUS_SHOW = ['lyMain', 'lyBranch', 'lyAuto'];
   function setBase(v) {
     const sel = $('selBase');
@@ -1405,9 +1481,11 @@
     const G = S.guides;
     if (!G || !G.lines.length || S.busy) return;
     const sp = G.spacing, tol = 0.4 * sp, minLine = Math.max(40, sp * 1.5), minPiece = Math.max(30, sp);
-    const lines = G.lines.filter((l) => l.length >= minLine).map((l) => l.pts);   // engine で低い順に並んでいる
+    // 支線にする単位は、目安ラインを沢を渡る所で切り、長いものを等分した区切り（engine の pieces。低い順）
+    const pieces = G.lines.flatMap((l) => l.pieces || [l.pts]).map((pts) => ({ pts, len: polyLen(pts) }));
+    const lines = pieces.filter((l) => l.len >= minLine).map((l) => l.pts);
     // 空白埋めでは、エリアの隅などにできる短めのライン（max(30m, 間隔) 以上）も対象にする
-    const fillLines = G.lines.filter((l) => l.length >= minPiece).map((l) => l.pts);
+    const fillLines = pieces.filter((l) => l.len >= minPiece).map((l) => l.pts);
     if (!fillLines.length) { toast('支線（自動）にできる長さの目安ラインがありません。'); return; }
     // 今ある支線（自動）は消して作り直す（古い支線（自動）に重ねて作ると、路網が二重になるため）
     const old = routesOf('auto'), oldIds = new Set(old.map((r) => r.id));
@@ -1416,7 +1494,7 @@
     if (old.length) msg.push(`今ある支線（自動）${old.length} 本を消して、今の目安ラインから作り直します。`);
     if (kids.length) msg.push(`支線（自動）から分かれている支線 ${kids.length} 本は残りますが、分岐元の道がなくなるため、必要なら起点を置き直してください。`);
     // かかる時間は本数より地形で大きく変わる（実測：サンプル27ha 53本→10秒、入り組んだ急斜面48ha 87本→4分）ので、分数は示さない
-    if (lines.length > 12) msg.push(`${lines.length} 本の目安ラインから作ります。急で入り組んだ地形では数分かかる場合があります。`);
+    if (lines.length > 12) msg.push(`目安ライン（沢で区切った ${lines.length} 区間）から作ります。急で入り組んだ地形では数分かかる場合があります。`);
     if (msg.length && !confirm(msg.join('\n') + '\nよろしいですか？（「元に戻す」で取り消せます）')) return;
     remember(old.length ? '支線（自動）の作り直し' : '支線（自動）の作成');
     if (old.length) removeRoutes([...oldIds]);
@@ -1475,8 +1553,11 @@
     view.requestRender();
     if (!made.length) { toast('交差や大きな遠回りのない支線（自動）が見つかりませんでした。', true); return; }
     selectRoute(made[0].id);
-    const gaps = fillLines.flatMap((pts) => uncoveredRuns(pts, allLines(), tol, minPiece)).length;
-    toast(`${made.length} 本の支線（自動）を作りました。` + (gaps ? `交差や大きな遠回りなしではつなげない目安ラインの部分が ${gaps} か所残っています（必要なら「支線」で手動で引いてください）。` : '目安ラインはすべて道で拾えています。'));
+    await refreshCover();
+    const C = S.cover, n = C ? C.regions.length : 0;
+    toast(`${made.length} 本の支線（自動）を作りました。` + (n
+      ? `道から遠い空白が ${n} か所（対象の ${fmt(C.far * 100)}%）残っています。地図の色と札が理由です（急斜面・沢筋・つなげず・ラインなし）。必要なら「支線」で手動で引いてください。`
+      : '道から遠い空白はありません。'));
   }
   /** 種類ごとにまとめて削除（「② 探索結果」の見出しの🗑、「支線（自動）」タブの「まとめて削除」） */
   function deleteKind(kind) {
@@ -1490,7 +1571,7 @@
   function renderGuidePanel() {
     if (S.guides && S.guides.sig !== targetSig()) S.guides = null;   // 対象エリアが変わったら作り直し
     if (S.guides && !baseRoads().length) S.guides = null;            // 基線の道（幹線・支線・既設路網）がすべてなくなったら目安ラインも消す
-    const G = S.guides, T = areasOf('target'), base = guideBase(), on = $('lyGuide').checked;
+    const G = S.guides, T = areasOf('target'), on = $('lyGuide').checked;
     const nNet = S.networks.length, nRoute = baseRoutes().length, hasRoads = nNet + nRoute > 0;
     const tooWide = demWide() && demWideHa() > DEM_WIDE_MAX_HA;
     $('btnGuide').disabled = !S.meta || S.busy || tooWide || !hasRoads;
@@ -1505,7 +1586,6 @@
     $('btnGuideRoutes').disabled = !G || !G.lines.length || S.busy;
     $('btnGuideRoutes').querySelector('.bt').textContent = autos.length ? '作り直す' : '自動で作成';
     $('btnGuideRoutesClear').disabled = !routesOf('auto').length || S.busy;
-    $('guideBaseDesc').innerHTML = GUIDE_BASE[base].desc;
     let html;
     if (!S.meta) html = '<span class="muted">先に DEMデータを読み込んでください。</span>';
     else if (tooWide) html = `<span class="warn-text">${demWideMsg()}</span>`;
@@ -1514,14 +1594,13 @@
     else {
       const A = G.areaHa, cur = lengthInTargets(baseRoutes());   // 支線（自動）は目安ラインと入れ替わるものなので足さない（二重計上を防ぐ）
       html = `<b>${fmt(G.lines.length)}</b> 本・計 <b>${fmt(G.total)} m</b>　整備後の路網密度 約 <b>${fmt((cur + G.total) / A)} m/ha</b>`;
-      if (G.extended > 0.05) html += `<br><span class="muted">対象エリアの面積の ${fmt(G.extended * 100)}% は、道の端より横の斜面（道へ真下・真上にたどれない所）です。ここは等高線に沿ってラインを延ばしています。</span>`;
-      if (G.free > 0.05) html += `<br><span class="muted">対象エリアの面積の ${fmt(G.free * 100)}% は、道のない斜面（谷の向こう側など）です。ここは谷底から尾根までを間隔ごとに等分してラインを引いています。</span>`;
       if (autos.some((r) => r.gid !== G.stamp)) html += '<br><span class="warn-text">今ある支線（自動）は、前の目安ラインから作ったものです。「支線（自動）」タブの「作り直す」で入れ替わります。</span>';
-      if (G.base !== base) html += '<br><span class="warn-text">刻み方が変わりました。「引き直す」で反映されます。</span>';
-      else if (G.roadsSig !== roadsSig()) html += '<br><span class="warn-text">基線の道が変わりました。「引き直す」で反映されます。</span>';
+      if (G.roadsSig !== roadsSig()) html += '<br><span class="warn-text">基線の道が変わりました。「引き直す」で反映されます。</span>';
+      if (S.cover) html += `<br>${coverText()}${S.cover.planned && S.cover.regions.length ? '<span class="muted">（道＋目安ラインで測った値）</span>' : ''}`;
     }
     if (S.meta && !T.length && !tooWide) html += `<br><span class="muted">対象エリアの指定がないため、<b>DEM全域（${fmtArea(S.meta.validArea)}）</b>を対象にしています。範囲を絞るときは「1 地形・エリア」で対象エリアを指定します。</span>`;
     $('guideInfo').innerHTML = html;
+    scheduleCover();
   }
 
   /* ---------- タブ1（地形・エリア）の表示更新 ---------- */
@@ -1780,6 +1859,7 @@
     }).join('');
     $('routeGroups').innerHTML = groups || '<p class="muted small empty-list">まだ路線はありません。「① 探索」で起点・終点を置くと、ここに一覧が並びます。</p>';
     $('networkTotal').innerHTML = networkSummary();
+    scheduleCover();
     $('btnDeselect').disabled = !sel;
     $('btnClear').disabled = !S.routes.length || S.busy;
     $('btnExport').disabled = !S.routes.some((r) => r.result) || S.busy;
@@ -2298,7 +2378,7 @@
       dem: { name: m.name, sample: m.sample || null, x0: m.x0, y0: m.y0, x1: m.x1, y1: m.y1, res: m.res, w: m.w, h: m.h, epsg: m.epsg || null },
       epsg: S.epsg,
       params: S.paramsSet ? JSON.parse(S.paramsSet) : readParams(),   // 路線を探索した探索条件
-      guideUi: { base: guideBase(), spacing: +$('guideS').value },
+      guideUi: { spacing: +$('guideS').value },
       display: { drainSoil: drainSoil() },
       networks: S.networks,
       areas: S.areas,
@@ -2387,8 +2467,6 @@
     S.paramsSet = JSON.stringify(readParams());
     if (P.display && P.display.drainSoil) $('selDrainSoil').value = P.display.drainSoil === 'soft' ? 'soft' : 'normal';
     if (P.guideUi) {
-      const b = document.querySelector(`input[name="gBase"][value="${P.guideUi.base}"]`);
-      if (b) b.checked = true;
       if (P.guideUi.spacing) { $('guideS').value = P.guideUi.spacing; $('guideSVal').textContent = `${$('guideS').value} m`; }
     }
     resetRoutes();
@@ -2579,7 +2657,7 @@
     $('btnGoDesign').onclick = () => setTab('design');
 
     // 表示・凡例パネル
-    ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyRoads', 'lyNetwork', 'lyAvoid', 'lyTarget', 'lyGuide', 'lyGrade',
+    ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyRoads', 'lyNetwork', 'lyAvoid', 'lyTarget', 'lyGuide', 'lyGap', 'lyGrade',
       'opDem', 'opShade', 'opSlope', 'opStream', 'opRoads', 'opNetwork'].forEach((id) => $(id).addEventListener('input', () => view.requestRender()));
     $('btnFocus').onclick = toggleFocus;
     // 排水施設（推奨）：表示と土質（線形は変わらないので、確かめずにすぐ描き直す。土質はブラウザに保存）
@@ -2656,9 +2734,6 @@
     // 目安ライン・支線（自動）
     $('guideS').addEventListener('input', () => { $('guideSVal').textContent = `${$('guideS').value} m`; });
     $('guideS').addEventListener('change', () => { if (S.guides) computeGuides(); });
-    document.querySelectorAll('input[name="gBase"]').forEach((el) => el.addEventListener('change', () => {
-      if (S.guides) computeGuides(); else renderGuidePanel();
-    }));
     $('btnGuide').onclick = computeGuides;
     $('btnGuideEye').onclick = () => setGuideVisible(!$('lyGuide').checked);
     $('lyGuide').addEventListener('change', renderGuidePanel);

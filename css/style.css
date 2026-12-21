@@ -503,8 +503,6 @@ button, select, input { font: inherit; color: inherit; }
 .eye-btn[aria-pressed=false] { background: #fff; color: #0b7285; }
 .eye-btn:disabled { opacity: .4; cursor: not-allowed; }
 .eye-ico { font-size: 12px; line-height: 1; }
-.gb-field { display: grid; gap: 4px; font-size: 12.5px; }
-.gb-label { font-weight: 600; white-space: nowrap; }
 .seg-sm { border-color: #b9dde3; }
 .seg-sm .seg-opt + .seg-opt { border-left-color: #b9dde3; }
 .seg-sm .seg-opt > span { min-height: 32px; padding: 4px 2px; }
@@ -544,7 +542,6 @@ button, select, input { font: inherit; color: inherit; }
 .net-total b { color: var(--forest); font-variant-numeric: tabular-nums; }
 .result-actions { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .lg-note { font-size: 10.5px; color: var(--muted); }
-.gb-label small { margin-left: 6px; font-size: 10.5px; font-weight: 400; color: var(--muted); }
 .seg-sm .seg-opt small { font-size: 9.5px; white-space: nowrap; }
 .seg-sm .seg-opt > span { min-height: 38px; }
 
@@ -603,3 +600,11 @@ button, select, input { font: inherit; color: inherit; }
 .legend-kinds .chk { white-space: nowrap; font-size: 11px; }
 .legend-kinds .ln { width: 14px; }
 .nowrap { white-space: nowrap; }
+/* 路網の空白（Ver.1.19）：理由ごとの色見本（凡例）と、結果欄の理由ごとの面積 */
+.lg-gap { flex-wrap: wrap; row-gap: 2px; }
+.gap-keys { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; padding-left: 22px; font-size: 10.5px; color: var(--muted); }
+.gap-keys i, .gap-k { font-style: normal; white-space: nowrap; }
+.gap-keys i::before, .gap-k::before {
+  content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 3px; border-radius: 2px; vertical-align: -1px;
+  background: color-mix(in srgb, var(--c) 40%, transparent); border: 1px solid var(--c);
+}
