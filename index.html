@@ -26,11 +26,11 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.15</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.16</span>
       </div>
     </div>
     <div class="top-actions">
-      <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を開きます。複数タイルの同時選択も可能です">
+      <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を開きます。複数タイルの同時選択も可能です。&#10;DEMの大きさの目安（0.5mメッシュ）。◎快適：2km四方（約400ha）まで＝解析は1m格子で最も細かい。○読める：4km四方（約1,600ha）まで＝解析が1.5〜2m格子に粗くなり、時間とメモリを多く使う。△それ以上：自動で間引いて読み込む。まずは1km四方（約100ha）前後から試すのがおすすめ。目安はファイル容量より「範囲（面積）」で見てください（圧縮されたファイルは容量が小さくても中身は大きい）。メモリ8GB以上のパソコンを推奨。">
         <span class="ico">📂</span>DEMデータを開く
       </button>
       <input type="file" id="fileDem" accept=".tif,.tiff,.tfw,.tifw,.wld" multiple hidden>
@@ -73,6 +73,7 @@
             <div class="btn-row tight">
               <button id="btnOpenDem2" class="btn btn-small">📂 開く</button>
               <button id="btnRemoveDem" class="btn btn-small btn-ghost btn-danger" disabled title="読み込んだDEMデータと、設計した路線を消去します">🗑 削除</button>
+              <span class="info-dot" title="DEMの大きさの目安（0.5mメッシュ）。◎快適：2km四方（約400ha）まで＝解析は1m格子で最も細かい。○読める：4km四方（約1,600ha）まで＝解析が1.5〜2m格子に粗くなり、時間とメモリを多く使う。△それ以上：自動で間引いて読み込む。まずは1km四方（約100ha）前後から試すのがおすすめ。目安はファイル容量より「範囲（面積）」で見てください（圧縮されたファイルは容量が小さくても中身は大きい）。メモリ8GB以上のパソコンを推奨。">ⓘ 大きさの目安</span>
             </div>
           </div>
         </details>
@@ -137,7 +138,7 @@
           <div class="kind-tabs" role="tablist" aria-label="つくる路線の種類">
             <button class="kind-tab" role="tab" data-kind="main"><span class="kt-ico kt-main"></span>幹線<span class="kt-n"></span></button>
             <button class="kind-tab" role="tab" data-kind="branch"><span class="kt-ico kt-branch"></span>支線<span class="kt-n"></span></button>
-            <button class="kind-tab" role="tab" data-kind="auto"><span class="kt-ico kt-auto"></span>支線（自動）<span class="kt-n"></span></button>
+            <button class="kind-tab" role="tab" data-kind="auto"><span class="kt-ico kt-auto"></span>支線(自動)<span class="kt-n"></span></button>
           </div>
           <div class="kind-body">
             <p class="kind-lead" id="kindLead"></p>
@@ -392,10 +393,19 @@
           <div class="empty-card">
             <div class="empty-icon">⛰</div>
             <h3>DEMデータを読み込んでください</h3>
-            <p>0.5mメッシュなどの GeoTIFF（.tif）をここへドラッグ＆ドロップ<br>するか、下のボタンから選んでください。複数タイルもまとめて読み込めます。</p>
+            <p>GeoTIFF（.tif）をここへドラッグするか、下のボタンから選んでください。<br>複数タイルもまとめて読み込めます。</p>
             <div class="empty-actions">
               <button class="btn btn-primary" data-action="open">📂 DEMデータを開く</button>
               <button class="btn" data-action="sample">サンプルで試す</button>
+            </div>
+            <div class="dem-size">
+              <div class="ds-h">DEMの大きさの目安（0.5mメッシュ）</div>
+              <table>
+                <tr><td class="ds-mark ok">◎ 快適</td><td><b>2km四方（約400ha）</b>まで</td><td class="muted">最も細かい 1m 格子で解析</td></tr>
+                <tr><td class="ds-mark">○ 読める</td><td><b>4km四方（約1,600ha）</b>まで</td><td class="muted">解析が 1.5〜2m 格子に粗くなる</td></tr>
+                <tr><td class="ds-mark warn">△ 大きい</td><td>それ以上</td><td class="muted">自動で間引いて読み込む</td></tr>
+              </table>
+              <p>まずは <b>1km四方（約100ha）前後</b>から試すのがおすすめです。目安はファイル容量より<b>範囲（面積）</b>で見てください（圧縮されたファイルは、容量が小さくても中身は大きい）。メモリ8GB以上のパソコンを推奨します。</p>
             </div>
             <p class="small muted">データはこのパソコンのブラウザ内だけで処理され、外部に送信されません。</p>
           </div>
@@ -538,6 +548,7 @@
         <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>
         <li>エリアの上で右クリックすると、そのエリアを削除できます。</li>
         <li>画面右上の「<b>↶ 元に戻す</b>」（Ctrl+Z / ⌘Z）で、点の配置・路線の削除・目安ライン・エリアなどの操作を1手ずつ（最大30手）取り消せます。</li>
+        <li><b>DEMの大きさの目安</b>（0.5mメッシュ）：快適なのは <b>2km四方（約400ha）</b>まで（1m 格子で解析）。4km四方（約1,600ha）までは読めますが、解析が 1.5〜2m 格子に粗くなり、時間とメモリを多く使います。それ以上は自動で間引いて読み込みます。まずは 1km四方（約100ha）前後から試すのがおすすめです。目安はファイル容量より範囲（面積）で見てください。パソコンの性能（特にメモリ）で速さが変わるため、メモリ8GB以上を推奨します。300MB を超えるファイルは、読み込む前に確認が出ます。</li>
         <li><b>作業の保存と続き</b>：画面右上の「<b>保存</b>」（Ctrl+S / ⌘S）で、作業中のデータ一式（座標系・対象エリア・回避エリア・既設路網・幹線・支線・支線（自動）・目安ライン・探索条件）をプロジェクトファイル（.json）に保存します。「<b>開く</b>」でそのファイルを選ぶと続きから編集できます（地図にドラッグしても開けます）。DEM は容量が大きいためファイルに含まれません。開くときに同じDEMを選ぶよう案内が出ます（サンプルは自動で読み込みます）。保存していない変更があると「保存」に黄色の印が付きます。「<b>新規</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
       </ul>
       <h3>サンプルデータについて</h3>

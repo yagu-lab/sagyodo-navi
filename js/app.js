@@ -849,6 +849,7 @@
   /* ------------------------------------------------------------------ *
    * DEMデータ（読込・削除）
    * ------------------------------------------------------------------ */
+  const DEM_BIG_MB = 300;   // これを超えるファイルは読み込む前に確認する
   async function loadFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length || S.busy) return;
@@ -860,6 +861,9 @@
       return;
     }
     if (!pendingProject && S.routes.some((r) => r.result) && !confirm('新しいDEMデータを読み込むと、設計した路線は消去されます。よろしいですか？')) return;
+    // 大きなファイルは読み込む前に確かめる（ブラウザのメモリに一度に展開するため。開発用PCでは 422MB・1,320ha を約5秒で読めたが、パソコンによる）
+    const MB = files.reduce((t, f) => t + f.size, 0) / 1048576;
+    if (MB > DEM_BIG_MB && !confirm(`選んだファイルは合計 ${fmt(MB)} MB と大きめです。\n読み込みに時間がかかり、メモリの少ないパソコンでは途中で止まることがあります（目安：快適なのは 2km四方・約400ha まで）。\n範囲を絞ったDEMがあれば、そちらがおすすめです。このまま読み込みますか？`)) return;
     await runBusy('ファイルを読み込み中…', async (progress) => {
       const payload = [];
       for (const f of files) payload.push({ name: f.name, buffer: await f.arrayBuffer() });
@@ -983,6 +987,7 @@
     if (m.sample === 'real') rows.push(['出典', '兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）を改変して利用']);
     let html = '<table class="info-table">' + rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('') + '</table>';
     if (m.sample === 'synthetic') html += '<div class="info-warn">サンプルDEMを取得できなかったため（オフラインなど）、架空の地形で表示しています。</div>';
+    if (m.analysisRes > 1.2 && !(m.decimated > 1)) html += `<div class="info-warn">範囲が広いため、勾配・水系の解析は ${fmt(m.analysisRes, 1)} m 格子で行っています（2km四方・約400ha までなら 1m 格子）。細かく調べたい場所は、範囲を絞ったDEMで開き直すとより正確です。</div>`;
     if (m.decimated > 1) html += `<div class="info-warn">データが大きいため、${m.decimated} セルごとに間引いて読み込みました（${fmt(m.res, 2)} m メッシュ相当）。範囲を絞ると元の精度で解析できます。</div>`;
     if (!S.epsg) html += '<div class="info-warn">座標系を自動認識できませんでした。画面上部の「座標系」で、データの平面直角座標系（系番号）を選んでください。ルート探索は座標系を選ばなくても使えます。</div>';
     $('demInfo').className = 'small';
