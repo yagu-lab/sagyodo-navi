@@ -146,7 +146,8 @@
   /* ------------------------------------------------------------------ *
    * 集水面積（Priority-Flood によるくぼ地処理 + D8）
    * ------------------------------------------------------------------ */
-  function flowAccumulation(z, w, h, res) {
+  /** seed：各セルの初めの集水面積（省略時はセルの面積。切り出した範囲の外から流れ込む水を縁のセルに与えるとき使う） */
+  function flowAccumulation(z, w, h, res, seed) {
     const N = w * h;
     const filled = new Float64Array(N);
     const state = new Uint8Array(N); // 0=未処理 1=欠測 2=キュー済
@@ -190,7 +191,7 @@
     }
     const cellA = res * res;
     const acc = new Float32Array(N);
-    for (let t = 0; t < on; t++) acc[order[t]] = cellA;
+    for (let t = 0; t < on; t++) { const c = order[t]; acc[c] = seed ? seed[c] : cellA; }
     // 多方向流下（MFD, Quinn 型: 勾配^1.1 × 等高線長で按分）。平滑な斜面では分散し、
     // 凹地形（沢・0次谷）でのみ集中するため、D8 のような直線状の偽の水みちが出にくい。
     const SQ2 = Math.SQRT2;
@@ -349,9 +350,36 @@
   const BRANCH_BUF = 12;     // 渓流沿いとみなす距離 m
   const MAX_ANALYSIS_CELLS = 4e6;
 
-  function buildAnalysis(dem, progress) {
-    let f = Math.max(1, Math.round(1.0 / dem.res));
-    while ((dem.w / f) * (dem.h / f) > MAX_ANALYSIS_CELLS) f++;
+  /**
+   * 切り出した範囲の縁のうち、水が内側へ流れ込む所（内隣のセルが 5°相当以上低い）に、
+   * 全体の解析グリッドの集水面積（範囲の外の上流を含む）を初めの値として与える。
+   * 外から入る沢の大きさを、切り出しても正しく保つため。
+   */
+  function inflowSeed(z, w, h, res, dem, G) {
+    const cellA = res * res, seed = new Float32Array(w * h).fill(cellA), drop = res * 0.087;
+    const put = (i, j, q) => {
+      const p = j * w + i, zp = z[p], zq = z[q];
+      if (zp !== zp || zq !== zq || zp - zq < drop) return;
+      const a = sampleNearest(G, G.acc, dem.x0 + (i + 0.5) * res, dem.y0 - (j + 0.5) * res);
+      if (a > cellA) seed[p] = a;
+    };
+    if (w < 3 || h < 3) return seed;
+    for (let i = 1; i < w - 1; i++) { put(i, 0, w + i); put(i, h - 1, (h - 2) * w + i); }
+    for (let j = 1; j < h - 1; j++) { put(0, j, j * w + 1); put(w - 1, j, j * w + w - 2); }
+    return seed;
+  }
+
+  /** 解析の格子をおよそ 1m にする間引きの倍率（0.5m メッシュなら 2、1m 以上のメッシュはそのまま） */
+  const fineFactor = (res) => Math.max(1, Math.round(1.0 / res));
+
+  /**
+   * @param opts.f       間引きの倍率（省略時は 1m、広すぎれば MAX_ANALYSIS_CELLS に収まるまで粗くする）
+   * @param opts.inflow  切り出した範囲を解析するときの、全体の解析グリッド。範囲の外から流れ込む集水面積を縁に与える
+   * @param opts.noRoads 既設路網（推定）を検出しない（切り出した範囲の解析。推定は全体の 0.5m で済んでいる）
+   */
+  function buildAnalysis(dem, progress, opts = {}) {
+    let f = opts.f || fineFactor(dem.res);
+    if (!opts.f) while ((dem.w / f) * (dem.h / f) > MAX_ANALYSIS_CELLS) f++;
     progress && progress('解析用グリッドを作成中…', 0.1);
     const ds = downsample(dem.data, dem.w, dem.h, f);
     const w = ds.w, h = ds.h, res = dem.res * f, N = w * h;
@@ -363,7 +391,7 @@
       slope[p] = Math.atan(Math.sqrt(a * a + b * b)) * DEG;
     });
     progress && progress('集水地形（沢筋・0次谷）を解析中…', 0.45);
-    const acc = flowAccumulation(z, w, h, res);
+    const acc = flowAccumulation(z, w, h, res, opts.inflow ? inflowSeed(z, w, h, res, dem, opts.inflow) : null);
     const stream = new Float32Array(N);
     const seed = new Uint8Array(N);
     const l0 = Math.log10(STREAM_A0), l1 = Math.log10(STREAM_A1);
@@ -376,6 +404,7 @@
     const dist = distanceTransform(seed, w, h, res);
     const near = new Float32Array(N);
     for (let p = 0; p < N; p++) near[p] = clamp(1 - dist[p] / BRANCH_BUF, 0, 1);
+    if (opts.noRoads) return { w, h, res, x0: dem.x0, y0: dem.y0, factor: f, z, gx, gy, slope, acc, stream, near, roads: null };
     progress && progress('既設路網（推定）を検出中…', 0.68);
     // 幅2〜4mの道を捉えるため、元解像度（0.5m程度）で判定する
     let fr = Math.max(1, Math.round(0.5 / dem.res));
@@ -1867,7 +1896,7 @@
 
   G.SDEngine = {
     Heap, downsample, smooth121, forEachGradient, flowAccumulation,
-    buildAnalysis, buildDisplay, buildStreamImage, buildRoadImage, contours,
+    buildAnalysis, fineFactor, MAX_ANALYSIS_CELLS, buildDisplay, buildStreamImage, buildRoadImage, contours,
     route, evaluate, drainPlan, drainSpacing, DRAIN_TYPE, guideLines, branchPlan, makeSample, sampleBilinear, sampleNearest,
     DEFAULT_PARAMS, SLOPE_CLASSES,
   };

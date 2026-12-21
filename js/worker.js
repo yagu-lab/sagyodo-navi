@@ -7,7 +7,18 @@
 importScripts('../lib/geotiff.js', '../lib/proj4.js', 'crs.js', 'engine.js');
 
 const MAX_DEM_CELLS = 64e6; // これを超える場合は読込時に間引く（約 256MB）
-let AN = null;    // 解析グリッド
+let AN = null;    // 解析グリッド（DEM 全体。広いDEMでは 1m より粗い）
+let DEM = null;   // 読み込んだDEM（全体の解析が 1m より粗いときだけ、対象エリアの解析し直しのために持つ）
+let AD = null;    // 対象エリアとそのまわりを 1m で解析し直したグリッド（なければ null）
+const FOCUS_MARGIN = [300, 250, 200, 150, 100];   // 対象エリアのまわりに含める幅 m（広すぎるときは狭める）
+
+/** 点がすべて 1m の解析範囲（縁から 5m 内側）に入っていれば AD、そうでなければ全体の AN を使う */
+function pick(pts) {
+  if (!AD || !pts.length) return AN;
+  const e = 5, x0 = AD.x0 + e, x1 = AD.x0 + AD.w * AD.res - e, y0 = AD.y0 - e, y1 = AD.y0 - AD.h * AD.res + e;
+  return pts.every(([x, y]) => x >= x0 && x <= x1 && y <= y0 && y >= y1) ? AD : AN;
+}
+const ringPts = (list) => list.flatMap((a) => (a.type === 'polygon' ? a.rings.flat() : a.pts));
 
 const handlers = {
   async loadFiles(msg, progress) {
@@ -33,7 +44,7 @@ const handlers = {
     return prepare(dem, progress);
   },
   clear() {
-    AN = null; // DEMデータの削除（メモリを解放）
+    AN = DEM = AD = null; // DEMデータの削除（メモリを解放）
     return { value: true };
   },
   contours(msg) {
@@ -44,33 +55,69 @@ const handlers = {
   query(msg) {
     if (!AN) return { value: null };
     const { x, y } = msg;
-    const z = SDEngine.sampleBilinear(AN, AN.z, x, y);
+    const A = pick([[x, y]]);
+    const z = SDEngine.sampleBilinear(A, A.z, x, y);
     if (z !== z) return { value: null };
     return {
       value: {
         z,
-        slope: SDEngine.sampleNearest(AN, AN.slope, x, y),
-        stream: SDEngine.sampleNearest(AN, AN.stream, x, y),
+        slope: SDEngine.sampleNearest(A, A.slope, x, y),
+        stream: SDEngine.sampleNearest(A, A.stream, x, y),
       },
+    };
+  },
+  /**
+   * 対象エリアとそのまわり（FOCUS_MARGIN）を 1m 格子で解析し直す（全体の解析が 1m より粗い広いDEMのとき）。
+   * boxes：対象エリアの外枠 [x0, y0, x1, y1] の一覧。空なら解除する。
+   */
+  focus(msg, progress) {
+    need();
+    AD = null;
+    const boxes = msg.boxes || [];
+    if (!DEM || !boxes.length) return { value: null };
+    const r = DEM.res, f = SDEngine.fineFactor(r);
+    let X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
+    for (const [a, b, c, d] of boxes) { X0 = Math.min(X0, a); Y0 = Math.min(Y0, b); X1 = Math.max(X1, c); Y1 = Math.max(Y1, d); }
+    let win = null, margin = 0;
+    for (const m of FOCUS_MARGIN) {
+      const i0 = Math.max(0, Math.floor((X0 - m - DEM.x0) / r)), i1 = Math.min(DEM.w, Math.ceil((X1 + m - DEM.x0) / r));
+      const j0 = Math.max(0, Math.floor((DEM.y0 - Y1 - m) / r)), j1 = Math.min(DEM.h, Math.ceil((DEM.y0 - Y0 + m) / r));
+      if (i1 - i0 < 8 || j1 - j0 < 8) return { value: null };
+      win = { i0, i1, j0, j1 }; margin = m;
+      if (((i1 - i0) / f) * ((j1 - j0) / f) <= SDEngine.MAX_ANALYSIS_CELLS) break;
+    }
+    const { i0, i1, j0, j1 } = win, w = i1 - i0, h = j1 - j0;
+    let ff = f;
+    while ((w / ff) * (h / ff) > SDEngine.MAX_ANALYSIS_CELLS) ff++;
+    if (r * ff >= AN.res - 1e-6) return { value: { tooWide: true } };   // 全体の解析より細かくできない（対象エリアが広すぎる）
+    progress('対象エリアを 1m 格子で解析し直し中…', 0.05);
+    const data = new Float32Array(w * h);
+    for (let j = 0; j < h; j++) data.set(DEM.data.subarray((j0 + j) * DEM.w + i0, (j0 + j) * DEM.w + i1), j * w);
+    const sub = { data, w, h, res: r, x0: DEM.x0 + i0 * r, y0: DEM.y0 - j0 * r };
+    AD = SDEngine.buildAnalysis(sub, (t, q) => progress('対象エリアを細かく解析中：' + t, q), { f: ff, inflow: AN, noRoads: true });
+    const img = SDEngine.buildStreamImage(AD);
+    return {
+      value: { res: AD.res, margin, x0: AD.x0, y0: AD.y0, x1: AD.x0 + AD.w * AD.res, y1: AD.y0 - AD.h * AD.res, stream: { w: AD.w, h: AD.h, res: AD.res, x0: AD.x0, y0: AD.y0, img } },
+      transfer: [img.buffer],
     };
   },
   guides(msg) {
     need();
-    return { value: SDEngine.guideLines(AN, msg) };
+    return { value: SDEngine.guideLines(pick(ringPts(msg.targets || [])), msg) };
   },
   branchPlan(msg) {
     need();
-    return { value: SDEngine.branchPlan(AN, msg) };
+    return { value: SDEngine.branchPlan(pick(msg.lines.flatMap((l) => l.pts)), msg) };
   },
   /** 保存した路線の線形を評価し直す（プロジェクトを開くとき。探索はしないので保存時の形のまま） */
   evaluate(msg) {
     need();
-    const ev = SDEngine.evaluate(AN, msg.line, msg.params, msg.switchbacks || []);
+    const ev = SDEngine.evaluate(pick(msg.line), msg.line, msg.params, msg.switchbacks || []);
     return { value: ev, transfer: Object.values(ev.profile).map((a) => a.buffer) };
   },
   route(msg, progress) {
     need();
-    const r = SDEngine.route(AN, msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid, corridor: msg.corridor });
+    const r = SDEngine.route(pick(msg.points), msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid, corridor: msg.corridor });
     const transfer = r.profile ? Object.values(r.profile).map((a) => a.buffer) : [];
     return { value: r, transfer };
   },
@@ -95,6 +142,9 @@ self.onmessage = async (e) => {
 
 function prepare(dem, progress) {
   AN = SDEngine.buildAnalysis(dem, progress);
+  AD = null;
+  // 全体の解析が 1m より粗いときだけ、DEM を持っておく（対象エリアを 1m で解析し直すため）
+  DEM = AN.factor > SDEngine.fineFactor(dem.res) ? dem : null;
   progress('陰影起伏図・傾斜区分図を作成中…', 0.75);
   const D = SDEngine.buildDisplay(dem);
   const streamImg = SDEngine.buildStreamImage(AN);
@@ -109,7 +159,7 @@ function prepare(dem, progress) {
       name: dem.name, files: dem.files || 1, w: dem.w, h: dem.h, res: dem.res,
       x0: dem.x0, y0: dem.y0, x1: dem.x0 + dem.w * dem.res, y1: dem.y0 - dem.h * dem.res,
       epsg: dem.epsg || null, crsText: dem.crsText || '', dtype: dem.dtype || 'Float32',
-      decimated: dem.decimated || 1, zmin, zmax, analysisRes: AN.res,
+      decimated: dem.decimated || 1, zmin, zmax, analysisRes: AN.res, fineRes: dem.res * SDEngine.fineFactor(dem.res),
       validArea: valid * AN.res * AN.res,
       sample: dem.sample || null,
     },

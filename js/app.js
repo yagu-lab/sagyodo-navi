@@ -69,7 +69,13 @@
       pending.clear();
     };
   }
+  // 地形の解析を使う処理は、対象エリアの 1m 解析（広いDEMのとき）が済んでから行う
+  const NEEDS_FOCUS = new Set(['route', 'guides', 'branchPlan', 'evaluate', 'query']);
   function call(type, payload, onProgress, transfer) {
+    if (NEEDS_FOCUS.has(type)) return ensureFocus(onProgress).then(() => post(type, payload, onProgress, transfer));
+    return post(type, payload, onProgress, transfer);
+  }
+  function post(type, payload, onProgress, transfer) {
     return new Promise((resolve, reject) => {
       const id = ++seq;
       pending.set(id, { resolve, reject, onProgress });
@@ -187,6 +193,44 @@
       x0 = Math.min(x0, x - pad); x1 = Math.max(x1, x + pad); y0 = Math.min(y0, y - pad); y1 = Math.max(y1, y + pad);
     }
     return (a.bbox = [x0, y0, x1, y1]);
+  }
+  /*
+   * 対象エリアの 1m 解析：広いDEM（全体の解析が 1m より粗い）では、対象エリアとそのまわり（約300m）を
+   * Worker が 1m 格子で解析し直す。路線の探索・評価・目安ライン・沢筋の表示は、その範囲では 1m の結果を使う。
+   */
+  const focus = { key: '', promise: null, info: null, busy: false };
+  const needsFocus = () => !!S.meta && S.meta.fineRes > 0 && S.meta.analysisRes > S.meta.fineRes * 1.05;
+  const focusKey = () => (needsFocus() ? areasOf('target').map((a) => areaBBox(a).map(Math.round).join(',')).join(';') : '');
+  function resetFocus() {
+    Object.assign(focus, { key: '', promise: null, info: null, busy: false });
+    if (S.img) S.img.streamFine = null;
+  }
+  /** 対象エリアが変わっていれば解析し直す（済んでいれば何もしない）。同時に呼ばれても1回だけ行う */
+  function ensureFocus(onProgress) {
+    const key = focusKey();
+    if (key === focus.key) return focus.promise || Promise.resolve();
+    focus.key = key;
+    focus.busy = !!key;
+    if (S.img) S.img.streamFine = null;
+    const boxes = key ? areasOf('target').map(areaBBox) : [];
+    const p = post('focus', { boxes }, onProgress).then(async (v) => {
+      if (focus.promise !== p) return;
+      const st = v && v.stream;
+      const img = st ? { bmp: await toBitmap(st.img, st.w, st.h), x0: st.x0, y0: st.y0, w: st.w, h: st.h, res: st.res } : null;
+      if (focus.promise !== p) return;
+      Object.assign(focus, { info: v, busy: false });
+      S.img.streamFine = img;
+      renderTargetInfo();
+      view.requestRender();
+    }, (e) => {
+      if (focus.promise !== p) return;
+      Object.assign(focus, { info: null, busy: false });
+      renderTargetInfo();
+      toast('対象エリアの 1m 解析ができませんでした（' + e.message + '）。全体の解析のまま使います。', true);
+    });
+    focus.promise = p;
+    renderTargetInfo();
+    return p;
   }
   function pointInArea(a, x, y) {
     const [x0, y0, x1, y1] = areaBBox(a);
@@ -340,6 +384,21 @@
     ctx.imageSmoothingEnabled = smooth || im.res * v.scale < 3;
     ctx.drawImage(im.bmp, sx, sy, im.w * im.res * v.scale, im.h * im.res * v.scale);
   }
+  /** 沢筋・水みち：対象エリアを 1m で解析し直した範囲は、その結果に置き換えて描く */
+  function drawStream(ctx, v) {
+    if (!$('lyStream').checked) return;
+    const a = opac('opDem') * opac('opStream'), F = S.img.streamFine;
+    if (!F) { drawRaster(ctx, v, S.img.stream, a, false); return; }
+    const [fx, fy] = v.toScreen(F.x0, F.y0), fw = F.w * F.res * v.scale, fh = F.h * F.res * v.scale;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.rect(fx, fy, fw, fh);
+    ctx.clip('evenodd');
+    drawRaster(ctx, v, S.img.stream, a, false);
+    ctx.restore();
+    drawRaster(ctx, v, F, a, false);
+  }
   function pathOf(ctx, v, pts, close) {
     ctx.beginPath();
     pts.forEach(([x, y], i) => { const [sx, sy] = v.toScreen(x, y); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
@@ -351,7 +410,7 @@
     (ctx, v) => tiles.draw(ctx, v),
     (ctx, v) => { if ($('lyShade').checked) drawRaster(ctx, v, S.img.shade, opac('opDem') * opac('opShade') * (tiles.source ? 0.5 : 1), true); },
     (ctx, v) => { if ($('lySlope').checked) drawRaster(ctx, v, S.img.slope, opac('opDem') * opac('opSlope'), false); },
-    (ctx, v) => { if ($('lyStream').checked) drawRaster(ctx, v, S.img.stream, opac('opDem') * opac('opStream'), false); },
+    drawStream,
     drawContours,
     (ctx, v) => { if ($('lyRoads').checked) drawRaster(ctx, v, S.img.roads, opac('opRoads'), false); },
     drawNetworks,
@@ -863,7 +922,7 @@
     if (!pendingProject && S.routes.some((r) => r.result) && !confirm('新しいDEMデータを読み込むと、設計した路線は消去されます。よろしいですか？')) return;
     // 大きなファイルは読み込む前に確かめる（ブラウザのメモリに一度に展開するため。開発用PCでは 422MB・1,320ha を約5秒で読めたが、パソコンによる）
     const MB = files.reduce((t, f) => t + f.size, 0) / 1048576;
-    if (MB > DEM_BIG_MB && !confirm(`選んだファイルは合計 ${fmt(MB)} MB と大きめです。\n読み込みに時間がかかり、メモリの少ないパソコンでは途中で止まることがあります（目安：快適なのは 2km四方・約400ha まで）。\n範囲を絞ったDEMがあれば、そちらがおすすめです。このまま読み込みますか？`)) return;
+    if (MB > DEM_BIG_MB && !confirm(`選んだファイルは合計 ${fmt(MB)} MB と大きめです。\n読み込みに時間がかかり、メモリの少ないパソコンでは途中で止まることがあります（目安：4km四方・約1,600ha まで。小さいほど快適）。\n範囲を絞ったDEMがあれば、そちらがおすすめです。このまま読み込みますか？`)) return;
     await runBusy('ファイルを読み込み中…', async (progress) => {
       const payload = [];
       for (const f of files) payload.push({ name: f.name, buffer: await f.arrayBuffer() });
@@ -891,6 +950,7 @@
     const img = { shade: await im(d.shade, d), slope: await im(d.slope, d), stream: await im(s.img, s), roads: await im(rd.img, rd) };
     S.meta = m;
     S.img = img;
+    resetFocus();
     S.roads = { mask: rd.mask, w: rd.w, h: rd.h, res: rd.res, x0: rd.x0, y0: rd.y0, count: rd.count, length: rd.length };
     S.draft = null;
     resetRoutes();
@@ -943,6 +1003,7 @@
     setMode(null);
     S.meta = null;
     S.img = { shade: null, slope: null, stream: null, roads: null };
+    resetFocus();
     S.roads = null; S.contour = null; S.draft = null; S.snap = null; S.cursor = null; S.guides = null;
     resetRoutes();
     clearHistory();
@@ -987,7 +1048,7 @@
     if (m.sample === 'real') rows.push(['出典', '兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）を改変して利用']);
     let html = '<table class="info-table">' + rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('') + '</table>';
     if (m.sample === 'synthetic') html += '<div class="info-warn">サンプルDEMを取得できなかったため（オフラインなど）、架空の地形で表示しています。</div>';
-    if (m.analysisRes > 1.2 && !(m.decimated > 1)) html += `<div class="info-warn">範囲が広いため、勾配・水系の解析は ${fmt(m.analysisRes, 1)} m 格子で行っています（2km四方・約400ha までなら 1m 格子）。細かく調べたい場所は、範囲を絞ったDEMで開き直すとより正確です。</div>`;
+    if (needsFocus()) html += `<div class="info-warn">範囲が広いため、DEM全体の勾配・水系の解析は ${fmt(m.analysisRes, 1)} m 格子です。<b>対象エリアを指定すると、その範囲とまわり約300mを ${fmt(m.fineRes, 1)} m 格子で解析し直し</b>、路線の探索・評価もその細かさで行います。</div>`;
     if (m.decimated > 1) html += `<div class="info-warn">データが大きいため、${m.decimated} セルごとに間引いて読み込みました（${fmt(m.res, 2)} m メッシュ相当）。範囲を絞ると元の精度で解析できます。</div>`;
     if (!S.epsg) html += '<div class="info-warn">座標系を自動認識できませんでした。画面上部の「座標系」で、データの平面直角座標系（系番号）を選んでください。ルート探索は座標系を選ばなくても使えます。</div>';
     $('demInfo').className = 'small';
@@ -1491,9 +1552,8 @@
       setBadge(`badge${Cap}`, list.length ? `${list.length} 件` : '', list.length > 0);
     }
     const T = areasOf('target');
-    $('targetInfo').innerHTML = T.length
-      ? `対象エリアの合計 <b>${fmtArea(targetUnionArea())}</b>${T.length > 1 ? '（重なりを除く）' : ''}。路網密度は「2 ルート設計」の「② 探索結果」に、斜面長間隔の目安ラインは「① 探索」の下にあります。`
-      : `指定しない場合は、<b>DEM全域</b>${S.meta ? `（${fmtArea(S.meta.validArea)}）` : ''}を対象に目安ライン・支線（自動）・路網密度を計算します（DEM全域を対象にできるのは ${DEM_WIDE_MAX_HA} ha まで）。範囲を絞りたいときだけ指定してください。`;
+    renderTargetInfo();
+    ensureFocus().catch(() => { /* ensureFocus 内で知らせる */ });
     if (T.length) setBadge('badgeTarget', `${T.length} 件・${fmtArea(targetUnionArea())}`, true);
     renderGuidePanel();
     renderFileBtns();
@@ -1502,6 +1562,21 @@
   /* ------------------------------------------------------------------ *
    * タブ・モード
    * ------------------------------------------------------------------ */
+  /** 「対象エリア」欄の説明（広いDEMでは、1m で解析し直したかも示す） */
+  function renderTargetInfo() {
+    const T = areasOf('target');
+    let html = T.length
+      ? `対象エリアの合計 <b>${fmtArea(targetUnionArea())}</b>${T.length > 1 ? '（重なりを除く）' : ''}。路網密度は「2 ルート設計」の「② 探索結果」に、斜面長間隔の目安ラインは「① 探索」の下にあります。`
+      : `指定しない場合は、<b>DEM全域</b>${S.meta ? `（${fmtArea(S.meta.validArea)}）` : ''}を対象に目安ライン・支線（自動）・路網密度を計算します（DEM全域を対象にできるのは ${DEM_WIDE_MAX_HA} ha まで）。範囲を絞りたいときだけ指定してください。`;
+    if (needsFocus()) {
+      const I = focus.info, ar = fmt(S.meta.analysisRes, 1);
+      if (!T.length) html += `<div class="info-note">このDEMは広いため、全体の解析は ${ar} m 格子です。対象エリアを指定すると、その範囲とまわりを <b>1m 格子</b>で解析し直し、より細かく地形を捉えます。</div>`;
+      else if (focus.busy) html += '<div class="info-note">対象エリアとそのまわりを 1m 格子で解析し直しています…</div>';
+      else if (I && I.res) html += `<div class="info-note ok">対象エリアとまわり約 ${I.margin} m は <b>${fmt(I.res, 1)} m 格子</b>で解析しています（それ以外は ${ar} m 格子）。</div>`;
+      else if (I && I.tooWide) html += `<div class="info-warn">対象エリアの外枠（まわり100mを含む）が約400haを超えるため、全体と同じ ${ar} m 格子で解析しています。1m で解析するには、対象エリアを絞ってください。</div>`;
+    }
+    $('targetInfo').innerHTML = html;
+  }
   function setTab(tab) {
     S.tab = tab;
     document.querySelectorAll('.tab').forEach((b) => {
