@@ -19,6 +19,7 @@
   --goal: #d9480f;
   --radius: 10px;
   --shadow: 0 2px 10px rgba(20, 40, 30, .12);
+  --topbar-h: 56px;
   --sidebar-w: 330px;
   --profile-h: 260px;
   --eval-w: 540px;
@@ -37,7 +38,7 @@ button, select, input { font: inherit; color: inherit; }
 /* ---------- 上部バー ---------- */
 .topbar {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  height: 56px; padding: 0 16px; background: var(--forest); color: #fff; flex: none;
+  height: var(--topbar-h); padding: 0 16px; background: var(--forest); color: #fff; flex: none;
   box-shadow: 0 1px 0 rgba(0,0,0,.15);
 }
 .brand { display: flex; align-items: center; gap: 10px; flex: none; }
@@ -240,7 +241,8 @@ button, select, input { font: inherit; color: inherit; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .progress { height: 5px; background: var(--forest-3); border-radius: 99px; margin-top: 10px; overflow: hidden; }
 .progress > div { height: 100%; width: 0; background: var(--forest-2); transition: width .2s; }
-.toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 9px 16px; border-radius: 8px; font-size: 13px; box-shadow: var(--shadow); max-width: 70%; z-index: 6; line-height: 1.5; }
+/* お知らせ：画面全体の左右の中央（Ver.1.27）。縦は地図の上端から 14px（上部バーの下）。長い文は幅 60vw で折り返し、左右は常に中央 */
+.toast { position: fixed; left: 50%; top: calc(var(--topbar-h) + 14px); transform: translateX(-50%); width: max-content; max-width: min(60vw, 760px); box-sizing: border-box; background: var(--ink); color: #fff; padding: 9px 16px; border-radius: 8px; font-size: 13px; box-shadow: var(--shadow); z-index: 6; line-height: 1.5; }
 .toast.error { background: #a51140; }
 
 /* ---------- 画面下のドック：路線の評価（左）＋縦断面図（右） ---------- */
