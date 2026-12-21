@@ -417,10 +417,12 @@ button, select, input { font: inherit; color: inherit; }
 /* 排水施設（推奨）の凡例：横断溝＝路線を横切る青い短い線、洗い越し＝青いひし形 */
 .lg-drain { margin-top: 3px; font-size: 11px; }
 .lg-drain .lg-chk { font-size: 11px; white-space: nowrap; }
-.dr-ico { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; color: var(--muted); font-size: 10.5px; }
+.dr-ico { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+.lg-drain-soil { padding-left: 22px; font-size: 11px; }
+.lg-drain-soil .chk-label { color: var(--muted); white-space: nowrap; }
+.lg-drain-soil select.mini { min-width: 0; flex: 0 1 auto; }
 .dr-cross { display: inline-block; width: 10px; height: 3px; background: #1971c2; border-radius: 2px; transform: rotate(90deg); margin: 0 1px 0 2px; }
 .dr-ford { display: inline-block; width: 7px; height: 7px; background: #1971c2; transform: rotate(45deg); margin: 0 2px 0 6px; }
-.lg-drain select.mini { max-width: 9.5em; }
 
 /* ---------- 地図：エリア描画中の操作バー ---------- */
 .draw-bar {
@@ -540,7 +542,24 @@ button, select, input { font: inherit; color: inherit; }
 .result-actions { justify-content: space-between; }
 
 /* ---------- v0.8.0：上部の「元に戻す」「全リセット」 ---------- */
-.top-tools { display: flex; gap: 6px; margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(255,255,255,.18); }
+.top-tools { display: flex; align-items: center; gap: 6px; margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(255,255,255,.18); }
+/* ファイル操作（新規・開く・保存）：つながった3つのボタン */
+.file-group { display: inline-flex; border: 1px solid rgba(255,255,255,.3); border-radius: 8px; background: rgba(255,255,255,.08); margin-right: 4px; }
+.fg-btn {
+  position: relative; display: inline-flex; align-items: center; gap: 5px; padding: 7px 11px; border: 0; background: transparent;
+  color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background .15s;
+}
+.fg-btn:first-child { border-radius: 7px 0 0 7px; }
+.fg-btn:last-child { border-radius: 0 7px 7px 0; }
+.fg-btn + .fg-btn { border-left: 1px solid rgba(255,255,255,.22); }
+.fg-btn:hover:not(:disabled) { background: rgba(255,255,255,.16); }
+.fg-btn:focus-visible { outline: 2px solid #ffd43b; outline-offset: -2px; }
+.fg-btn:disabled { opacity: .45; cursor: not-allowed; }
+.fg-btn svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* 保存していない変更があるときの印 */
+.fg-btn.dirty::after { content: ''; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: #ffd43b; box-shadow: 0 0 0 2px var(--forest); }
+.pd-table { margin: 4px 0 8px; }
+.pd-table td { word-break: break-all; }
 .top-tools .btn { padding: 7px 11px; gap: 5px; }
 .top-tools .ico { font-size: 14px; line-height: 1; }
 
@@ -564,3 +583,4 @@ button, select, input { font: inherit; color: inherit; }
 .rgroup.off .rg-name::after { content: '（非表示）'; font-weight: 500; color: var(--muted); }
 .legend-kinds .chk { white-space: nowrap; font-size: 11px; }
 .legend-kinds .ln { width: 14px; }
+.nowrap { white-space: nowrap; }

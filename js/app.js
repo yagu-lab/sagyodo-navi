@@ -9,7 +9,7 @@
  *    （例外は起点・終点で接続する相手の道の出入り口だけ。支線（自動）は交差する形しか見つからなければ作らない）
  *  - 点の置き方は全種類で共通：起点を置くと「終点」待ちへ進む。幹線が1本もないときは最初から「起点」待ち。
  *    支線（手動）は任意（「＋ 支線を追加」で作る）。地図上の路線・点はクリックで選択、「選択解除」（Esc）で選択なしに戻る
- *  - 「元に戻す」（Ctrl+Z / ⌘Z・最大30手）、「全リセット」、種類ごとの表示／非表示・まとめて削除
+ *  - 「元に戻す」（Ctrl+Z / ⌘Z・最大30手）、プロジェクトの「新規・開く・保存」、種類ごとの表示／非表示・まとめて削除
  *  - 既設路網（読込・推定）・設計済み路線へ点をスナップできる
  *  - 回避エリアは探索で通行禁止、対象エリアは路網密度の計算に使う（重なりは回避が優先）
  */
@@ -87,7 +87,7 @@
     roads: null,            // 既設路網（推定） {mask, w, h, res, x0, y0, count, length}
     contour: null,          // {minor: Path2D, major: Path2D, x0, y0}
     networks: [],           // 既設路網（読込） {id, name, lines:[{pts, name}], length}
-    guides: null,           // 支線の目安ライン {base, spacing, lines:[{level, z, pts, length}], baseLines, total, areaHa, uncovered, sig, roadsSig}
+    guides: null,           // 支線の目安ライン {base, spacing, lines:[{level, z, pts, length}], baseLines, total, areaHa, extended, free, sig, roadsSig}
     areas: [],              // エリア {id, cat:'avoid'|'target', type:'polygon', rings, name} | {..., type:'brush', pts, r}
     routes: [],             // 路線 {id, kind:'main'|'branch'|'auto', name, color, parent, pts:{start, vias, goal}, result, partial, fail}
     sel: null,              // 選択中の路線 id（null＝選択なし）
@@ -117,6 +117,7 @@
   }
   /** 操作の直前に呼ぶ（label: 「元に戻す」で何が戻るか） */
   function remember(label) {
+    markDirty();
     history.push(snapshot(label));
     if (history.length > HISTORY_MAX) history.shift();
     updateUndo();
@@ -499,13 +500,14 @@
   const DRAIN_COLOR = '#1971c2';
   const drainMemo = new WeakMap();
   const DRAIN_SOIL_KEY = 'sagyodo-navi.drainSoil';
+  const DRAIN_SHOW_KEY = 'sagyodo-navi.drainShow';   // 排水施設の表示／非表示（使う人の好み。次に開いたときの初期状態になる。「新規」でも消さない）
   const drainSoil = () => ($('selDrainSoil').value === 'soft' ? 'soft' : 'normal');
   function drainsOf(r) {
     const res = r && r.result;
     if (!res) return null;
     const soil = drainSoil();
     let m = drainMemo.get(res);
-    if (!m || m.soil !== soil) { m = { soil, plan: E.drainPlan(res.profile, { soil, gradeStd: res.stats.gradeStd }) }; drainMemo.set(res, m); }
+    if (!m || m.soil !== soil) { m = { soil, plan: E.drainPlan(res.profile, { soil }) }; drainMemo.set(res, m); }
     return m.plan;
   }
   /** 横断溝＝路線を横切る青い短い線、洗い越し＝青いひし形 */
@@ -850,22 +852,26 @@
   async function loadFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length || S.busy) return;
+    // プロジェクトファイル（「保存」で作った .json）を落としたときは開く
+    if (files.length === 1 && /\.json$/i.test(files[0].name) && (await files[0].slice(0, 300).text()).includes(PROJ_FORMAT)) { openProjectFile(files[0]); return; }
     if (!files.some((f) => /\.tiff?$/i.test(f.name))) {
       if (S.meta && files.some((f) => /\.(zip|shp|geojson|json)$/i.test(f.name))) { loadNetwork(files); return; }
       toast('GeoTIFF（.tif / .tiff）ファイルを選んでください。', true);
       return;
     }
-    if (S.routes.some((r) => r.result) && !confirm('新しいDEMデータを読み込むと、設計した路線は消去されます。よろしいですか？')) return;
+    if (!pendingProject && S.routes.some((r) => r.result) && !confirm('新しいDEMデータを読み込むと、設計した路線は消去されます。よろしいですか？')) return;
     await runBusy('ファイルを読み込み中…', async (progress) => {
       const payload = [];
       for (const f of files) payload.push({ name: f.name, buffer: await f.arrayBuffer() });
       const v = await call('loadFiles', { files: payload }, progress, payload.map((p) => p.buffer));
       await applyDem(v);
     });
+    await afterDemLoaded();
   }
   async function loadSample() {
     if (S.busy) return;
     if (S.routes.some((r) => r.result) && !confirm('サンプルを読み込むと、設計した路線は消去されます。よろしいですか？')) return;
+    pendingProject = null;
     await runBusy('サンプル地形を準備中…', async (progress) => {
       const v = await call('loadSample', {}, progress);
       await applyDem(v);
@@ -1443,7 +1449,7 @@
       const A = G.areaHa, cur = lengthInTargets(baseRoutes());   // 支線（自動）は目安ラインと入れ替わるものなので足さない（二重計上を防ぐ）
       html = `<b>${fmt(G.lines.length)}</b> 本・計 <b>${fmt(G.total)} m</b>　整備後の路網密度 約 <b>${fmt((cur + G.total) / A)} m/ha</b>`;
       if (G.extended > 0.05) html += `<br><span class="muted">対象エリアの面積の ${fmt(G.extended * 100)}% は、道の端より横の斜面（道へ真下・真上にたどれない所）です。ここは等高線に沿ってラインを延ばしています。</span>`;
-      if (G.uncovered > 0.05) html += `<br><span class="muted">対象エリアの面積の ${fmt(G.uncovered * 100)}% は、近くにたどれる斜面がないため、ラインを引いていません。</span>`;
+      if (G.free > 0.05) html += `<br><span class="muted">対象エリアの面積の ${fmt(G.free * 100)}% は、道のない斜面（谷の向こう側など）です。ここは谷底から尾根までを間隔ごとに等分してラインを引いています。</span>`;
       if (autos.some((r) => r.gid !== G.stamp)) html += '<br><span class="warn-text">今ある支線（自動）は、前の目安ラインから作ったものです。「支線（自動）」タブの「作り直す」で入れ替わります。</span>';
       if (G.base !== base) html += '<br><span class="warn-text">刻み方が変わりました。「引き直す」で反映されます。</span>';
       else if (G.roadsSig !== roadsSig()) html += '<br><span class="warn-text">基線の道が変わりました。「引き直す」で反映されます。</span>';
@@ -1485,6 +1491,7 @@
       : `指定しない場合は、<b>DEM全域</b>${S.meta ? `（${fmtArea(S.meta.validArea)}）` : ''}を対象に目安ライン・支線（自動）・路網密度を計算します（DEM全域を対象にできるのは ${DEM_WIDE_MAX_HA} ha まで）。範囲を絞りたいときだけ指定してください。`;
     if (T.length) setBadge('badgeTarget', `${T.length} 件・${fmtArea(targetUnionArea())}`, true);
     renderGuidePanel();
+    renderFileBtns();
   }
 
   /* ------------------------------------------------------------------ *
@@ -2182,6 +2189,174 @@
     toast(`${routes.length} 路線を ${out.ext.toUpperCase()} で出力しました。${DISCLAIMER}。`);
   }
 
+  /* ------------------------------------------------------------------ *
+   * プロジェクトファイル（新規・開く・保存。Ver.1.15）
+   *  作業途中のデータ一式を JSON（.json）に保存し、開いて続きから編集する。DEM は大きいので含めず、
+   *  ファイル名・範囲・メッシュ・座標系を記録して、開くときに同じ DEM を読み込んでもらう（サンプルは自動で読む）。
+   *  路線は探索し直さず、保存した線形をそのまま評価し直す（保存時と同じ形で開け、アプリの版が上がっても変わらない）
+   * ------------------------------------------------------------------ */
+  const PROJ_FORMAT = 'sagyodo-navi-project', PROJ_VERSION = 1;
+  let projDirty = false;        // 保存していない変更がある（保存ボタンの印・ページを閉じるときの確認）
+  let pendingProject = null;    // DEM の読み込みを待っているプロジェクト
+  let leaving = false;          // 「新規」で読み込み直すとき（閉じるときの確認を出さない）
+  const hasWork = () => S.routes.length > 0 || S.areas.length > 0 || S.networks.length > 0 || !!S.guides;
+  function markDirty() { projDirty = true; renderFileBtns(); }
+  function renderFileBtns() {
+    $('btnSave').disabled = !S.meta;
+    $('btnSave').classList.toggle('dirty', projDirty && hasWork());
+    $('btnSave').title = !S.meta ? 'DEMデータを読み込むと保存できます'
+      : projDirty && hasWork() ? '保存していない変更があります。作業中のデータ一式をプロジェクトファイル（.json）に保存します（Ctrl+S / ⌘S）'
+        : '作業中のデータ一式をプロジェクトファイル（.json）に保存します（Ctrl+S / ⌘S）';
+  }
+  /** 座標は cm、そのほかの小数も 2 桁に丸める（ファイルを小さくする。ID などの整数は変わらない） */
+  const roundNum = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 100) / 100 : v);
+  function buildProject() {
+    const m = S.meta;
+    return {
+      format: PROJ_FORMAT, version: PROJ_VERSION, app: `作業道NAVI ${$('brandVer').textContent}`, saved: new Date().toISOString(),
+      note: 'DEM（地形データ）はこのファイルに含まれません。開くときに、下の dem と同じ DEM を読み込んでください。' + DISCLAIMER,
+      dem: { name: m.name, sample: m.sample || null, x0: m.x0, y0: m.y0, x1: m.x1, y1: m.y1, res: m.res, w: m.w, h: m.h, epsg: m.epsg || null },
+      epsg: S.epsg,
+      params: S.paramsSet ? JSON.parse(S.paramsSet) : readParams(),   // 路線を探索した探索条件
+      guideUi: { base: guideBase(), spacing: +$('guideS').value },
+      display: { drainSoil: drainSoil() },
+      networks: S.networks,
+      areas: S.areas,
+      guides: S.guides,
+      routes: S.routes.map((r) => ({
+        id: r.id, kind: r.kind, name: r.name, parent: r.parent, pts: r.pts, guide: r.guide || null, gid: r.gid,
+        result: r.result ? { line: r.result.line, switchbacks: r.result.switchbacks || [], gridRes: r.result.gridRes } : null,
+        partial: r.partial || null, fail: r.fail ? { reason: r.fail.reason } : null,
+      })),
+    };
+  }
+  function projFileName() {
+    const d = new Date(), pad = (v) => String(v).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+    const stem = S.meta.sample ? 'サンプル' : String(S.meta.name || 'dem').replace(/\.[^.]*$/, '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
+    return `${stem}_作業道NAVI_${stamp}.json`;
+  }
+  async function saveProject() {
+    if (!S.meta) { toast('DEMデータを読み込んでから保存してください。', true); return; }
+    if (S.busy || routeQueue.size) { toast('探索中は保存できません。終わってからもう一度押してください。', true); return; }
+    const text = JSON.stringify(buildProject(), roundNum);
+    let name = projFileName();
+    try {
+      // 保存先を選べるブラウザ（Chrome・Edge）では「名前を付けて保存」、ほかはダウンロード
+      if (window.showSaveFilePicker) {
+        const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: '作業道NAVI プロジェクト', accept: { 'application/json': ['.json'] } }] });
+        const w = await h.createWritable();
+        await w.write(text); await w.close();
+        name = h.name;
+      } else download(text, name, 'application/json');
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;   // 保存先の選択をやめた
+      download(text, name, 'application/json');
+    }
+    projDirty = false;
+    renderFileBtns();
+    toast(`プロジェクトを保存しました（${name}・${fmt(text.length / 1024)} KB）。DEMデータはファイルに含まれないので、DEM のファイルも一緒に残してください。`);
+  }
+  /** 開いた DEM が保存時の DEM と同じか（範囲が格子 2 つ分・1m 以内で一致） */
+  function demMatches(d) {
+    const m = S.meta;
+    if (!m || !d) return false;
+    const tol = Math.max(1, 2 * Math.max(m.res, d.res || 0));
+    return ['x0', 'y0', 'x1', 'y1'].every((k) => Math.abs(m[k] - d[k]) <= tol);
+  }
+  async function openProjectFile(file) {
+    if (!file || S.busy) return;
+    let P;
+    try { P = JSON.parse(await file.text()); } catch (e) { P = null; }
+    if (!P || P.format !== PROJ_FORMAT || !P.dem) { toast('作業道NAVI のプロジェクトファイル（「保存」で作った .json）を選んでください。', true); return; }
+    if (hasWork() && !confirm('プロジェクトを開くと、今の作業（路線・エリア・既設路網・目安ライン）は開いたファイルの内容に置き換わります。よろしいですか？' +
+      (projDirty ? '\n※ 保存していない変更があります。残すときは「キャンセル」を押して、先に「保存」してください。' : ''))) return;
+    P.fileName = file.name;
+    if (P.version > PROJ_VERSION) toast('新しい版の作業道NAVI で保存されたファイルです。一部の内容を読めない場合があります。', true);
+    if (S.meta && demMatches(P.dem)) { await applyProject(P); return; }
+    if (P.dem.sample) {   // サンプルで作ったプロジェクトは、サンプルを自動で読み込む
+      pendingProject = P;
+      await runBusy('サンプル地形を準備中…', async (progress) => applyDem(await call('loadSample', {}, progress)));
+      await afterDemLoaded();
+      return;
+    }
+    pendingProject = P;
+    const d = P.dem, c = CRS.BY_EPSG[P.epsg];
+    $('pdName').textContent = d.name || '（不明）';
+    $('pdExtent').innerHTML = `${fmt(d.x1 - d.x0)} m × ${fmt(d.y0 - d.y1)} m<br><span class="muted nowrap">X ${fmt(d.x0)}〜${fmt(d.x1)}</span>　<span class="muted nowrap">Y ${fmt(d.y1)}〜${fmt(d.y0)}</span>`;
+    $('pdRes').textContent = `${fmt(d.res, 2)} m`;
+    $('pdCrs').textContent = c ? c.label : P.epsg ? `EPSG:${P.epsg}` : '未設定';
+    $('dlgProjDem').returnValue = '';
+    $('dlgProjDem').showModal();
+  }
+  /** DEM の読み込みが終わったら、待っているプロジェクトを開く */
+  async function afterDemLoaded() {
+    const P = pendingProject;
+    if (!P || !S.meta) return;
+    pendingProject = null;
+    if (!demMatches(P.dem) && !confirm(`読み込んだDEMの範囲が、プロジェクトを保存したときのDEM（${P.dem.name}）と一致しません。\nこのまま開くと、路線が地形とずれたり、評価が保存時と変わったりします。開きますか？`)) {
+      toast('プロジェクトを開くのをやめました。正しいDEMを読み込んでから、もう一度「開く」を押してください。', true);
+      return;
+    }
+    await applyProject(P);
+  }
+  async function applyProject(P) {
+    setMode(null);
+    if (!S.meta.epsg && P.epsg) setCrs(P.epsg, false);   // DEM に座標系がなければ保存時の設定を使う
+    if (P.params) { writeParams(Object.assign(readParams(), P.params)); saveParams(); }
+    S.paramsSet = JSON.stringify(readParams());
+    if (P.display && P.display.drainSoil) $('selDrainSoil').value = P.display.drainSoil === 'soft' ? 'soft' : 'normal';
+    if (P.guideUi) {
+      const b = document.querySelector(`input[name="gBase"][value="${P.guideUi.base}"]`);
+      if (b) b.checked = true;
+      if (P.guideUi.spacing) { $('guideS').value = P.guideUi.spacing; $('guideSVal').textContent = `${$('guideS').value} m`; }
+    }
+    resetRoutes();
+    S.networks = Array.isArray(P.networks) ? P.networks : [];
+    S.areas = Array.isArray(P.areas) ? P.areas : [];
+    S.guides = null;   // 目安ラインは路線を復元してから戻す（基線の道がないと消されるため）
+    const src = Array.isArray(P.routes) ? P.routes : [];
+    const routes = src.map((q) => ({
+      id: q.id, kind: KINDS.includes(q.kind) ? q.kind : 'branch', name: q.name, parent: q.parent ?? null,
+      pts: { start: q.pts.start || null, vias: q.pts.vias || [], goal: q.pts.goal || null },
+      result: null, partial: q.partial || null, fail: q.fail || null, guide: q.guide || null, gid: q.gid,
+    }));
+    nextId = 1 + Math.max(0, ...routes.map((r) => r.id), ...S.areas.map((a) => a.id), ...S.networks.map((n) => n.id));
+    S.routes = routes;
+    let bad = 0;
+    await runBusy('路線を復元中…', async (progress) => {
+      const params = readParams();
+      for (let i = 0; i < src.length; i++) {
+        const q = src[i].result;
+        if (!q || !Array.isArray(q.line) || q.line.length < 2) continue;
+        progress(`路線を復元中…（${i + 1}/${src.length}）`, i / src.length);
+        try {
+          const ev = await call('evaluate', { line: q.line, params, switchbacks: q.switchbacks || [] });
+          routes[i].result = Object.assign({ ok: true, line: q.line, switchbacks: q.switchbacks || [], gridRes: q.gridRes, expanded: 0 }, ev);
+        } catch (e) { bad++; routes[i].fail = { reason: 'outside' }; }
+      }
+    });
+    S.guides = P.guides && Array.isArray(P.guides.lines) ? P.guides : null;
+    clearHistory();
+    projDirty = false;
+    renderFileBtns();
+    renderDataPanel();
+    setTab(routes.length ? 'design' : 'data');
+    renderRoutePanel();
+    view.requestRender();
+    const nr = routes.length;
+    toast(`プロジェクト「${P.fileName}」を開きました（路線 ${nr} 本・エリア ${S.areas.length} 件・既設路網 ${S.networks.length} 件${S.guides ? '・目安ライン' : ''}）。続きから編集できます。` +
+      (bad ? `（${bad} 本はDEMの範囲外のため復元できませんでした）` : ''), bad > 0);
+  }
+  function newProject() {
+    if (S.busy) return;
+    if (!confirm('新しいプロジェクトを始めますか？\n読み込んだDEM・既設路網・エリア・路線・目安ライン・探索条件がすべて消え、起動直後の状態に戻ります（元に戻せません）。' +
+      (projDirty && hasWork() ? '\n※ 保存していない変更があります。残すときは「キャンセル」を押して、先に「保存」してください。' : ''))) return;
+    try { localStorage.removeItem(PARAM_KEY); localStorage.removeItem(DRAIN_SOIL_KEY); } catch (e) { /* 無視 */ }
+    leaving = true;
+    location.reload();
+  }
+
   /** 画面下のドック：選んだ路線の評価（左）と縦断面図（右） */
   function showRouteResult() {
     const box = $('resultBox');
@@ -2252,10 +2427,13 @@
     const by = plan.counts.by || {};
     const T = E.DRAIN_TYPE, line = (t) => (by[t] ? `・${T[t]}：${by[t]} 箇所\n` : '');
     return `地図・縦断面図の青い印の位置に、排水施設を置くことをおすすめします（図上の目安）。\n` +
-      line('ford') + line('curve') + line('sag') + line('junction') + line('end') + line('interval') +
-      `横断溝の間隔の目安：${plan.base} m（縦断勾配 5°未満は ${fmt(plan.base * 1.5)} m、標準超は ${fmt(plan.base * 0.7)} m）。土質は「表示・凡例」で切り替えられます。\n` +
+      Object.keys(T).map(line).join('') +
+      (plan.soil === 'soft'
+        ? '横断溝の間隔の目安（侵食されやすい土質）：縦断勾配 10%（約5.7°）未満 15 m・それ以上 10 m。'
+        : '横断溝の間隔の目安：縦断勾配 10%（約5.7°）未満 20 m・10〜15% 15 m・15%（約8.5°）以上 10 m。') +
+      '兵庫県「森林作業道開設の手引き」が例示する静岡県の基準によります。土質は「表示・凡例」で切り替えられます。\n' +
       (plan.flat >= 40 ? `縦断勾配 1°未満が 40m 以上続く平坦区間が計 ${fmt(plan.flat)} m あります。波形勾配にならず滞水しやすいので、路面の高さに緩い起伏を付けるか、側溝・横断溝を検討してください。\n` : '') +
-      '根拠：指針 第2-3（排水施設）・仕様書 第4条・第6条6。指針は間隔の数値を示していないため、間隔は本アプリの目安です。現地の土質・湧水・集水を確認して決めてください。';
+      '根拠：国の指針 第2-3・仕様書 第6条6、兵庫県 森林作業道作設指針 第2-3、開設の手引き（尾根と谷で排水する）。指針自体は間隔の数値を示していないため、図上の目安です。現地の土質・湧水・集水を確認して決めてください。';
   }
 
   /** 評価・縦断勾配の色の意味（「ⓘ 色の意味」） */
@@ -2325,8 +2503,15 @@
       'opDem', 'opShade', 'opSlope', 'opStream', 'opRoads', 'opNetwork'].forEach((id) => $(id).addEventListener('input', () => view.requestRender()));
     $('btnFocus').onclick = toggleFocus;
     // 排水施設（推奨）：表示と土質（線形は変わらないので、確かめずにすぐ描き直す。土質はブラウザに保存）
-    try { const v = localStorage.getItem(DRAIN_SOIL_KEY); if (v) $('selDrainSoil').value = v; } catch (e) { /* 保存不可 */ }
-    $('lyDrain').addEventListener('change', () => { renderRoutePanel(); view.requestRender(); });
+    try {
+      const v = localStorage.getItem(DRAIN_SOIL_KEY); if (v) $('selDrainSoil').value = v;
+      const d = localStorage.getItem(DRAIN_SHOW_KEY); if (d) $('lyDrain').checked = d === '1';
+    } catch (e) { /* 保存不可 */ }
+    $('lyDrain').addEventListener('change', (e) => {
+      // 手で切り替えたときだけ覚える（「路網だけ表示」による一時的な切り替えは覚えない）
+      if (e.isTrusted && !S.focusSaved) try { localStorage.setItem(DRAIN_SHOW_KEY, e.target.checked ? '1' : '0'); } catch (er) { /* 保存不可 */ }
+      renderRoutePanel(); view.requestRender();
+    });
     $('selDrainSoil').onchange = (e) => {
       try { localStorage.setItem(DRAIN_SOIL_KEY, e.target.value); } catch (er) { /* 保存不可 */ }
       renderRoutePanel(); view.requestRender();
@@ -2399,14 +2584,18 @@
     $('lyGuide').addEventListener('change', renderGuidePanel);
     for (const k of KINDS) $(KIND_LAYER[k]).addEventListener('change', () => setKindShown(k, $(KIND_LAYER[k]).checked));
     $('kindLead').onclick = (e) => { const b = e.target.closest('[data-goto]'); if (b && !b.disabled) setKind(b.dataset.goto); };
-    // 元に戻す・全リセット
+    // 元に戻す
     $('btnUndo').onclick = undo;
-    $('btnResetAll').onclick = () => {
-      if (S.busy) return;
-      if (!confirm('すべてのデータを消去して初期状態に戻しますか？\n読み込んだDEM・既設路網・エリア・路線・目安ライン・探索条件がすべて消え、起動直後の状態に戻ります（元に戻せません）。')) return;
-      try { localStorage.removeItem(PARAM_KEY); localStorage.removeItem(DRAIN_SOIL_KEY); } catch (e) { /* 無視 */ }
-      location.reload();
-    };
+    // ファイル（新規・開く・保存）
+    $('btnNew').onclick = newProject;
+    $('btnOpenProj').onclick = () => { if (!S.busy) $('fileProj').click(); };
+    $('fileProj').onchange = (e) => { openProjectFile(e.target.files[0]); e.target.value = ''; };
+    $('btnSave').onclick = saveProject;
+    $('dlgProjDem').addEventListener('close', () => {
+      if ($('dlgProjDem').returnValue === 'pick') $('fileDem').click();
+      else { pendingProject = null; toast('プロジェクトを開くのをやめました。'); }
+    });
+    window.addEventListener('beforeunload', (e) => { if (!leaving && projDirty && hasWork()) { e.preventDefault(); e.returnValue = ''; } });
     $('btnGuideClear').onclick = clearGuides;
     $('btnGuideRoutes').onclick = createGuideRoutes;
     $('btnGuideRoutesClear').onclick = () => deleteKind('auto');
@@ -2488,6 +2677,8 @@
       $('btnProfileToggle').textContent = p.classList.contains('collapsed') ? '▴' : '▾';
     };
     document.addEventListener('keydown', (e) => {
+      // 保存（Ctrl+S / ⌘S）は、ブラウザの「ページを保存」の代わりに、どこからでもプロジェクトを保存する
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 's' || e.key === 'S')) { e.preventDefault(); if (!document.querySelector('dialog[open]')) saveProject(); return; }
       // 小窓（使い方・探索条件の変更・データ出力）を開いている間と、文字を入力する欄ではキー操作を横取りしない
       if (document.querySelector('dialog[open]') || e.target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea')) return;
       const poly = S.draft && S.draft.type === 'polygon';

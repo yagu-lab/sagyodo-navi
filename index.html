@@ -26,7 +26,7 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.14</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.15</span>
       </div>
     </div>
     <div class="top-actions">
@@ -41,8 +41,17 @@
         <span id="crsBadge" class="badge" hidden></span>
       </label>
       <div class="top-tools">
+        <!-- ファイル操作（プロジェクトの新規・開く・保存）。ひとまとまりの部品にする -->
+        <div class="file-group" role="group" aria-label="プロジェクトファイル">
+          <button id="btnNew" class="fg-btn" title="新しいプロジェクトを始めます。読み込んだデータ・エリア・路線・目安ライン・探索条件をすべて消し、起動直後の状態に戻します（確認が出ます）">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6z"/><path d="M9 2v4h4"/><path d="M8 8v4M6 10h4"/></svg>新規</button>
+          <button id="btnOpenProj" class="fg-btn" title="「保存」で作ったプロジェクトファイル（.json）を開いて、続きから編集します（地図にドラッグしても開けます）">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.7l1.5 1.6h4.8A1.5 1.5 0 0 1 14 6.1v5.4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M2 7h12"/></svg>開く</button>
+          <button id="btnSave" class="fg-btn" disabled title="DEMデータを読み込むと保存できます">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.2"/><path d="M5 6.9 8 9.9l3-3"/><path d="M2.5 10.5V12A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5v-1.5"/></svg>保存</button>
+        </div>
+        <input type="file" id="fileProj" accept=".json,application/json" hidden>
         <button id="btnUndo" class="btn btn-ghost" disabled title="元に戻せる操作はありません"><span class="ico">↶</span>元に戻す</button>
-        <button id="btnResetAll" class="btn btn-ghost" title="読み込んだデータ・エリア・路線・目安ライン・探索条件をすべて消し、起動直後の状態に戻します"><span class="ico">⟲</span>全リセット</button>
         <button id="btnHelp" class="btn btn-ghost">使い方</button>
       </div>
     </div>
@@ -337,8 +346,12 @@
                 <span class="wide lg-sb"><i class="sb-badge">SB</i><span class="lg-text">スイッチバック<small>止め線付きの短い線＝踊り場（突っ込み）</small></span></span>
               </div>
               <div class="layer-row lg-drain">
-                <label class="chk lg-chk" title="指針・仕様書の排水の考え方から、横断溝・洗い越しを置くとよい位置を路線上に示します（図上の目安）"><input type="checkbox" id="lyDrain" checked> 排水施設（推奨）<span class="dr-ico"><i class="dr-cross"></i>横断溝<i class="dr-ford"></i>洗い越し</span></label>
-                <select id="selDrainSoil" class="mini" title="横断溝の間隔の目安を決める土質。侵食されやすい土質（まさ土・山砂・しらす・火山灰土・粘性土 等）では間隔を短くします">
+                <label class="chk lg-chk" title="指針・仕様書・兵庫県の手引きの排水の考え方から、横断溝・洗い越しを置くとよい位置を路線上に示します（図上の目安）"><input type="checkbox" id="lyDrain" checked> 排水施設（推奨）</label>
+                <span class="dr-ico"><i class="dr-cross"></i>横断溝<i class="dr-ford"></i>洗い越し</span>
+              </div>
+              <div class="layer-row lg-drain-soil">
+                <label class="chk-label" for="selDrainSoil">横断溝の間隔</label>
+                <select id="selDrainSoil" class="mini" title="横断溝の間隔の目安を決める土質。標準：縦断勾配 10%未満 20m・10〜15% 15m・15%以上 10m。侵食されやすい土質（まさ土・火山灰土・粘性土 等）では一段短くします">
                   <option value="normal">標準の土質</option>
                   <option value="soft">侵食されやすい土質</option>
                 </select>
@@ -444,6 +457,23 @@
       </div>
     </form>
   </dialog>
+  <dialog id="dlgProjDem" class="dialog dialog-sm">
+    <form method="dialog">
+      <h2>DEMデータを読み込んでください</h2>
+      <p>プロジェクトファイルには、容量の大きい地形データ（DEM）は含まれていません。保存したときと<b>同じDEM</b>を選ぶと、続きから開きます。</p>
+      <table class="info-table pd-table">
+        <tr><th>ファイル名</th><td id="pdName"></td></tr>
+        <tr><th>範囲</th><td id="pdExtent"></td></tr>
+        <tr><th>メッシュ</th><td id="pdRes"></td></tr>
+        <tr><th>座標系</th><td id="pdCrs"></td></tr>
+      </table>
+      <p class="muted small">複数のタイルに分かれたDEMは、保存したときと同じタイルをまとめて選んでください。範囲が違うDEMを選ぶと、確認が出ます。</p>
+      <div class="dlg-btns">
+        <button value="cancel" class="btn">キャンセル</button>
+        <button value="pick" class="btn btn-primary" autofocus>📂 DEMデータを選ぶ</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="dlgExport" class="dialog dialog-sm">
     <form method="dialog">
       <h2>データ出力</h2>
@@ -507,7 +537,8 @@
         <li>点はドラッグで移動、右クリックで削除。ほかの路線の線や点にマウスを重ねると指差しのカーソルになって線が光り、クリックで選択できます。</li>
         <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>
         <li>エリアの上で右クリックすると、そのエリアを削除できます。</li>
-        <li>画面右上の「<b>↶ 元に戻す</b>」（Ctrl+Z / ⌘Z）で、点の配置・路線の削除・目安ライン・エリアなどの操作を1手ずつ（最大30手）取り消せます。「<b>⟲ 全リセット</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
+        <li>画面右上の「<b>↶ 元に戻す</b>」（Ctrl+Z / ⌘Z）で、点の配置・路線の削除・目安ライン・エリアなどの操作を1手ずつ（最大30手）取り消せます。</li>
+        <li><b>作業の保存と続き</b>：画面右上の「<b>保存</b>」（Ctrl+S / ⌘S）で、作業中のデータ一式（座標系・対象エリア・回避エリア・既設路網・幹線・支線・支線（自動）・目安ライン・探索条件）をプロジェクトファイル（.json）に保存します。「<b>開く</b>」でそのファイルを選ぶと続きから編集できます（地図にドラッグしても開けます）。DEM は容量が大きいためファイルに含まれません。開くときに同じDEMを選ぶよう案内が出ます（サンプルは自動で読み込みます）。保存していない変更があると「保存」に黄色の印が付きます。「<b>新規</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
       </ul>
       <h3>サンプルデータについて</h3>
       <p class="help-lead">「サンプルで試す」の地形は、兵庫県の 50cmメッシュ DEM の一部（600m × 450m。ジグザグに登る線形を試しやすい一様な山腹）を切り出し、Float32 形式に変換して使っています。</p>

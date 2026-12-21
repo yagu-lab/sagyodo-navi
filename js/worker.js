@@ -62,6 +62,12 @@ const handlers = {
     need();
     return { value: SDEngine.branchPlan(AN, msg) };
   },
+  /** 保存した路線の線形を評価し直す（プロジェクトを開くとき。探索はしないので保存時の形のまま） */
+  evaluate(msg) {
+    need();
+    const ev = SDEngine.evaluate(AN, msg.line, msg.params, msg.switchbacks || []);
+    return { value: ev, transfer: Object.values(ev.profile).map((a) => a.buffer) };
+  },
   route(msg, progress) {
     need();
     const r = SDEngine.route(AN, msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid, corridor: msg.corridor });

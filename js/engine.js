@@ -719,13 +719,13 @@
     while (((i1 - i0) / k + 1) * ((j1 - j0) / k + 1) > MAX_WINDOW_CELLS) k++;
     const w = Math.floor((i1 - i0) / k) + 1, h = Math.floor((j1 - j0) / k) + 1, N = w * h;
     const z = new Float32Array(N), gx = new Float32Array(N), gy = new Float32Array(N);
-    const slope = new Float32Array(N), base = new Float32Array(N);
+    const slope = new Float32Array(N), base = new Float32Array(N), acc = new Float32Array(N);
     const [wv, wn] = WATER_W[P.water] || WATER_W.normal;
     for (let r = 0; r < h; r++) {
       for (let c = 0; c < w; c++) {
         const q = r * w + c, p = (j0 + r * k) * A.w + (i0 + c * k);
         const zz = A.z[p];
-        z[q] = zz; gx[q] = A.gx[p]; gy[q] = A.gy[p]; slope[q] = A.slope[p];
+        z[q] = zz; gx[q] = A.gx[p]; gy[q] = A.gy[p]; slope[q] = A.slope[p]; acc[q] = A.acc[p];
         base[q] = zz !== zz ? Infinity : POLICY[P.sbMode].slopeW * slopeCost(A.slope[p], P) + wv * A.stream[p] + wn * A.near[p];
       }
     }
@@ -733,7 +733,7 @@
     // 窓セル中心の world 座標原点
     const ox = A.x0 + (i0 + 0.5) * A.res, oy = A.y0 - (j0 + 0.5) * A.res;
     return {
-      w, h, res, k, z, gx, gy, slope, base, ox, oy,
+      w, h, res, k, z, gx, gy, slope, base, acc, ox, oy,
       toCell(x, y) {
         const c = Math.round((x - ox) / res), r = Math.round((oy - y) / res);
         if (c < 0 || r < 0 || c >= w || r >= h) return -1;
@@ -1209,6 +1209,13 @@
       gslope[i] = sampleNearest(A, A.slope, xs[i], ys[i]);
       stream[i] = sampleNearest(A, A.stream, xs[i], ys[i]);
     }
+    // 地形の凸凹（尾根・谷）：その点の地盤高 − 周り 8m の4点の平均。正＝尾根（凸）、負＝谷（凹）。排水施設の位置決めに使う
+    const convex = new Float32Array(n), R8 = 8;
+    for (let i = 0; i < n; i++) {
+      const m = (sampleBilinear(A, A.z, xs[i] + R8, ys[i]) + sampleBilinear(A, A.z, xs[i] - R8, ys[i]) +
+        sampleBilinear(A, A.z, xs[i], ys[i] + R8) + sampleBilinear(A, A.z, xs[i], ys[i] - R8)) / 4;
+      convex[i] = m === m && elev[i] === elev[i] ? elev[i] - m : 0;
+    }
     // 2) 計画路面高の目安: 地盤高を路線方向に約15m幅で2回移動平均（切盛土による縦断の均し）。
     //    縦断勾配はこの路面高で評価する（前後 約5m・計10m区間の中心差分）。
     const road = boxSmooth(boxSmooth(elev, Math.max(1, Math.round(ROAD_SMOOTH / 2 / step))), Math.max(1, Math.round(ROAD_SMOOTH / 2 / step)));
@@ -1286,7 +1293,7 @@
       stats,
       profile: {
         dist: new Float32Array(ds), x: new Float64Array(xs), y: new Float64Array(ys),
-        elev, road, grade, slope: gslope, cut, stream, sbDist,
+        elev, road, grade, slope: gslope, cut, stream, convex, sbDist,
       },
     };
   }
@@ -1295,16 +1302,23 @@
    * 排水施設（洗い越し・横断溝）の推奨位置（フェーズ4）
    * ------------------------------------------------------------------ */
   /**
-   * 横断溝の間隔の目安 m。指針（第2-3(1)）・仕様書（第6条6(1)）は「縦断勾配・区間延長・集水区域・渓流横断を考慮し、
-   * 路面水がまとまった流量とならない間隔」とするだけで数値を示さないため、本アプリの目安として
-   * 基準の間隔 base（標準の土質 30m・侵食されやすい土質 20m）を、縦断勾配が緩い所（5°未満）は 1.5倍、
-   * 急な所（標準の上限超）は 0.7倍にする（急勾配ほど流速が速く侵食されやすい：解説 P15②）。
+   * 横断溝の間隔の目安 m（Ver.1.15 で兵庫県資料に合わせて改定）。国の指針（第2-3(1)）・仕様書（第6条6(1)）・兵庫県森林作業道作設指針は
+   * 「縦断勾配・区間延長・集水区域を考慮し、路面水がまとまった流量とならない間隔」とするだけで数値を示さない。
+   * 兵庫県「森林作業道開設の手引き」（H28.3）P41 が例示する静岡県 作業道・作業路開設基準の横断排水工の間隔
+   * （縦断勾配 0〜9%：20m、10〜14%：15m、15%以上：10m）を使う。侵食されやすい土質（マサ土・火山灰土など。兵庫県指針 第4 で
+   * 「降雨による土砂流出量が多く横断溝が埋まりやすい」とされる）では一段きびしい間隔にする（20→15m、15→10m）。
    */
-  const DRAIN_BASE = { normal: 30, soft: 20 };
-  function drainSpacing(g, base, gradeStd) { return g < 5 ? base * 1.5 : g <= gradeStd ? base : base * 0.7; }
+  const DRAIN_STEPS = [20, 15, 10];
+  function drainSpacing(gDeg, soil) {
+    const pct = Math.tan(gDeg * RAD) * 100;
+    const k = (pct < 10 ? 0 : pct < 15 ? 1 : 2) + (soil === 'soft' ? 1 : 0);
+    return DRAIN_STEPS[Math.min(2, k)];
+  }
   const DRAIN_TYPE = {
     ford: '洗い越し（沢・水みちの横断）',
+    fordpre: '横断溝（沢の手前・路面水を沢に入れない）',
     curve: '横断溝（カーブの上側の入口手前）',
+    ridge: '横断溝（尾根部・安定した排水先）',
     sag: '横断溝（縦断の凹部・水の集まる所）',
     junction: '横断溝（起点の接続部の手前）',
     end: '横断溝（終点の手前）',
@@ -1317,9 +1331,11 @@
    *  2) 横断溝：ヘアピン・スイッチバックの上側の入口手前（指針 第2-3(7)・仕様書 第4条9・解説 P23③）
    *  3) 横断溝：縦断の凹部（下り→上りに変わる所。路面水が集まり滞水しやすい：解説 P20②）
    *  4) 横断溝：下って終わる端（起点の接続部・終点）の手前（取付口付近は洗掘されやすい：解説 P17③）
-   *  5) 横断溝：上記と峠（凸部）で区切った下り区間が、間隔の目安より長ければ等分して追加（分散排水：指針 第2-3(1)(2)）
-   * @param p      profile { dist, x, y, road, grade, stream, sbDist }
-   * @param opts   { soil: 'normal'|'soft', gradeStd }
+   *  5) 横断溝：尾根部（地形の凸部）を横切る所。安定した尾根で排水する（兵庫県 手引き P14・P28「尾根と谷で排水」「排水先は安定した尾根部」）
+   *  6) 横断溝：沢（洗い越し）へ下って入る手前 10m。路面水・濁水を沢へ直接入れない（指針 第1-2(4)②・兵庫県 手引き P16）
+   *  7) 横断溝：上記と峠（縦断の凸部）で区切った下り区間が、間隔の目安より長ければ等分して追加（分散排水：指針 第2-3(1)(2)）
+   * @param p      profile { dist, x, y, road, grade, stream, convex, sbDist }
+   * @param opts   { soil: 'normal'|'soft' }
    * @returns { points: [{ d, x, y, type, label, ang }], counts, flat }  ang＝路線の向き（rad。横断溝の記号用）
    */
   function drainPlan(p, opts = {}) {
@@ -1327,21 +1343,29 @@
     const empty = { points: [], counts: { ford: 0, cross: 0 }, flat: 0 };
     if (n < 3) return empty;
     const total = ds[n - 1], step = total / (n - 1) || 1;
-    const base = DRAIN_BASE[opts.soil] || DRAIN_BASE.normal, gStd = opts.gradeStd || 10;
+    const soil = opts.soil === 'soft' ? 'soft' : 'normal';
     const at = (d) => {                       // 距離 d に最も近いサンプル番号
       let lo = 0, hi = n - 1;
       while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ds[m] < d) lo = m; else hi = m; }
       return d - ds[lo] < ds[hi] - d ? lo : hi;
     };
     const fixed = [];                         // [i, type]
-    // 1) 洗い越し
-    for (let i = 0; i < n; i++) {
-      if (!(p.stream[i] >= 0.45)) continue;
-      let j = i, best = i;
-      while (j + 1 < n && p.stream[j + 1] >= 0.45) { j++; if (p.stream[j] > p.stream[best]) best = j; }
-      fixed.push([best, 'ford']);
-      i = j;
-    }
+    // 山（値が閾値以上の区間ごとの最大の所）を拾い、gap m 以内の山は高い方の1か所にまとめる
+    const peaks = (v, thr, gap) => {
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        if (!(v[i] >= thr)) continue;
+        let j = i, best = i;
+        while (j + 1 < n && v[j + 1] >= thr) { j++; if (v[j] > v[best]) best = j; }
+        const last = out[out.length - 1];
+        if (last !== undefined && ds[best] - ds[last] < gap) { if (v[best] > v[last]) out[out.length - 1] = best; } else out.push(best);
+        i = j;
+      }
+      return out;
+    };
+    // 1) 洗い越し（15m 以内は同じ沢の分かれ筋として1か所）
+    const fords = peaks(p.stream, 0.45, 15);
+    for (const i of fords) fixed.push([i, 'ford']);
     // 2) カーブの上側の入口手前：ヘアピン（30m で 135°以上曲がる区間）とスイッチバック（分岐点の前後 8m）
     const head = new Float32Array(n);
     const hw = Math.max(1, Math.round(5 / step));
@@ -1390,21 +1414,33 @@
       if (road[e15] - road[0] >= 15 * Math.tan(2 * RAD)) fixed.push([e5, 'junction']);
       if (road[n - 1 - e15] - road[n - 1] >= 15 * Math.tan(2 * RAD)) fixed.push([n - 1 - e5, 'end']);
     }
-    // 近い点はまとめる（優先：洗い越し＞カーブ＞凹部＞接続部）
-    const PRI = { ford: 0, curve: 1, sag: 2, junction: 3, end: 3, interval: 4 };
+    // 5) 尾根部：地形の凸部（周り 8m より 0.5m 以上高い）の頂を横切る所。路面がそこへ下ってくる（前後 15m のどちらかが 0.2m 以上高い）ものだけ
+    const cv = p.convex, r15 = Math.max(1, Math.round(15 / step)), r10 = Math.max(1, Math.round(10 / step));
+    if (cv) {
+      for (const i of peaks(cv, 0.5, 20)) {   // 20m 以内の凸部は同じ尾根
+        const up = Math.max(road[Math.max(0, i - r15)], road[Math.min(n - 1, i + r15)]) - road[i];
+        if (up >= 0.2 && !(p.stream[i] >= 0.45)) fixed.push([i, 'ridge']);
+      }
+    }
+    // 6) 沢の手前：洗い越しへ下って入る側の 10m 手前
+    for (const k of fords) {
+      if (k - r10 >= 0 && road[k - r10] - road[k] >= 0.3) fixed.push([k - r10, 'fordpre']);
+      if (k + r10 <= n - 1 && road[k + r10] - road[k] >= 0.3) fixed.push([k + r10, 'fordpre']);
+    }
+    // 近い点はまとめる（優先：洗い越し＞カーブ＞沢の手前＞凹部＞尾根部＞接続部）
+    const PRI = { ford: 0, curve: 1, fordpre: 2, sag: 3, ridge: 4, junction: 5, end: 5, interval: 6 };
     fixed.sort((a, b) => PRI[a[1]] - PRI[b[1]]);
     const pts = [];
     const near = (i, m) => pts.some((q) => Math.abs(ds[q[0]] - ds[i]) < m);
-    // 洗い越しどうしは 15m 以内なら1か所（同じ沢の分かれ筋）、そのほかは 8m 以内をまとめる
-    for (const f of fixed) if (!near(f[0], 8) && !(f[1] === 'ford' && pts.some((q) => q[1] === 'ford' && Math.abs(ds[q[0]] - ds[f[0]]) < 15))) pts.push(f);
-    // 5) 流下距離の区切り：排水点・峠・端で区切った区間が間隔の目安より長ければ等分して追加。平均勾配 2°未満は水が流れにくいので除く
+    for (const f of fixed) if (!near(f[0], 8)) pts.push(f);   // 8m 以内の点は優先の高い方にまとめる
+    // 7) 流下距離の区切り：排水点・峠・端で区切った区間が間隔の目安より長ければ等分して追加。平均勾配 1°未満（ほぼ水平）は水が流れにくいので除く
     const cuts = Array.from(new Set([0, n - 1].concat(pts.map((q) => q[0]), crests))).sort((a, b) => a - b);
     for (let k = 0; k + 1 < cuts.length; k++) {
       const a = cuts[k], b = cuts[k + 1], L = ds[b] - ds[a];
       if (L <= 0) continue;
       const g = Math.atan(Math.abs(road[b] - road[a]) / L) * DEG;
-      if (g < 2) continue;
-      const m = Math.ceil(L / drainSpacing(g, base, gStd)) - 1;
+      if (g < 1) continue;
+      const m = Math.ceil(L / drainSpacing(g, soil)) - 1;
       for (let t = 1; t <= m; t++) { const i = at(ds[a] + L * t / (m + 1)); if (!near(i, 6)) pts.push([i, 'interval']); }
     }
     // 長い平坦区間（縦断勾配 1°未満が 40m 以上続く）：波形勾配で分散排水できず、滞水しやすい（指針 第1-2(2)・第2-3）
@@ -1420,7 +1456,7 @@
     const ford = points.filter((q) => q.type === 'ford').length;
     const by = {};
     for (const q of points) by[q.type] = (by[q.type] || 0) + 1;
-    return { points, counts: { ford, cross: points.length - ford, by }, flat, base };
+    return { points, counts: { ford, cross: points.length - ford, by }, flat, soil };
   }
 
   /* ------------------------------------------------------------------ *
@@ -1439,7 +1475,7 @@
    *  どの刻み方でも、いちばん上の道より上は下の道から上へ、いちばん下の道より下は上の道から下へ spacing ごとに引く。
    *  道に横から近づく部分（水平 max(6m, 0.3×spacing) 以内）と、短い切れ端（spacing 未満・20m 未満）は除く。
    * @param opts {spacing, base, targets:[area], roads:[[[x,y],...]], params}
-   * @returns {ok, base, lines:[{level, z, pts, length}], uncovered, total, areaHa}
+   * @returns {ok, base, lines:[{level, z, pts, length}], extended, free, total, areaHa}
    */
   function guideLines(A, opts) {
     const S = clamp(opts.spacing || 30, 10, 200);
@@ -1475,10 +1511,15 @@
     { let n = 0; for (let q = 0; q < N; q++) if (z[q] === z[q]) idx[n++] = q; }
     idx.sort((a, b) => z[a] - z[b]);
     const DC = [1, 1, 0, -1, -1, -1, 0, 1], DR = [0, -1, -1, -1, 0, 1, 1, 1];
-    const pathLen = (out, dir) => {   // dir=-1: 下る（D）, +1: 登る（U）
+    // 下る最大傾斜線は渓流（集水面積 0.5ha 以上）の底で止める。沢を越えて集材はできないのに、止めないと沢底を下流へたどって
+    // 遠くで沢に触れる道に「着いた」ことになり、谷の向こうの斜面の D が飛び飛びの値になってラインが消えていた（Ver.1.15 で修正）
+    // free=true：道を見ずに、谷底（渓流・これ以上下れない所）・尾根（これ以上登れない所）までの斜面長を測る（道のない斜面用）
+    const { gx, gy, acc } = W;
+    const pathLen = (out, dir, free) => {   // dir=-1: 下る（D）, +1: 登る（U）
       for (let n0 = 0; n0 < nV; n0++) {
         const q = idx[dir < 0 ? n0 : nV - 1 - n0];
-        if (road[q]) { out[q] = roadD[q]; continue; }
+        if (!free && road[q]) { out[q] = roadD[q]; continue; }
+        if (dir < 0 && acc[q] >= BRANCH_A) { out[q] = free ? 0 : Infinity; continue; }
         const c = q % w, r = (q / w) | 0, zq = z[q];
         let best = -1, bestS = 0, bestL = 0;
         for (let d = 0; d < 8; d++) {
@@ -1489,7 +1530,7 @@
           const L = (d & 1 ? Math.SQRT2 : 1) * res, sl = dz / L;
           if (sl > bestS) { bestS = sl; best = q2; bestL = Math.hypot(L, dz); }
         }
-        out[q] = best < 0 ? Infinity : out[best] + bestL;
+        out[q] = best < 0 ? (free ? 0 : Infinity) : out[best] + bestL;
       }
     };
     const D = new Float32Array(N).fill(Infinity), U = new Float32Array(N).fill(Infinity);
@@ -1513,19 +1554,34 @@
     //     そこでは、たどれた斜面との境（＝道の端をかすめる最大傾斜線）から等高線に沿って段の番号を延ばす：
     //     境の最寄りのセル s から V = V(s) + (z − z(s))×(V の高さ方向の変化率 at s)。目安ラインは道の端の先も
     //     等高線に沿って続き、対象エリアの端まで届く（道を延ばせば集材できる斜面なので）
+    //     ただし延ばすのは同じ斜面だけ：渓流（集水面積 0.5ha 以上）を越えず、斜面の向きが手がかりのセルと 70°以上違う所へも
+    //     進まない（上下左右の4方向に広げ、斜めにすり抜けない）。谷の向こうの反対向きの斜面では高さと段の関係が逆になり、
+    //     延ばすと段の番号が 0 に張り付いてラインが消えるため（Ver.1.15 で修正）
     const src = new Int32Array(N).fill(-1), queue = new Int32Array(N);
+    const COS_ASPECT = Math.cos(70 * RAD), FLAT_G = Math.tan(3 * RAD);
+    const sameAspect = (s, q) => {
+      const a = Math.hypot(gx[s], gy[s]), b = Math.hypot(gx[q], gy[q]);
+      return a < FLAT_G || b < FLAT_G || gx[s] * gx[q] + gy[s] * gy[q] >= COS_ASPECT * a * b;
+    };
+    //     延ばすのは手がかりのセルから max(60m, 2×間隔) まで（遠くまで延ばすと地形の違いで段の間隔が崩れる）
+    const step = new Uint16Array(N), maxStep = Math.min(65000, Math.round(Math.max(60, 2 * S) / res));
     let qh = 0, qt = 0;
     for (let q = 0; q < N; q++) if (V[q] === V[q]) { src[q] = q; queue[qt++] = q; }
     while (qh < qt) {
-      const q = queue[qh++], c = q % w, r = (q / w) | 0;
-      for (let t = 0; t < 8; t++) {
+      const q = queue[qh++], c = q % w, r = (q / w) | 0, s0 = src[q];
+      if (step[q] >= maxStep) continue;
+      for (let t = 0; t < 8; t += 2) {
         const c2 = c + DC[t], r2 = r + DR[t];
         if (c2 < 0 || r2 < 0 || c2 >= w || r2 >= h) continue;
         const q2 = r2 * w + c2;
-        if (src[q2] >= 0 || z[q2] !== z[q2]) continue;
-        src[q2] = src[q]; queue[qt++] = q2;
+        if (src[q2] >= 0 || z[q2] !== z[q2] || acc[q2] >= BRANCH_A || !sameAspect(s0, q2)) continue;
+        src[q2] = s0; step[q2] = step[q] + 1; queue[qt++] = q2;
       }
     }
+    // 2c) 道のない斜面（谷の向こう側など、同じ向きの斜面から延ばせない所）：谷底から尾根までの斜面長 T を、
+    //     間隔が設定値を超えない最少の本数 n で等分し、各帯の中央にラインを置く（谷底・尾根から 半間隔、あとは等間隔）。
+    //     道をこれから入れる斜面なので、どの刻み方でもこの割り付けにする
+    let D0 = null, U0 = null;
     const V0 = V.slice();   // 延ばす前の値（下のループで V を書き換えるので、手がかりはこちらから読む）
     const grad = (q) => {   // 境のセル q での V の高さ方向の変化率 dV/dz（中心差分。急すぎる値は抑える）
       const c = q % w, r = (q / w) | 0, at = (cc, rr) => (cc < 0 || rr < 0 || cc >= w || rr >= h ? NaN : V0[rr * w + cc]);
@@ -1537,14 +1593,20 @@
       return g2 > 1e-6 ? clamp((vx * zx + vy * zy) / g2, -3 / S, 3 / S) : 0;
     };
     const gCache = new Map();
-    let nExt = 0, nOut = 0;
+    let nExt = 0, nFree = 0;
     for (let q = 0; q < N; q++) {
       if (!inT[q]) { V[q] = NaN; continue; }
       if (V[q] === V[q]) continue;
       const s = src[q];
-      if (s < 0) { nOut++; continue; }   // 窓の中にたどれる斜面がまったくない
-      let g = gCache.get(s);
+      let g = s < 0 ? 0 : gCache.get(s);
       if (g === undefined) gCache.set(s, (g = grad(s)));
+      if (Math.abs(g) < 0.5 / S) {   // 延ばす手がかりがない（同じ斜面がない・段が高さで変わらない）→ 道のない斜面として割り付け
+        if (!D0) { D0 = new Float32Array(N); U0 = new Float32Array(N); pathLen(D0, -1, true); pathLen(U0, 1, true); }
+        const T = D0[q] + U0[q];
+        const n = Math.floor(T / S), ne = Math.max(1, n + clamp((T - n * S) / (BETA * S), 0, 1));
+        V[q] = T > 0 ? D0[q] * ne / T + 0.5 : 0;
+        nFree++; continue;
+      }
       V[q] = Math.max(0, V0[s] + (z[q] - z[s]) * g);
       nExt++;
     }
@@ -1614,8 +1676,8 @@
     const total = lines.reduce((t, l) => t + l.length, 0);
     return {
       ok: true, base, spacing: S, lines, total, areaHa: nT * res * res / 10000, gridRes: res,
-      uncovered: nOut / nT,   // 目安ラインを引けなかったセルの割合
       extended: nExt / nT,    // 道の端より横で、等高線に沿って延ばしたセルの割合
+      free: nFree / nT,       // 道のない斜面（谷の向こう側など）で、谷底〜尾根を等分したセルの割合
     };
   }
 
@@ -1806,7 +1868,7 @@
   G.SDEngine = {
     Heap, downsample, smooth121, forEachGradient, flowAccumulation,
     buildAnalysis, buildDisplay, buildStreamImage, buildRoadImage, contours,
-    route, evaluate, drainPlan, DRAIN_TYPE, guideLines, branchPlan, makeSample, sampleBilinear, sampleNearest,
+    route, evaluate, drainPlan, drainSpacing, DRAIN_TYPE, guideLines, branchPlan, makeSample, sampleBilinear, sampleNearest,
     DEFAULT_PARAMS, SLOPE_CLASSES,
   };
 })(typeof self !== 'undefined' ? self : globalThis);
