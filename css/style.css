@@ -372,7 +372,6 @@ button, select, input { font: inherit; color: inherit; }
 .legend-grade .lg-chk { display: flex; align-items: center; flex-wrap: wrap; }
 .lg-help { margin: 5px 0 1px; font-size: 10.5px; line-height: 1.55; color: var(--ink-2); }
 .lg-help .ng { color: #d6336c; }
-.lg-help .c-warn { color: #c46a00; }
 
 /* ---------- 地図：表示・凡例パネル（右上に常時表示） ---------- */
 .layer-panel {
@@ -594,6 +593,9 @@ button, select, input { font: inherit; color: inherit; }
 .nowrap { white-space: nowrap; }
 /* 道から遠い場所（Ver.1.19）：理由ごとの色見本（凡例）と、結果欄の理由ごとの面積 */
 .lg-gap { flex-wrap: wrap; row-gap: 2px; }
+/* 「（最寄りの道まで N m 超）」は途中で折り返さず、名前の下の行に色見本とそろえて置く（Ver.1.24） */
+.lg-gap .lg-chk { flex-wrap: wrap; }
+.lg-gap .lg-chk .lg-note { flex-basis: 100%; padding-left: 17px; white-space: nowrap; }
 .gap-keys { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; padding-left: 22px; font-size: 10.5px; color: var(--muted); }
 .gap-keys i, .gap-k { font-style: normal; white-space: nowrap; }
 .gap-keys i::before, .gap-k::before {

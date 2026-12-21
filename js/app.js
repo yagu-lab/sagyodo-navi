@@ -1364,8 +1364,7 @@
   function coverText() {
     const C = S.cover;
     if (!C) return '';
-    const head = `道から遠い場所<span class="muted">（最寄りの道まで ${fmt(C.thr)} m 超）</span>` +
-      `<span class="info-dot inl" title="${escapeHtml(coverNote())}">ⓘ</span>`;
+    const head = `道から遠い場所<span class="muted">（最寄りの道まで ${fmt(C.thr)} m 超）</span>${infoDot(coverNote())}`;
     if (!C.regions.length) return `${head}：<b>なし</b>`;
     const ha = {}, why = {};
     for (const g of C.regions) {
@@ -1377,9 +1376,13 @@
       (k === 'link' && sub.length ? `<span class="muted">〔${sub.join('・')}〕</span>` : ''));
     return `${head}：対象の <b>${fmt(C.far * 100)}%</b>（${parts.join('・')}）`;
   }
+  /** 目安ラインの間隔（引いた後はそのときの間隔、引く前はスライダーの値） */
+  const guideSpacing = () => (S.guides ? S.guides.spacing : +$('guideS').value);
+  /** 「表示・凡例」の「道から遠い場所（最寄りの道まで N m 超）」の N（結果欄と同じ表記。Ver.1.24） */
+  function renderGapLegend() { $('gapThr').textContent = fmt(guideSpacing() * 0.75); }
   /** 「道から遠い場所」の定義の噛み砕いた説明（結果欄の ⓘ。Ver.1.23・ユーザー依頼：23m の由来が分かるように） */
   function coverNote() {
-    const sp = S.guides.spacing;   // 結果欄に道から遠い場所が出るのは目安ラインがあるときだけ
+    const sp = guideSpacing();
     return `目安ラインの間隔（${fmt(sp)} m）どおりに道が入れば、どの場所も上下どちらかの道まで斜面に沿って最大 ${fmt(sp / 2)} m（間隔の半分）以内に収まります。` +
       `その1.5倍（${fmt(sp * 0.75)} m）より遠い、木を引き出しにくい場所の割合です。地図では理由ごとの色で示します。`;
   }
@@ -1630,6 +1633,7 @@
   /** DEM全域を対象にするには広すぎるときの案内 */
   const demWideMsg = () => `このDEMは広範囲（${fmtArea(S.meta.validArea)}）のため、全域を対象にすると支線（自動）の作成に非常に時間がかかります。「1 地形・エリア」で対象エリアを設定してください（DEM全域をそのまま対象にできるのは ${DEM_WIDE_MAX_HA} ha まで）。`;
   function renderGuidePanel() {
+    renderGapLegend();
     if (S.guides && S.guides.sig !== targetSig()) S.guides = null;   // 対象エリアが変わったら作り直し
     if (S.guides && !baseRoads().length) S.guides = null;            // 基線の道（幹線・支線・既設路網）がすべてなくなったら目安ラインも消す
     const G = S.guides, T = areasOf('target'), on = $('lyGuide').checked;
@@ -1655,7 +1659,8 @@
     else {
       const A = G.areaHa, cur = lengthInTargets(baseRoutes());   // 支線（自動）は目安ラインと入れ替わるものなので足さない（二重計上を防ぐ）
       html = `<b>${fmt(G.lines.length)}</b> 本・計 <b>${fmt(G.total)} m</b>　整備後の路網密度 約 <b>${fmt((cur + G.total) / A)} m/ha</b>`;
-      if (G.nearTotal >= 1) html += `<br><span class="near-text">沢に近い区間 計 ${fmt(G.nearTotal)} m</span><span class="muted">（橙の破線。渓流沿いの注意。支線（自動）は渓流沿いを通りにくくして探索します。現地で確かめてください）</span>`;
+      if (G.nearTotal >= 1) html += `<br><span class="near-text">沢に近い区間 計 ${fmt(G.nearTotal)} m</span><span class="muted">（橙の破線）</span>` +
+        infoDot('渓流から 12m 以内を沢に沿って走る区間です（指針の「渓流沿いからは離す」に当たる所）。支線（自動）は渓流沿いを通りにくくして探索します。現地で確かめてください。');
       if (autos.some((r) => r.gid !== G.stamp)) html += '<br><span class="warn-text">今ある支線（自動）は、前の目安ラインから作ったものです。「支線（自動）」タブの「作り直す」で入れ替わります。</span>';
       if (G.roadsSig !== roadsSig()) html += '<br><span class="warn-text">基線の道が変わりました。「引き直す」で反映されます。</span>';
       if (S.cover) {
@@ -1663,7 +1668,8 @@
         if (!S.cover.planned) html += `<div class="auto-done">${autoDoneNote(S.cover)}</div>`;
       }
     }
-    if (S.meta && !T.length && !tooWide) html += `<br><span class="muted">対象エリアの指定がないため、<b>DEM全域（${fmtArea(S.meta.validArea)}）</b>を対象にしています。範囲を絞るときは「1 地形・エリア」で対象エリアを指定します。</span>`;
+    if (S.meta && !T.length && !tooWide) html += `<br><span class="muted">対象：DEM全域（${fmtArea(S.meta.validArea)}）</span>` +
+      infoDot('対象エリアの指定がないため、DEM全域を対象にしています。範囲を絞るときは「1 地形・エリア」で対象エリアを指定します。');
     $('guideInfo').innerHTML = html;
     scheduleCover();
   }
@@ -1710,8 +1716,10 @@
   function renderTargetInfo() {
     const T = areasOf('target');
     let html = T.length
-      ? `対象エリアの合計 <b>${fmtArea(targetUnionArea())}</b>${T.length > 1 ? '（重なりを除く）' : ''}。路網密度は「2 ルート設計」の「② 探索結果」に、斜面長間隔の目安ラインは「① 探索」の下にあります。`
-      : `指定しない場合は、<b>DEM全域</b>${S.meta ? `（${fmtArea(S.meta.validArea)}）` : ''}を対象に目安ライン・支線（自動）・路網密度を計算します（DEM全域を対象にできるのは ${DEM_WIDE_MAX_HA} ha まで）。範囲を絞りたいときだけ指定してください。`;
+      ? `対象エリアの合計 <b>${fmtArea(targetUnionArea())}</b>${T.length > 1 ? '（重なりを除く）' : ''}` +
+        infoDot('路網密度は「2 ルート設計」の「② 探索結果」に、斜面長間隔の目安ラインは「① 探索」の下に出ます。')
+      : `指定しない場合は <b>DEM全域</b>${S.meta ? `（${fmtArea(S.meta.validArea)}）` : ''}が対象です。` +
+        infoDot(`目安ライン・支線（自動）・路網密度を DEM全域で計算します（DEM全域を対象にできるのは ${DEM_WIDE_MAX_HA} ha まで）。範囲を絞りたいときだけ指定してください。`);
     if (needsFocus()) {
       const I = focus.info, ar = fmt(S.meta.analysisRes, 1);
       if (!T.length) html += `<div class="info-note">このDEMは広いため、全体の解析は ${ar} m 格子です。対象エリアを指定すると、その範囲とまわりを <b>1m 格子</b>で解析し直し、より細かく地形を捉えます。</div>`;
@@ -1759,7 +1767,8 @@
   const KIND_LEAD = {
     main: '林道・既設道から伸ばす、路網の骨格となる路線です。地図をクリックして <b>起点 → 終点</b> の順に置きます。',
     branch: '<span class="opt-tag">任意</span>自分で引きたい支線がある場合だけ使います。<b>支線（自動）だけで足りるなら、このタブは飛ばして</b> <button type="button" class="link-btn" data-goto="auto">支線（自動）へ進む</button>',
-    auto: '目安ラインに沿う支線を、近くの道（先に作った支線（自動）を含む）から短く分岐させて一括で作ります。まず下の <b>目安ライン</b> を引き、「自動で作成」を押します。交差や大きな遠回りになる案は使いません。目安ラインを引き直したら「作り直す」を押すと、今ある支線（自動）が新しいものに入れ替わります。',
+    auto: '目安ラインに沿う支線を、近くの道から分岐させて一括で作ります。下の <b>目安ライン</b> を引いてから「自動で作成」を押します。' +
+      infoDot('近くの道（先に作った支線（自動）を含む）から短く分岐させ、交差や大きな遠回りになる案は使いません。目安ラインを引き直したら「作り直す」を押すと、今ある支線（自動）が新しいものに入れ替わります。'),
   };
   /** 点の配置についての案内（選択中の路線の状態とモードで切り替え） */
   function modeHint() {
@@ -1774,8 +1783,8 @@
     if (r) return '点はドラッグで移動、右クリックで削除できます。打ち直すときは「起点」「終点」を押してから地図をクリックします。';
     if (S.kind === 'branch' && !routesOf('branch').length) return '手で支線を引くときは「＋ 支線を追加」を押し、幹線などの上に <b>起点（分岐点）</b>、続けて <b>終点</b> を置きます。';
     return S.kind === 'auto'
-      ? '作った支線（自動）を直すときは、地図上の路線か「② 探索結果」の一覧をクリックして選びます。'
-      : `${k}を直すときは、地図上の路線か「② 探索結果」の一覧をクリックして選びます。新しく作るときは「${KIND[S.kind].newLabel}」を押します。`;
+      ? '支線（自動）を直すときは、地図上の路線か「② 探索結果」の一覧から選びます。'
+      : `${k}を直すときは、地図上の路線か「② 探索結果」の一覧から選びます。`;
   }
   function setMode(mode) {
     if (!S.meta) mode = null;
@@ -2690,6 +2699,8 @@
     toastTimer = setTimeout(() => (t.hidden = true), isError ? 7000 : 5500);
   }
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  /** 補足説明の「ⓘ」（マウスを重ねると説明が出る。画面の文字を減らし、詳しい説明はここへ逃がす。Ver.1.24） */
+  function infoDot(text) { return `<span class="info-dot inl" title="${escapeHtml(text)}">ⓘ</span>`; }
 
   function buildSlopeLegend() {
     $('slopeLegend').innerHTML = E.SLOPE_CLASSES.map((c) => `<span><i style="background:rgb(${c.rgb.join(',')})"></i>${c.label.replace('（原則回避）', '')}</span>`).join('');
@@ -2791,7 +2802,7 @@
       if ($('chkAuto').checked) rerunRoutes((r) => !r.result && !r.fail);
     };
     // 目安ライン・支線（自動）
-    $('guideS').addEventListener('input', () => { $('guideSVal').textContent = `${$('guideS').value} m`; });
+    $('guideS').addEventListener('input', () => { $('guideSVal').textContent = `${$('guideS').value} m`; if (!S.guides) renderGapLegend(); });
     $('guideS').addEventListener('change', () => { if (S.guides) computeGuides(); });
     $('btnGuide').onclick = computeGuides;
     $('btnGuideEye').onclick = () => setGuideVisible(!$('lyGuide').checked);
