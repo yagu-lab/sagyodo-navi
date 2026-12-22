@@ -737,15 +737,13 @@
   /* ------------------------------------------------------------------ *
    * 地図操作
    * ------------------------------------------------------------------ */
-  view.hitTest = (sx, sy) => {
-    if (drawModeOf(S.mode)) return null;
+  /** 地図上の位置にある点（画面で半径 10px、選択中の路線の点は 13px 以内。前面のものから。mpp は findSnap と同じ） */
+  function markerAt(x, y, mpp) {
     const list = markerList();
-    for (let i = list.length - 1; i >= 0; i--) {
-      const [mx, my] = view.toScreen(list[i].p[0], list[i].p[1]);
-      if (Math.hypot(mx - sx, my - sy) <= (list[i].small ? 10 : 13)) return list[i];
-    }
+    for (let i = list.length - 1; i >= 0; i--) if (Math.hypot(list[i].p[0] - x, list[i].p[1] - y) <= (list[i].small ? 10 : 13) * mpp) return list[i];
     return null;
-  };
+  }
+  view.hitTest = (sx, sy) => (drawModeOf(S.mode) ? null : markerAt(...view.toWorld(sx, sy), 1 / view.scale));
   /*
    * 点のドラッグ・クリックは 2D の地図と 3D 画面で共通（Ver.1.32）。x, y は平面直角座標、mpp は画面 1px に当たる長さ m（吸い付き・選択の幅）。
    * dragPoint は点を置いた位置（吸い付いた所）と吹き出しの文字を返す（3D のピンを動かすため）
@@ -773,7 +771,11 @@
     if (!S.meta || S.busy) return;
     const dm = drawModeOf(S.mode);
     if (dm) { if (dm.shape === 'poly') addPolyVertex(x, y); return; }
-    if (!S.mode) { const r = routeAt(x, y, mpp); if (r && r.id !== S.sel) selectRoute(r.id); return; }
+    if (!S.mode) {   // 点・線の上なら、その路線を選ぶ。何もない所なら選択を解除（Ver.1.33。GIS ソフトと同じ）
+      const m = markerAt(x, y, mpp), r = m ? m.route : routeAt(x, y, mpp);
+      if (r) { if (r.id !== S.sel) selectRoute(r.id); } else if (S.sel) deselect();
+      return;
+    }
     if (!insideDem(x, y)) { toast('データの範囲外です。DEMデータのある場所をクリックしてください。', true); return; }
     let r = selRoute();
     if (!r && S.mode !== 'start') return;
@@ -1813,6 +1815,7 @@
     const dm = drawModeOf(mode);
     if (dm && S.focusSaved) toggleFocus();   // エリアを描くときは「路網だけ表示」を解いて、エリアを見えるようにする
     if (dm && V3D.ctl) { close3D(); toast('エリアは 2D の地図で描きます（3D表示を閉じました）。'); }
+    else if (mode) exitDrive();   // 点を置くときは鳥瞰に戻る（走行視点では地形をクリックしても点を置かないため）
     document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
     $('map').classList.toggle('placing', !!mode && !(dm && dm.shape === 'brush'));
     $('map').classList.toggle('painting', !!(dm && dm.shape === 'brush'));
@@ -2425,8 +2428,10 @@
   const DRAPE_PX = 4096;          // 地形に貼る絵の長辺（画素）
   const DRAPE_FIT = 0.7;          // 3D で全体を見渡したときの地形の大きさ（3D 画面の長辺に対する割合のおよそ）
   const DRAIN_OVER = 0.8;         // 横断溝・踊り場の止め線を、路面の両側へはみ出させる長さ m
-  // ctl：3D の画面、mod：view3d.js、box：地形の範囲、k：高さの強調（初期 1.0倍）、timer・need：描き直しの予約、sig：描いた時の印、spec：描いた路線
-  const V3D = { ctl: null, mod: null, box: null, k: 1, timer: 0, need: { tex: false, roads: false }, sig: null, spec: null };
+  const DRIVE_MPS = 10 / 3.6;     // 走行視点の 1倍の速さ m/秒（時速 10km：作業道を走る林業機械・トラックの速さの目安）
+  // ctl：3D の画面、mod：view3d.js、box：地形の範囲、k：高さの強調（初期 1.0倍）、timer・need：描き直しの予約、sig：描いた時の印、spec：描いた路線、
+  // drive：走行視点の状態 {r（路線）, res（その探索結果）, len（延長）, d（起点からの距離）, i（縦断プロファイルの点の番号）, playing, raf, last}、speed：走行の速さの倍率
+  const V3D = { ctl: null, mod: null, box: null, k: 1, timer: 0, need: { tex: false, roads: false }, sig: null, spec: null, drive: null, speed: 1 };
   /** 3D にする範囲 {box:[x0, y0, x1, y1], label}。DEM の内側に収める。DEM全域が広すぎる（60ha 超）ときは null */
   function view3dRange() {
     const m = S.meta, e = m.analysisRes, T = areasOf('target');
@@ -2540,6 +2545,7 @@
     if (m && !S.mode) { if (m.route.id !== S.sel) selectRoute(m.route.id); return; }
     if (m) mapClick(m.p[0], m.p[1], hit ? hit.mpp : 1);   // ピンの上で押したら、その点の位置をクリックしたとみなす（2D と同じ）
     else if (hit) mapClick(hit.x, hit.y, hit.mpp);
+    else if (!S.mode && S.sel && !S.busy) deselect();      // 地形の外（空）をクリック：選択を解除
   }
   function context3D(hit, key) {
     const m = !S.busy && pinOf(key);
@@ -2563,7 +2569,8 @@
     const r = hit && routeAt(hit.x, hit.y, hit.mpp);
     return r && r.id !== S.sel ? { cursor: 'pointer', tag: `クリックで選択：${r.name}` } : null;
   }
-  const renderExag = () => document.querySelectorAll('.v3d-seg button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.k === V3D.k)));
+  /** 3D の切り替えボタンの組（高さの強調・走行の速さ）で、今の値のボタンを押した状態にする */
+  const pressSeg = (id, k) => $(id).querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.k === k)));
   async function open3D() {
     if (!S.meta || S.busy || V3D.ctl) return;
     const r = view3dRange();
@@ -2587,6 +2594,7 @@
         V3D.box = [m.x0, m.y0 - (m.ny - 1) * m.step, m.x0 + (m.nx - 1) * m.step, m.y0];   // 頂点の並ぶ範囲（模様もこの範囲で描く）
         V3D.ctl.setTerrain(m, drapeImage(V3D.box), V3D.k);
         apply3D(false, true);
+        renderDrive();
       } catch (e) { close3D(); throw e; }
       const [x0, y0, x1, y1] = V3D.box;
       $('v3dInfo').textContent = `3D範囲：${r.label}（${fmtArea((x1 - x0) * (y1 - y0))}）・地形の間隔 ${fmt(m.step, 1)} m`;
@@ -2595,6 +2603,7 @@
   }
   function close3D() {
     if (!V3D.ctl) return;
+    exitDrive();
     clearTimeout(V3D.timer);
     V3D.need = { tex: false, roads: false };
     V3D.ctl.dispose();
@@ -2628,6 +2637,10 @@
   /** 2D の地図を描くたびに呼ぶ（地図の最後の層）：3D に写す状態が変わっていれば描き直す（点のピンは軽いのですぐ） */
   function sync3D() {
     if (!V3D.ctl || !V3D.sig) return;
+    // 走っている路線の選択を外した・隠した・探索し直したら、鳥瞰に戻る
+    const v = V3D.drive;
+    if (v && (driveRoute() !== v.r || v.r.result !== v.res)) exitDrive();
+    syncDriveBtn();
     const s = sig3D();
     if (s.pins !== V3D.sig.pins) { V3D.ctl.setPins(pins3D()); V3D.sig.pins = s.pins; }
     if (s.tex !== V3D.sig.tex || s.roads !== V3D.sig.roads) queue3D(s.tex !== V3D.sig.tex, s.roads !== V3D.sig.roads);
@@ -2638,12 +2651,105 @@
     queue3D(true, false);
     sync3D();
   }
+  /*
+   * 走行視点（Ver.1.33・段階③）：選択中の路線を、運転席の高さ（路面から約2m）から進む向きを見て、起点から終点へ走る。
+   *  「▶ 走行／⏸ 一時停止」「⏮ 最初から」・速さ（1倍＝時速10km・2倍・4倍）・位置のつまみ。縦断面図に現在位置の印を出し、
+   *  縦断面図のクリック・ドラッグでその地点へ移る。走っている路線の選択を外す・隠す・探索し直すと鳥瞰に戻る（sync3D）
+   */
+  /** 走行視点で走れる路線（選択中・表示中・探索済み）。なければ null */
+  const driveRoute = () => { const r = selRoute(); return r && r.result && shown(r) ? r : null; };
+  function startDrive() {
+    const r = driveRoute();
+    if (!V3D.ctl || !r || V3D.drive) return;
+    if (S.mode) setMode(null);   // 経由点などの配置待ちは取り消す（走行視点では点を置かない）
+    const p = r.result.profile, len = p.dist[p.dist.length - 1];
+    V3D.drive = { r, res: r.result, len, d: 0, i: -1, playing: false, raf: 0, last: 0 };
+    V3D.ctl.setDrive({ x: p.x, y: p.y, z: p.road, d: p.dist });
+    $('v3dPos').max = len;
+    chart.onPick = (i) => setDrivePos(p.dist[i]);
+    $('profileCanvas').classList.add('pickable');
+    renderDrive();
+    setDrivePos(0);
+  }
+  function exitDrive() {
+    const v = V3D.drive;
+    if (!v) return;
+    cancelAnimationFrame(v.raf);
+    V3D.drive = null;
+    chart.onPick = null;
+    chart.setCursor(-1);
+    $('profileCanvas').classList.remove('pickable');
+    if (V3D.ctl) V3D.ctl.setDrive(null);
+    renderDrive();
+  }
+  /** 走行視点の位置（起点からの距離 m）。dt：走っている間の前のコマからの秒数（向きをゆっくり変える） */
+  function setDrivePos(d, dt = 0) {
+    const v = V3D.drive;
+    if (!v) return;
+    v.d = clamp(d, 0, v.len);
+    V3D.ctl.setDrivePos(v.d, dt);
+    $('v3dPos').value = v.d;
+    const t = `${fmt(v.d)} / ${fmt(v.len)} m`;
+    if ($('v3dPosText').textContent !== t) $('v3dPosText').textContent = t;
+    const p = v.res.profile, i = profileIndex(p, v.d);
+    if (i === v.i) return;
+    v.i = i;
+    chart.setCursor(i);
+    // 今いる地点の縦断勾配（色は 2D の色分けと同じ）・地盤傾斜・想定切土高、沢筋の横断・スイッチバック
+    const g = p.grade[i], st = v.res.stats, sb = (p.sbDist || []).some((q) => Math.abs(q - p.dist[i]) <= 8);
+    const flags = [p.stream[i] >= 0.45 && '沢筋・水みちを横断', sb && 'スイッチバック'].filter(Boolean);
+    $('v3dReadout').innerHTML = `<b>${escapeHtml(v.r.name)}</b>` +
+      `<span>縦断勾配 <b style="color:${gradeColor(g, st)}">${g >= 0 ? '+' : ''}${fmt(g, 1)}°（${fmt(Math.tan(g * Math.PI / 180) * 100)}%）</b></span>` +
+      `<span>地盤傾斜 ${fmt(p.slope[i])}°</span><span>想定切土高 ${fmt(p.cut[i], 1)} m</span>` +
+      flags.map((f) => `<span class="v3d-flag">${f}</span>`).join('');
+  }
+  function togglePlay() {
+    const v = V3D.drive;
+    if (!v) return;
+    cancelAnimationFrame(v.raf);
+    v.playing = !v.playing;
+    if (v.playing) {
+      if (v.d >= v.len) setDrivePos(0);   // 終点からは最初から
+      v.last = performance.now();
+      v.raf = requestAnimationFrame(driveTick);
+    }
+    renderPlay();
+  }
+  function driveTick(now) {
+    const v = V3D.drive;
+    if (!v || !v.playing) return;
+    const dt = Math.min(0.25, (now - v.last) / 1000);   // 遅いパソコンでも速さを保ち、画面が止まっていた間（別のタブ等）には先へ飛ばない
+    v.last = now;
+    setDrivePos(v.d + DRIVE_MPS * V3D.speed * dt, dt);
+    if (v.d < v.len) { v.raf = requestAnimationFrame(driveTick); return; }
+    v.playing = false;   // 終点に着いたら止まる
+    renderPlay();
+  }
+  /** 走行視点の部品：走行中は下の段（操作と今いる地点の値）と説明を切り替え、「⤢ 全体」は押せなくする */
+  function renderDrive() {
+    const on = !!V3D.drive;
+    $('v3dDriveBar').hidden = !on;
+    $('v3dHint').hidden = on;
+    $('v3dDriveHint').hidden = !on;
+    $('v3dFit').disabled = on;
+    syncDriveBtn();
+    if (on) renderPlay();
+  }
+  /** 「🚙 走行視点」ボタン：走行中は「↩ 鳥瞰に戻る」。走れる路線を選んでいないときは押せない（2D の地図を描くたびに呼ぶので、変わった時だけ書き換える） */
+  function syncDriveBtn() {
+    const b = $('v3dDrive'), t = V3D.drive ? '↩ 鳥瞰に戻る' : '🚙 走行視点', off = !V3D.drive && !driveRoute();
+    if (b.textContent !== t) b.textContent = t;
+    if (b.disabled !== off) b.disabled = off;
+  }
+  const renderPlay = () => { $('v3dPlay').textContent = V3D.drive.playing ? '⏸ 一時停止' : '▶ 走行'; };
+
   /** 「📷 画像を保存」：今の3D画面に、凡例・注意書き・出典の帯を付けた PNG */
   async function save3D() {
     if (!V3D.ctl) return;
     const credit = [...$('v3dCredit').children].map((el) => el.textContent.replace(/\s+/g, ' ').trim());
-    const d = new Date().toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
-    const lines = [`作業道NAVI 3D表示（${$('v3dInfo').textContent}・高さの強調 ${V3D.k.toFixed(1)}倍）　${d}`, legendText3D(V3D.spec), `⚠ ${DISCLAIMER}`, ...credit];
+    const d = new Date().toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' }), v = V3D.drive;
+    const where = v ? `・走行視点：${v.r.name} ${fmt(v.d)} m 地点` : '';
+    const lines = [`作業道NAVI 3D表示（${$('v3dInfo').textContent}・高さの強調 ${V3D.k.toFixed(1)}倍${where}）　${d}`, legendText3D(V3D.spec), `⚠ ${DISCLAIMER}`, ...credit];
     const blob = await V3D.ctl.snapshot(lines.filter(Boolean));
     download(blob, `${demStem()}_3D_${timeStamp()}.png`, 'image/png');
     toast('3D画面を画像（PNG）で保存しました。');
@@ -3008,8 +3114,15 @@
     $('v3dBack').onclick = close3D;
     $('v3dFit').onclick = () => V3D.ctl && V3D.ctl.resetView();
     $('v3dSave').onclick = save3D;
-    for (const b of document.querySelectorAll('.v3d-seg button')) b.onclick = () => { V3D.k = +b.dataset.k; renderExag(); if (V3D.ctl) V3D.ctl.setExaggeration(V3D.k); };
-    renderExag();
+    for (const b of $('v3dExag').querySelectorAll('button')) b.onclick = () => { V3D.k = +b.dataset.k; pressSeg('v3dExag', V3D.k); if (V3D.ctl) V3D.ctl.setExaggeration(V3D.k); };
+    pressSeg('v3dExag', V3D.k);
+    // 走行視点（Ver.1.33）
+    $('v3dDrive').onclick = () => (V3D.drive ? exitDrive() : startDrive());
+    $('v3dPlay').onclick = togglePlay;
+    $('v3dRestart').onclick = () => setDrivePos(0);
+    for (const b of $('v3dSpeed').querySelectorAll('button')) b.onclick = () => { V3D.speed = +b.dataset.k; pressSeg('v3dSpeed', V3D.speed); };
+    pressSeg('v3dSpeed', V3D.speed);
+    $('v3dPos').oninput = () => setDrivePos(+$('v3dPos').value);
     for (const ev of ['change', 'input', 'click']) $('layerPanel').addEventListener(ev, refresh3D);
     tiles.onLoad = refresh3D;
     // 「DEMの広さと解析の細かさ」の表は地図中央の案内カードにだけ書き、「使い方」には写しを入れる（同じ表を二重に持たない）
@@ -3210,8 +3323,10 @@
       if (document.querySelector('dialog[open]') || e.target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea')) return;
       const poly = S.draft && S.draft.type === 'polygon';
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo(); return; }
-      // Esc：点の配置待ち（エリアの描画）を取り消す → 3D表示を閉じる → 選択を外す の順
-      if (e.key === 'Escape') { if (S.mode) setMode(null); else if (V3D.ctl) close3D(); else if (S.sel) deselect(); }
+      // Esc：点の配置待ち（エリアの描画）を取り消す → 走行視点から鳥瞰へ戻る → 3D表示を閉じる → 選択を外す の順
+      if (e.key === 'Escape') { if (S.mode) setMode(null); else if (V3D.drive) exitDrive(); else if (V3D.ctl) close3D(); else if (S.sel) deselect(); }
+      // スペースキー：走行視点の走行／一時停止（ボタンにフォーカスがあっても、そのボタンは押さない）
+      else if (e.key === ' ' && V3D.drive && !e.target.matches('input[type=checkbox], input[type=radio]')) { e.preventDefault(); togglePlay(); }
       else if (poly && e.key === 'Enter') { e.preventDefault(); finishPolygon(); }
       else if (poly && e.key === 'Backspace') { e.preventDefault(); undoPolyVertex(); }
     });

@@ -252,6 +252,7 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
      * **地図上の選択**:
        * ほかの路線の線・点の上では指差しカーソル＋路線の強調＋「クリックで選択：○○」表示。
        * 選択中の路線の点の上では移動カーソル。一覧へのホバーでも地図の路線を強調する。
+       * **何もない所のクリックで選択を解除（Ver.1.33・ユーザー依頼「QGIS などと同じように」）**：点の配置待ちでないとき、路線・点のない所を短くクリック（ドラッグでない。2D は 4px・3D は CLICK_PX 以内の動き）すると deselect。3D は地形の外（pick が null）も。点の配置待ちのときは従来どおり点を置く。判定は app の mapClick（markerAt → routeAt。点の上のクリックはその点の路線を選ぶ）。「選択解除」ボタン・Esc も従来どおり。
      * **路線の色分けルール（v0.7.0）**:
        * 通常時の線の色は種類ごとに統一：**幹線＝黒（少し太め）、支線＝青、支線（自動）＝紫**。路線ごとに色を変えない（路線が増えると画面が落ち着かないため）。
        * 縦断勾配の色（緑＝標準以内／橙＝標準超〜上限／赤＝上限超）は、「表示・凡例」の「縦断勾配で色分け」をオンにしたときだけ、全路線（選択中の路線も）に使う（Ver.1.32・ユーザー依頼。それまでは選択中の路線を常に勾配の色にしていた）。
@@ -429,9 +430,9 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
    * **新規**：確認のあと、探索条件・土質の保存値を消して再読み込み（保存していない変更があればその旨も確認文に出す）。
 
 8. **3D表示（Ver.1.30〜・B方式：2D はそのまま、別の 3D 画面を設ける。ユーザーと決定）**
-   * 段階：① 地形（Ver.1.30）→ ② 路線の帯・のり面・踊り場・排水施設（Ver.1.31。Ver.1.32 で 3D での点の配置を追加）→ ③ 縦断面図と連動した走行視点 → ④ 仕上げ。**次の段階はユーザーの確認を待ってから進める。**
+   * 段階：① 地形（Ver.1.30）→ ② 路線の帯・のり面・踊り場・排水施設（Ver.1.31。Ver.1.32 で 3D での点の配置を追加）→ ③ 縦断面図と連動した走行視点（Ver.1.33）→ ④ 仕上げ。**次の段階はユーザーの確認を待ってから進める。**
    * **部品**：Three.js r188（MIT）＋ OrbitControls を esbuild で1つの ES モジュールにまとめた `lib/three.min.js`（約780KB。作り方は `lib/LICENSES.txt`）。`js/view3d.js`（ES モジュール）がそれを import し、app は初めて「3D」を押したときに `import('./view3d.js')` で読む（2D だけ使う人の起動を重くしない）。sw.js の ASSETS に両方を入れてオフラインで動かす。
-   * **画面**：地図の左上（ズームボタンの下）の「3D」（#btn3d。DEM 読込前・処理中は押せない）。#view3d は地図の上にかぶせる（右は --lp-cover まで。左右のパネルはそのまま使える）。上のバー「← 2D に戻る｜高さの強調 1.0倍・1.5倍・2.0倍（初期 1.0。Ver.1.31・ユーザー依頼）｜⤢ 全体｜📷 画像を保存」、範囲の案内と操作の説明（「クリック：点の配置・路線の選択　点をドラッグ：移動　点を右クリック：削除」「左ドラッグ：回転・傾き　右ドラッグ：移動　ホイール：拡大・縮小」）、路線があるときは凡例（#v3dLegend。**切土のり面・盛土のり面と ⓘ だけ**。路線の種類・縦断勾配・SB・排水施設は右の「表示・凡例」と重複するので載せない。Ver.1.32・ユーザー依頼）、左下に北の方位記号（縮尺は出さない）、右下に 2D と同じ出典。Esc（点の配置待ちなら先にそれを取り消す）・DEM の読み直し・削除で閉じる。エリアの描画モードに入ると閉じる（エリアは 2D で描く。setMode）。
+   * **画面**：地図の左上（ズームボタンの下）の「3D」（#btn3d。DEM 読込前・処理中は押せない）。#view3d は地図の上にかぶせる（右は --lp-cover まで。左右のパネルはそのまま使える）。上のバー「← 2D に戻る｜高さの強調 1.0倍・1.5倍・2.0倍（#v3dExag。初期 1.0。Ver.1.31・ユーザー依頼）｜⤢ 全体｜🚙 走行視点（Ver.1.33）｜📷 画像を保存」、範囲の案内と操作の説明（#v3dHint：「クリック：点の配置・路線の選択（何もない所：選択を解除）　点をドラッグ：移動　点を右クリック：削除」「左ドラッグ：回転・傾き　右ドラッグ：移動　ホイール：拡大・縮小」。走行視点では #v3dDriveHint に入れ替え）、路線があるときは凡例（#v3dLegend。**切土のり面・盛土のり面と ⓘ だけ**。路線の種類・縦断勾配・SB・排水施設は右の「表示・凡例」と重複するので載せない。Ver.1.32・ユーザー依頼）、左下に北の方位記号（縮尺は出さない）、右下に 2D と同じ出典。Esc（点の配置待ち → 走行視点 → 3D の順に取り消す）・DEM の読み直し・削除で閉じる。エリアの描画モードに入ると閉じる（エリアは 2D で描く。setMode）。点の配置モードに入ると走行視点を終える（setMode → exitDrive）。
    * **範囲**（app の view3dRange）：対象エリアの外枠＋VIEW3D_MARGIN（100m）。対象エリアがなければ DEM全域（DEM_WIDE_MAX_HA＝60ha まで。超えればお知らせ）。DEM の内側に収める。
    * **地形**：Worker の mesh が、頂点 VIEW3D_MAX_VERTS（100万）以下になる間隔（解析格子の整数倍）で高さを返す（AD〔1m の対象エリア解析〕に収まれば AD、そうでなければ AN。NEEDS_FOCUS に mesh を入れる）。データのない頂点を含む三角形は作らない。外周に土色の側面（skirt）。高さの強調は group.scale.y（注視点とカメラも縦に伸ばす）。
    * **模様**：2D の地面の層（app の GROUND_LAYERS。背景地図・陰影・傾斜・沢筋・等高線・既設路網〔推定〕・既設路網・エリア・道から遠い場所・目安ライン）を、MapView の変換を借りた仮の view で1枚の canvas（長辺 4096px か GPU の上限）に描いて貼る（app の drapeImage）。
@@ -450,6 +451,19 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
      * マウス（host に capture で付ける）：押してから離すまで CLICK_PX（5px）以内＝クリック（左＝onClick、右＝onContext）、超えればドラッグ（OrbitControls の回転・移動）。ピンの上で左を押したときだけ controls.enabled＝false にしてピンを動かす（onDrag。カーソルとピンの先端のずれを保つ）。ボタンを押さずに動かすと、描くたびに1回 onHover（カーソルの形・吹き出し .v3d-tag・吸い付く位置の輪）。
      * ピン（setPins）：app の markerList と同じ点・色・文字の丸に下向きの先（pinTexture。先端が点の位置、sizeAttenuation false、奥行きで判定）。同じ印（route.id:kind:idx）のピンは使い回す。高さは削った後の地形と路面高（起点・終点が路線の端にあれば profile.road）の高い方。手前の山に隠れたピンは当たり判定から外す（pinAt がカーソルの pick の距離と比べる）。
      * app 側は 2D と共通の処理：mapClick（クリック）・dragPoint（ドラッグ。吸い付いた位置と吹き出しを返す）・removePoint（右クリック）・findSnap／routeAt（幅は mpp で渡す。2D は 1/view.scale）。3D の入口は click3D・context3D・drag3D・hover3D（ステータス欄の座標・標高も出す）。
+   * **走行視点（Ver.1.33・段階③・ユーザー依頼）**：選択中の路線を、運転席の高さから進む向きを見て起点→終点へ走る。
+     * 入口：「🚙 走行視点」（#v3dDrive。走れる路線＝app の driveRoute〔選択中・表示中・探索済み〕がなければ押せない。走行中は「↩ 鳥瞰に戻る」。syncDriveBtn を sync3D から呼び、変わった時だけ書き換える）。startDrive が点の配置待ちを取り消し、縦断プロファイル {x, y, z＝road, d＝dist} を view3d の setDrive に渡す。
+     * 2段目の帯（#v3dDriveBar）：「▶ 走行／⏸ 一時停止」（#v3dPlay）｜「⏮ 最初から」｜速さ 1倍・2倍・4倍（#v3dSpeed。1倍＝DRIVE_MPS＝時速10km：作業道を走る林業機械・トラックの速さの目安）｜ⓘ｜位置のつまみ（#v3dPos）｜「320 / 957 m」。その下の行（#v3dReadout）に今いる点の縦断勾配（gradeColor の色・＋は上り）・地盤傾斜・想定切土高、沢筋の横断（stream ≥ 0.45）・スイッチバック（sbDist の ±8m）。走行中は「⤢ 全体」を押せなくする（renderDrive）。
+     * コマ送り（app の driveTick）：requestAnimationFrame で dt（最大 0.25 秒。遅いパソコンでも速さを保ち、別のタブから戻ったときに飛ばない）× 速さだけ進め、終点で止まる。終点から「▶」は起点から。スペースキー＝走行／一時停止（ボタンにフォーカスがあっても preventDefault してそのボタンは押さない。チェックボックス・ラジオは除く）。
+     * 縦断面図との連動（profile.js）：setCursor(i) で現在位置の橙の縦線＋上端の三角＋路面の丸（説明の吹き出しはマウスを重ねた所だけ）。onPick（走行中だけ app が設定）で、グラフの左ボタンのクリック・ドラッグ（setPointerCapture）の点の番号を返す → setDrivePos。#profileCanvas に .pickable（指差しカーソル）。setData は同じプロファイルなら現在位置を残す。
+     * 自動で鳥瞰に戻る（sync3D）：走っている路線が driveRoute でなくなった（選択の変更・解除・種類を隠す）か、result が変わった（探索し直し・元に戻す）とき。close3D も exitDrive を先に呼ぶ。
+     * カメラ（view3d）：setDrive が鳥瞰の視点を saved {pos, target, near} に覚え、OrbitControls を止め、点のピン・輪・光彩を隠し、flyTo で FLY_MS（0.9秒。ease-in-out。行き先は毎コマ計算し直す）かけて運転席へ。null で saved へ飛んで戻し、終わってから controls を戻す（saved が null＝鳥瞰。saved があるときは点の操作をしない）。
+       * 位置：路面高×高さの強調＋EYE（2m）。向き（heading）：先 AHEAD（16m）を 2m ずつ8区間に分けた向きを近いほど重く平均。終点では手前の区間。切り返しで平均が打ち消し合う（大きさ＜重みの0.3）ときは前の向き。走っている間は向きを TURN_RATE（2.5 rad/秒）までの速さで変える（切り返しでゆっくり振り向く。つまみ・グラフで動かしたときはすぐ合わせる）。
+       * 目線：LOOK（14m）先の路面＋EYE/2 の高さへ（±0.45 rad）。画角 DRIVE_FOV（60°）、手前の描く限界 DRIVE_NEAR（0.25m）。pick・placeMarks は camera.fov を使う。
+       * 見回し：左ドラッグで yaw（左が正）・pitch（上が正。±1.2 rad）。つかんだ景色がカーソルに付いてくる向き。ダブルクリックで 0 に戻す。走行中のクリック・ホバーは何もしない（カーソル grab）。
+       * 空とかすみ：scene.fog（初めから付けて near/far を 1e9 にしておき、描き方の作り直しを起こさない）を走行視点だけ FOG_NEAR（150m）〜max(600m, 範囲×1.2) にし、背景を BG→SKY に。切り替えの間は割合で混ぜる（setFog）。
+       * 北の向き（azimuth）：鳥瞰は controls.getAzimuthalAngle、走行視点・切り替え中はカメラの向き。方位記号と画像の保存に使う。高さの強調を変えたときは saved の高さも同じ倍率にし、走行中は運転席を置き直す。
+     * 画像の保存：題名に「・走行視点：（路線名）N m 地点」。
    * **高さの強調**：group.scale.y。注視点とカメラの高さも同じ倍率で掛ける（足すのではなく掛けるので、近づいて見ていても地面の下に入らない。Ver.1.31）。
    * **描画**：操作したときだけ描く（OrbitControls の change）。preserveDrawingBuffer で画像の保存に使う。WebGL2 が使えなければお知らせを出して開かない。
    * **画像の保存**（view3d の snapshot）：3D の絵＋左下の北の方位記号＋下の白い帯（題名・範囲・高さの強調・日時／凡例の1行〔legendText3D。路線があるとき。切土・盛土ののり面だけ〕／⚠ 注意書き〔DISCLAIMER〕／出典〔サンプル・背景地図〕。画像の幅で折り返す）。ファイル名「（demStem）_3D_（timeStamp）.png」。
@@ -463,7 +477,8 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
   * 道から遠い場所：`GAP`（理由）・`LINK_WHY`（つなげずの内訳）・`gapLabel`（札の文字）・`guideSpacing`（目安ラインの間隔）・`renderGapLegend`（凡例の N m）・`coverNote`（ⓘ の説明）・`autoDoneNote`（支線（自動）の作成後の一文）
   * 表示：`infoDot`（補足説明の「ⓘ」）・`clamp`・`roundRect`（角丸。古いブラウザでは四角）・`layerPanelW`（右のパネルが地図にかぶる幅）・`drawTag`（地図の吹き出し）・`escapeHtml`（HTML と KML・GPX の XML の両方に使う）・`timeStamp`（ファイル名の日時）
   * 状態 S のフィールドはすべて S の初期化の所にコメント付きで並べる（後から足すときも同じ）。
-* **view3d.js**：`supported`（WebGL2 の有無）・`SLOPE_TINT`（のり面の色）・`create(host, {onNorth, onClick, onContext, onDrag, onHover})` が返す `setTerrain`・`setTexture`・`setRoads`・`setPins`・`setExaggeration`・`resetView`・`snapshot`・`dispose`・`maxTexture`（中の `pick`・`pinAt`・`bilerp`〔groundAt／heightAt〕）。app の 3D 側は `view3dRange`・`drapeImage`・`roads3D`・`pins3D`／`pinKey`／`pinOf`・`click3D`／`context3D`／`drag3D`／`hover3D`・`renderLegend3D`／`legendText3D`・`open3D`／`close3D`・`sig3D`／`sync3D`／`queue3D`／`apply3D`・`refresh3D`・`save3D`・`profileIndex`（縦断プロファイルの距離→点）・`demStem`（保存ファイル名の頭。プロジェクト保存と共用）・`GRADE_COLORS`（縦断勾配の色。2D と 3D の線で共用）。2D と 3D で共通の点の操作は `mapClick`・`dragPoint`・`removePoint`・`findSnap`／`routeAt`（mpp＝画面 1px の長さ）、種類の表示は `kindShown`／`shown`／`setKindShown`／`showKind`。
+* **view3d.js**：`supported`（WebGL2 の有無）・`SLOPE_TINT`（のり面の色）・`create(host, {onNorth, onClick, onContext, onDrag, onHover})` が返す `setTerrain`・`setTexture`・`setRoads`・`setPins`・`setExaggeration`・`resetView`・`setDrive`・`setDrivePos`・`snapshot`・`dispose`・`maxTexture`（中の `pick`・`pinAt`・`bilerp`〔groundAt／heightAt〕、走行視点の `pathAt`・`heading`・`drivePose`・`placeDrive`・`flyTo`・`setFog`・`azimuth`）。app の 3D 側は `view3dRange`・`drapeImage`・`roads3D`・`pins3D`／`pinKey`／`pinOf`・`click3D`／`context3D`／`drag3D`／`hover3D`・`renderLegend3D`／`legendText3D`・`open3D`／`close3D`・`sig3D`／`sync3D`／`queue3D`／`apply3D`・`refresh3D`・`save3D`・`profileIndex`（縦断プロファイルの距離→点）・`demStem`（保存ファイル名の頭。プロジェクト保存と共用）・`GRADE_COLORS`（縦断勾配の色。2D と 3D の線で共用）。2D と 3D で共通の点の操作は `mapClick`・`dragPoint`・`removePoint`・`markerAt`／`findSnap`／`routeAt`（mpp＝画面 1px の長さ。2D の hitTest も markerAt）、種類の表示は `kindShown`／`shown`／`setKindShown`／`showKind`。走行視点は `driveRoute`・`startDrive`／`exitDrive`・`setDrivePos`・`togglePlay`／`driveTick`・`renderDrive`／`syncDriveBtn`／`renderPlay`、3D の切り替えボタンの組（高さの強調・速さ）は `pressSeg`。
+* **profile.js**（ProfileChart）：`setData`・`setHover`（onHover）・`setCursor`（走行視点の現在位置）・`onPick`（グラフのクリック・ドラッグの点の番号。設定されている間だけ）・`_indexAt`（マウスの位置の点の番号）。
 * **engine.js**：`slopeDist`（斜面に沿った距離。org で境の高さを写す）・`snapToGrade`（ラインを等勾配へ寄せる）・`windowZ`（窓の地盤高）・`steepLength`（物差し①）・`runMax`（最大・最小フィルタ）・`densifyPts`・`distanceTransform`・`boxBlur`・`forCellsNearSeg`・`buildWindow`。`Heap`〜`flowAccumulation` の公開は Node での検証用。
 * **画面の文言の方針（Ver.1.24・ユーザー依頼）**：常に見える説明は1〜2行の要点だけにし、詳しい説明・理由・数値の根拠は「ⓘ」（マウスを重ねると出る説明。app の infoDot、HTML では `<span class="info-dot inl" title="…">ⓘ</span>`）へ逃がす。「ⓘ」（.info-dot）は、マウスを重ねるとすぐ黒地の吹き出し（.tip。app の bindInfoTips が title を data-tip へ移して出す。標準の title は約1秒遅れるため・Ver.1.29）で説明を出す。小窓の中では小窓の中に置く。ただし、操作の迷いを防ぐ案内（点の置き方・「作り直す」の警告等）、注意事項（免責表記・縦断勾配の色が「通行不可」でないこと・データを外部に送らないこと）は画面に残す。ⓘ にした箇所は アプリ変更メモ.md の Ver.1.24 に一覧。
 * **点検の記録（Ver.1.20〜Ver.1.24）**：使われていない関数・定数・CSS クラス・HTML の id を機械的に洗い出し（0件になるまで）、重複した処理を上の共通部品にまとめた。詳細は アプリ変更メモ.md の Ver.1.20〜Ver.1.24。

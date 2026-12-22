@@ -7,6 +7,8 @@
  *  視点は鳥瞰（左ドラッグ＝回転・傾き、右ドラッグ＝移動、ホイール＝拡大・縮小）。描くのは操作したときだけ。
  *  Ver.1.32 から、2D と同じく地形をクリックして点（起点・経由点・終点）を置ける：短いクリック＝点の配置・路線の選択、
  *  点のドラッグ＝点の移動、点の右クリック＝削除。地形上の位置は、カーソルの光線と地形の交点（pick）を平面直角座標に戻して app に渡す。
+ *  Ver.1.33 から走行視点（段階③）：選んだ路線を、路面から EYE m の運転席の高さで進む向きを見ながら走る（setDrive・setDrivePos）。
+ *  鳥瞰と走行視点の切り替えは、カメラを FLY_MS かけて飛ばす。走行中は左ドラッグで見回す。
  */
 import * as THREE from '../lib/three.min.js';
 
@@ -20,6 +22,15 @@ const LIFT = 0.05;       // 帯を路面からわずかに浮かせる m（地�
 const MARK_LIFT = 0.5;   // 記号（SB・洗い越し・点のピン）を路面から浮かせる m
 const CLICK_PX = 5;      // 押してから離すまでの動きがこれ以下ならクリック（点の配置・選択）、超えればドラッグ（視点の操作・点の移動）
 const GLOW_PX = 10, GLOW_WHITE = 3.5, GLOW_LIFT = 4;   // 選択中の路線の光彩：帯の外の幅 px（うち白い縁取り）、奥行きを手前に寄せる長さ m
+// 走行視点（Ver.1.33）
+const EYE = 2;             // 運転席の目の高さ（路面から m。トラック・林業機械の運転席の目安）
+const LOOK = 14;           // 前を見る距離 m（この先の路面の高さで、上り・下りに合わせて目線を上げ下げする）
+const AHEAD = 16;          // 進む向きを決める先の長さ m（近いほど重く平均し、カーブの手前から少しずつ向きを変える）
+const TURN_RATE = 2.5;     // 走っている間に向きを変える速さの上限（rad/秒。切り返しで向きが逆になる所も、ゆっくり振り向く）
+const DRIVE_FOV = 60, DRIVE_NEAR = 0.25;   // 走行視点の画角（度）・手前の描く限界 m（鳥瞰は FOV）
+const FLY_MS = 900;        // 鳥瞰と走行視点を切り替えるときにカメラを飛ばす時間 ms
+const FOG_NEAR = 150;      // 走行視点のかすみ（遠くを空の色に溶かして奥行きを感じさせる）が始まる距離 m
+const BG = new THREE.Color(0xe6ece8), SKY = new THREE.Color(0xcfe0ec);   // 背景：鳥瞰・走行視点（空）
 export const SLOPE_TINT = { cut: '#e2a85c', fill: '#9a6f3c' };   // 切土・盛土ののり面の色（凡例にも使う）
 
 /** WebGL2（Three.js が必要とする機能）が使えるか */
@@ -42,7 +53,8 @@ export function create(host, opts = {}) {
   host.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xe6ece8);
+  scene.background = BG.clone();
+  scene.fog = new THREE.Fog(SKY, 1e9, 2e9);   // 走行視点だけ近づける（初めから付けておき、切り替えで描き方の作り直しが起きないように）
   scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a7a, 2.2));
   const sun = new THREE.DirectionalLight(0xffffff, 1.6);   // 北西の上から（陰影起伏図と同じ向き）
   sun.position.set(-1, 1.6, -1);
@@ -115,10 +127,20 @@ export function create(host, opts = {}) {
   let width = 1, depth = 1, relief = 1, exag = 1;   // 範囲の東西・南北の長さ、高低差（m）、高さの強調
   let down = null;   // マウスのボタンを押している間 {sx, sy, button, moved, key（ピン）, off（カーソルからピンの先端まで）, hit（ドラッグの最後の位置）}
   let hoverXY = null, hoverRaf = 0;   // ボタンを押さずに動かしたときのカーソルの位置、その処理の予約
+  // 走行視点（Ver.1.33）。drive：走る路線 {X, Y, Z（3D の座標）, d（距離）, len, s（今の距離）, dir（進む向き）, ang（カメラの向き）, yaw・pitch（見回し）}、
+  // saved：戻る鳥瞰の視点 {pos, target, near}（走行視点と、鳥瞰へ戻るまでの間だけ。null＝鳥瞰）、fly：カメラを飛ばしている間 {raf}、fogA：かすみの濃さ 0〜1
+  let drive = null, saved = null, fly = null, fogA = 0;
+  const dirV = new THREE.Vector3(), lookV = new THREE.Vector3();
 
+  /** 北の向き：鳥瞰は視点の操作の角度、走行視点・切り替えの途中はカメラの向きから */
+  const azimuth = () => {
+    if (!saved) return controls.getAzimuthalAngle();
+    camera.getWorldDirection(dirV);
+    return Math.atan2(-dirV.x, -dirV.z);
+  };
   const render = () => {
     renderer.render(scene, camera);
-    if (opts.onNorth) opts.onNorth(controls.getAzimuthalAngle());
+    if (opts.onNorth) opts.onNorth(azimuth());
   };
   controls.addEventListener('change', () => { render(); if (hoverXY && !down) queueHover(...hoverXY); });   // 視点が変われば吹き出しも合わせ直す
   const resize = () => {
@@ -251,6 +273,7 @@ export function create(host, opts = {}) {
       glow = new THREE.Mesh(glowGeometry(spec.glow.lines), glowMat);
       glow.renderOrder = 1;
       glow.frustumCulled = false;   // 頂点を画面の上で広げるので、元の形で画面の外と判定しない
+      glow.visible = !saved;        // 走行視点では隠す
       group.add(glow);
     }
     if (spec.stripes.length) { stripes = new THREE.Mesh(stripeGeometry(spec.stripes), stripeMat); stripes.renderOrder = 3; group.add(stripes); }
@@ -326,7 +349,7 @@ export function create(host, opts = {}) {
   }
   /** 記号・ピン・輪の位置（高さの強調に合わせる）と大きさ（画面上で一定の画素数。絵の userData の w・h） */
   function placeMarks() {
-    const unit = 2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / Math.max(1, host.clientHeight);
+    const unit = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, host.clientHeight);
     for (const s of [...marks.children, ...pins.children, ring]) {
       const t = s.material.map.userData;
       s.position.y = (s.userData.h || 0) * exag;
@@ -547,7 +570,7 @@ export function create(host, opts = {}) {
     }
     if (hit < 0) return null;
     const [x, y] = toPlane(o.x + d.x * hit, o.z + d.z * hit);
-    const mpp = hit * 2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / h / Math.max(0.4, Math.abs(d.y));
+    const mpp = hit * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / h / Math.max(0.4, Math.abs(d.y));
     return { x, y, mpp, dist: hit };
   }
   /** 画面の点の下にあるピン {key, px, py（先端の画面位置）}。手前の山に隠れたピンは除く（hit：同じ点の pick） */
@@ -580,6 +603,13 @@ export function create(host, opts = {}) {
     if (e.target !== cvs) return;
     if (down) { down.moved = true; return; }   // 2本目の指（拡大・縮小）はクリックにしない
     const [sx, sy] = posOf(e);
+    if (saved) {   // 走行視点：左ドラッグで見回す（点の操作はしない。鳥瞰へ戻る途中は何もしない）
+      if (!drive || e.button !== 0) return;
+      down = { sx, sy, look: [drive.yaw, drive.pitch] };
+      cvs.setPointerCapture(e.pointerId);
+      cvs.style.cursor = 'grabbing';
+      return;
+    }
     showTag(null);
     down = { sx, sy, button: e.button, moved: false, key: null, off: null, hit: null };
     if (e.button !== 0 || !opts.onDrag) return;
@@ -593,6 +623,14 @@ export function create(host, opts = {}) {
   on('pointermove', (e) => {
     const [sx, sy] = posOf(e);
     if (!down) { queueHover(sx, sy); return; }
+    if (down.look) {   // 見回す：つかんだ景色がカーソルに付いてくる向き（右へドラッグ＝左を向く、下へ＝上を向く）
+      if (!drive) return;
+      const k = THREE.MathUtils.degToRad(camera.fov) / Math.max(1, host.clientHeight);
+      drive.yaw = down.look[0] + (sx - down.sx) * k;
+      drive.pitch = Math.max(-1.2, Math.min(1.2, down.look[1] + (sy - down.sy) * k));
+      placeDrive(null);
+      return;
+    }
     if (!down.moved && Math.hypot(sx - down.sx, sy - down.sy) > CLICK_PX) down.moved = true;
     if (!down.key || !down.moved) return;
     const hit = pick(sx + down.off[0], sy + down.off[1]);
@@ -603,7 +641,7 @@ export function create(host, opts = {}) {
     showTag(r.tag, sx, sy);
   });
   const endDrag = (d) => {
-    controls.enabled = true;
+    controls.enabled = !saved;
     showTag(null);
     if (d.key && d.hit) opts.onDrag(d.key, d.hit, 'end');
   };
@@ -611,6 +649,7 @@ export function create(host, opts = {}) {
     if (!down) return;
     const d = down;
     down = null;
+    if (d.look) { cvs.style.cursor = saved ? 'grab' : ''; return; }
     endDrag(d);
     const [sx, sy] = posOf(e);
     if (!d.moved) {
@@ -620,8 +659,9 @@ export function create(host, opts = {}) {
     }
     queueHover(sx, sy);
   });
-  on('pointercancel', () => { if (down) endDrag(down); down = null; });
+  on('pointercancel', () => { if (down && !down.look) endDrag(down); down = null; });
   on('contextmenu', (e) => e.preventDefault());
+  on('dblclick', () => { if (drive) { drive.yaw = 0; drive.pitch = 0; placeDrive(null); } });   // 前を向き直す
   cvs.addEventListener('pointerleave', () => { if (!down) { hoverXY = null; queueHover(); } }, { signal: ac.signal });
   /** ボタンを押さずに動かしたとき（描くたびに1回）：カーソルの形・吹き出し・吸い付く位置の輪を app に聞いて出す */
   function queueHover(sx, sy) {
@@ -631,6 +671,7 @@ export function create(host, opts = {}) {
   function doHover() {
     hoverRaf = 0;
     if (down || !opts.onHover) return;
+    if (saved) { cvs.style.cursor = drive ? 'grab' : ''; showTag(null); setRing(null); return; }   // 走行視点：見回すだけ
     let r = null;
     if (hoverXY && terrain) {
       const hit = pick(...hoverXY), pin = pinAt(...hoverXY, hit);
@@ -648,9 +689,9 @@ export function create(host, opts = {}) {
     exag = k;
     group.scale.y = k;
     placeMarks();
-    controls.target.y *= r;
-    camera.position.y *= r;
-    controls.update();
+    if (saved) { saved.pos.y *= r; saved.target.y *= r; }   // 走行視点から戻る鳥瞰の視点も合わせる
+    if (drive) { placeDrive(null); return; }
+    if (!saved) { controls.target.y *= r; camera.position.y *= r; controls.update(); }
     render();
   }
   /** 全体を見渡す鳥瞰（南の上空から北を向き、少し斜めから）。範囲を包む球が画面の縦・横どちらにも収まる距離にする */
@@ -668,6 +709,137 @@ export function create(host, opts = {}) {
     );
     controls.update();
     render();
+  }
+  /* ---------------- 走行視点（Ver.1.33・段階③） ---------------- */
+  /**
+   * 走行視点に入る・出る。path：{x[], y[]（平面直角座標 m）, z[]（路面高）, d[]（起点からの距離 m）}（縦断プロファイルの点）、null で鳥瞰へ戻る。
+   * 入るときは今の鳥瞰の視点を覚えて、カメラを起点の運転席へ飛ばす。走行中は視点の操作（OrbitControls）を止め、
+   * 点のピン・吸い付く輪・選択の光彩を隠し、空の色の背景と遠くのかすみにする。出るときは覚えた鳥瞰へ飛んで戻す
+   */
+  function setDrive(path) {
+    if (path && terrain) {
+      const X = [], Y = [], Z = [], n = path.d.length;
+      for (let i = 0; i < n; i++) { const q = toLocal(path.x[i], path.y[i], path.z[i]); X.push(q[0]); Y.push(q[1]); Z.push(q[2]); }
+      if (!saved) saved = { pos: camera.position.clone(), target: controls.target.clone(), near: camera.near };
+      drive = { X, Y, Z, d: path.d, len: path.d[n - 1], s: 0, dir: null, ang: null, yaw: 0, pitch: 0 };
+      controls.enabled = false;
+      camera.near = DRIVE_NEAR;
+      pins.visible = ring.visible = false;
+      if (glow) glow.visible = false;
+      showTag(null);
+      cvs.style.cursor = 'grab';
+      const a0 = fogA;
+      flyTo(() => drivePose(0), (e) => setFog(a0 + (1 - a0) * e));
+    } else if (drive) {
+      drive = null;
+      const sv = saved, a0 = fogA;
+      cvs.style.cursor = '';
+      flyTo(() => ({ pos: sv.pos, look: sv.target, fov: FOV }), (e) => setFog(a0 * (1 - e)), () => {
+        saved = null;
+        camera.near = sv.near;
+        camera.updateProjectionMatrix();
+        controls.target.copy(sv.target);
+        controls.enabled = true;
+        controls.update();
+        pins.visible = true;
+        if (glow) glow.visible = true;
+        render();
+        queueHover();
+      });
+    }
+  }
+  /** 走行視点の位置（起点からの距離 m）。dt：前のコマからの秒数（走っている間。向きをゆっくり変える）、0 は向きもすぐ合わせる */
+  function setDrivePos(s, dt = 0) {
+    if (!drive) return;
+    drive.s = Math.min(drive.len, Math.max(0, s));
+    placeDrive(dt);
+  }
+  /** 走る路線の距離 s の点（3D の座標 [X, Y（強調前）, Z]。路線の外は端の点） */
+  function pathAt(s) {
+    const v = drive, d = v.d;
+    s = Math.min(v.len, Math.max(0, s));
+    let lo = 0, hi = d.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (d[m] <= s) lo = m; else hi = m; }
+    const t = d[hi] > d[lo] ? (s - d[lo]) / (d[hi] - d[lo]) : 0, L = (A) => A[lo] + (A[hi] - A[lo]) * t;
+    return [L(v.X), L(v.Y), L(v.Z)];
+  }
+  /**
+   * 距離 s で進む向き（水平の単位ベクトル [X, Z]）：先 AHEAD m の区間の向きを近いほど重く平均。終点では手前の区間の向き。
+   * 切り返し（向きが逆になる所）で平均がほとんど打ち消し合うときは、前の向きのまま
+   */
+  function heading(s) {
+    const v = drive, n = 8, step = AHEAD / n;
+    const sum = (sg) => {
+      let hx = 0, hz = 0, w = 0;
+      for (let k = 0; k < n; k++) {
+        const p = pathAt(s + sg * step * k), q = pathAt(s + sg * step * (k + 1));
+        const dx = (q[0] - p[0]) * sg, dz = (q[2] - p[2]) * sg, m = Math.hypot(dx, dz);
+        if (m > 1e-6) { const wk = 1 - k / (n + 1); hx += dx / m * wk; hz += dz / m * wk; w += wk; }
+      }
+      return { hx, hz, w };
+    };
+    let h = sum(1);
+    if (!h.w) h = sum(-1);
+    const m = Math.hypot(h.hx, h.hz);
+    if (m < 0.3 * h.w && v.dir) return v.dir;
+    return m > 1e-9 ? (v.dir = [h.hx / m, h.hz / m]) : v.dir || [0, -1];
+  }
+  /**
+   * 運転席のカメラ {pos, look, fov}：路面高（強調後）＋EYE の高さで、進む向きを見る。目線は LOOK m 先の路面の少し上へ向け、
+   * 見回しの角度（yaw：左が正、pitch：上が正）を足す。dt：走っている間は向きを TURN_RATE までの速さで変える（0 はすぐ合わせる、null は今の向きのまま）
+   */
+  function drivePose(dt) {
+    const v = drive, a = pathAt(v.s), [hx, hz] = heading(v.s), target = Math.atan2(hz, hx);
+    if (v.ang == null || dt === 0) v.ang = target;
+    else if (dt) {
+      const diff = Math.atan2(Math.sin(target - v.ang), Math.cos(target - v.ang)), lim = TURN_RATE * dt;
+      v.ang += Math.max(-lim, Math.min(lim, diff));
+    }
+    const eyeY = a[1] * exag + EYE, b = pathAt(v.s + LOOK), hd = Math.hypot(b[0] - a[0], b[2] - a[2]);
+    const p0 = hd > 2 ? Math.max(-0.45, Math.min(0.45, Math.atan2(b[1] * exag + EYE / 2 - eyeY, hd))) : -0.07;
+    const ang = v.ang - v.yaw, pitch = Math.max(-1.4, Math.min(1.4, p0 + v.pitch)), c = Math.cos(pitch);
+    const pos = new THREE.Vector3(a[0], eyeY, a[2]);
+    const look = new THREE.Vector3(Math.cos(ang) * c, Math.sin(pitch), Math.sin(ang) * c).multiplyScalar(LOOK).add(pos);
+    return { pos, look, fov: DRIVE_FOV };
+  }
+  /** 運転席のカメラを置いて描く（カメラを飛ばしている間は、行き先を毎コマ計算し直すので任せる） */
+  function placeDrive(dt) {
+    if (fly) return;
+    const q = drivePose(dt);
+    camera.position.copy(q.pos);
+    camera.lookAt(q.look);
+    render();
+  }
+  /** 走行視点のかすみと空の色（a：0＝なし〜1＝走行視点） */
+  function setFog(a) {
+    fogA = a;
+    const far = Math.max(600, Math.max(width, depth) * 1.2);
+    scene.fog.near = a > 1e-3 ? FOG_NEAR / a : 1e9;
+    scene.fog.far = a > 1e-3 ? far / a : 2e9;
+    scene.background.lerpColors(BG, SKY, a);
+  }
+  /** カメラを今の位置・向きから to()（{pos, look, fov}。毎コマ計算し直す）へ FLY_MS かけて動かす。step(e)：途中の割合 0〜1、done：着いたとき */
+  function flyTo(to, step, done) {
+    if (fly) cancelAnimationFrame(fly.raf);
+    camera.getWorldDirection(dirV);
+    const from = { pos: camera.position.clone(), look: camera.position.clone().addScaledVector(dirV, camera.position.distanceTo(controls.target)), fov: camera.fov };
+    const t0 = performance.now(), f = { raf: 0 };
+    fly = f;
+    const tick = (now) => {
+      const t = Math.min(1, (now - t0) / FLY_MS), e = t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t), b = to();
+      camera.position.lerpVectors(from.pos, b.pos, e);
+      lookV.lerpVectors(from.look, b.look, e);
+      camera.fov = from.fov + (b.fov - from.fov) * e;
+      camera.updateProjectionMatrix();
+      camera.lookAt(lookV);
+      step(e);
+      placeMarks();
+      render();
+      if (t < 1) { f.raf = requestAnimationFrame(tick); return; }
+      fly = null;
+      if (done) done();
+    };
+    f.raf = requestAnimationFrame(tick);
   }
   /**
    * 画像の保存：今の画面の絵の下に、白い帯（lines の各行：題名・凡例・注意書き・出典など）を付け、左下に北の方位記号を描いた PNG の Blob を返す
@@ -689,7 +861,7 @@ export function create(host, opts = {}) {
     const band = pad * 2 + lineH * rows.length;
     out.width = src.width; out.height = src.height + band;
     g.drawImage(src, 0, 0);
-    drawNorth(g, Math.round(34 * s), src.height - Math.round(36 * s), Math.round(22 * s), controls.getAzimuthalAngle());
+    drawNorth(g, Math.round(34 * s), src.height - Math.round(36 * s), Math.round(22 * s), azimuth());
     g.fillStyle = '#fff';
     g.fillRect(0, src.height, out.width, band);
     g.fillStyle = '#3a4640';
@@ -702,6 +874,7 @@ export function create(host, opts = {}) {
     ro.disconnect();
     ac.abort();
     cancelAnimationFrame(hoverRaf);
+    if (fly) cancelAnimationFrame(fly.raf);
     tag.remove();
     controls.dispose();
     clearTerrain();
@@ -716,7 +889,7 @@ export function create(host, opts = {}) {
   resize();
   return {
     maxTexture: renderer.capabilities.maxTextureSize,
-    setTerrain, setTexture, setRoads, setPins, setExaggeration, resetView, snapshot, dispose,
+    setTerrain, setTexture, setRoads, setPins, setExaggeration, resetView, setDrive, setDrivePos, snapshot, dispose,
   };
 }
 

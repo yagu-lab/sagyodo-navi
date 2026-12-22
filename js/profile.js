@@ -1,11 +1,12 @@
 /*
  * 作業道NAVI 縦断面図
  *  地盤高（灰）と路面高の目安（勾配区分で色分け）、地盤傾斜の帯、沢筋横断位置、排水施設の推奨位置を表示する。
+ *  3D の走行視点（Ver.1.33）では、今いる地点に「現在位置」の印（cursor）を出し、グラフのクリック・ドラッグでその地点へ移れる（onPick）。
  */
 (function (G) {
   'use strict';
 
-  const COLORS = { ground: '#9aa59f', ok: '#2e9d5b', warn: '#f08c00', ng: '#d6336c', water: 'rgba(28,110,232,.18)', sb: '#343a40', drain: '#1971c2', grid: '#e6ebe8', axis: '#4c5a52' };
+  const COLORS = { ground: '#9aa59f', ok: '#2e9d5b', warn: '#f08c00', ng: '#d6336c', water: 'rgba(28,110,232,.18)', sb: '#343a40', drain: '#1971c2', grid: '#e6ebe8', axis: '#4c5a52', cursor: '#e8590c' };
   const M = { l: 56, r: 18, t: 14, b: 44 };
   const BAND = 10; // 地盤傾斜帯の高さ
 
@@ -21,33 +22,56 @@
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
       this.p = null; this.stats = null; this.drains = null; this.hover = -1;
+      this.cursor = -1;    // 現在位置の点の番号（走行視点。-1＝なし）
       this.onHover = null; // (index | -1)
+      this.onPick = null;  // (index)：クリック・ドラッグした地点（設定されている間だけ。走行視点）
       new ResizeObserver(() => this.render()).observe(canvas);
-      canvas.addEventListener('pointermove', (e) => this._move(e));
+      canvas.addEventListener('pointerdown', (e) => {
+        const i = this.onPick && e.button === 0 ? this._indexAt(e, true) : -1;
+        if (i < 0) return;
+        canvas.setPointerCapture(e.pointerId);
+        this.onPick(i);
+      });
+      canvas.addEventListener('pointermove', (e) => {
+        if (this.onPick && canvas.hasPointerCapture(e.pointerId)) { const i = this._indexAt(e, true); if (i >= 0) this.onPick(i); }
+        this.setHover(this._indexAt(e), true);
+      });
       canvas.addEventListener('pointerleave', () => this.setHover(-1, true));
     }
-    setData(p, stats, drains) { this.p = p; this.stats = stats; this.drains = drains || null; this.hover = -1; this.render(); }
+    /** 同じ路線のデータなら現在位置の印は残す（排水施設の表示の切り替え等で描き直すとき） */
+    setData(p, stats, drains) {
+      if (p !== this.p) this.cursor = -1;
+      this.p = p; this.stats = stats; this.drains = drains || null; this.hover = -1;
+      this.render();
+    }
     setHover(i, notify) {
       if (i === this.hover) return;
       this.hover = i;
       this.render();
       if (notify && this.onHover) this.onHover(i);
     }
+    setCursor(i) {
+      if (i === this.cursor) return;
+      this.cursor = i;
+      this.render();
+    }
     _geom() {
       const r = this.canvas.getBoundingClientRect();
       return { W: r.width, H: r.height, pw: r.width - M.l - M.r, ph: r.height - M.t - M.b };
     }
-    _move(e) {
-      if (!this.p) return;
+    /** マウスの位置に最も近い点の番号（グラフの外は -1。clamp なら左右の端に寄せる） */
+    _indexAt(e, clamp) {
+      if (!this.p) return -1;
       const r = this.canvas.getBoundingClientRect();
       const { pw } = this._geom();
-      const x = e.clientX - r.left - M.l;
-      if (x < 0 || x > pw) { this.setHover(-1, true); return; }
+      let x = e.clientX - r.left - M.l;
+      if (clamp) x = Math.min(pw, Math.max(0, x));
+      else if (x < 0 || x > pw) return -1;
       const d = this.p.dist, D = d[d.length - 1];
       const target = x / pw * D;
       let lo = 0, hi = d.length - 1;
       while (hi - lo > 1) { const m = (lo + hi) >> 1; if (d[m] < target) lo = m; else hi = m; }
-      this.setHover(target - d[lo] < d[hi] - target ? lo : hi, true);
+      return target - d[lo] < d[hi] - target ? lo : hi;
     }
     render() {
       const { canvas, ctx } = this;
@@ -160,11 +184,22 @@
       ctx.strokeStyle = '#c9d2cc'; ctx.lineWidth = 1;
       ctx.strokeRect(M.l + 0.5, M.t + 0.5, pw, ph);
 
-      // ホバー
+      // 現在位置（走行視点）：橙の縦線と、上端の下向きの三角
+      const cu = this.cursor;
+      if (cu >= 0 && cu < n) {
+        const x = X(p.dist[cu]);
+        ctx.strokeStyle = COLORS.cursor; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(x, M.t); ctx.lineTo(x, M.t + ph); ctx.stroke();
+        ctx.fillStyle = COLORS.cursor;
+        ctx.beginPath(); ctx.moveTo(x - 6, M.t); ctx.lineTo(x + 6, M.t); ctx.lineTo(x, M.t + 8); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(x, Y(p.road[cu]), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      // ホバー（現在位置の説明は 3D の走行視点の欄に出すので、ここはマウスを重ねた所だけ）
       const h = this.hover;
       if (h >= 0 && h < n) {
         const x = X(p.dist[h]);
-        ctx.strokeStyle = 'rgba(31,42,36,.55)'; ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = 'rgba(31,42,36,.55)'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
         ctx.beginPath(); ctx.moveTo(x, M.t); ctx.lineTo(x, M.t + ph); ctx.stroke(); ctx.setLineDash([]);
         ctx.fillStyle = '#fff'; ctx.strokeStyle = colorOf(p.grade[h]); ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.arc(x, Y(p.road[h]), 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
