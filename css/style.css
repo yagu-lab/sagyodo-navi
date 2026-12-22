@@ -228,23 +228,22 @@ button, select, input { font: inherit; color: inherit; }
 .v3d-seg button:hover { background: var(--forest-3); }
 .v3d-seg button[aria-pressed="true"] { background: var(--forest); color: #fff; }
 .v3d-info { margin-top: 6px; font-size: 11px; font-weight: 600; line-height: 1.55; color: var(--ink); text-shadow: var(--halo); }
-/* 縮尺の代わりの北の方位記号（左下。3D は遠近で縮尺が変わるため） */
-.v3d-legend { display: inline-flex; flex-direction: column; gap: 4px; margin-top: 6px; padding: 6px 10px; background: rgba(255, 255, 255, .92); border-radius: 8px; box-shadow: var(--shadow); font-size: 11px; color: var(--ink); }
+/* 3D の凡例（Ver.1.32 から切土・盛土ののり面だけ） */
+.v3d-legend { display: inline-flex; align-items: center; gap: 4px 12px; margin-top: 6px; padding: 6px 10px; background: rgba(255, 255, 255, .92); border-radius: 8px; box-shadow: var(--shadow); font-size: 11px; color: var(--ink); }
 .v3d-legend[hidden] { display: none; }
-.lg3-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .lg3 { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.lg3-sep { color: var(--ink-2); margin-left: 4px; margin-right: -6px; }
-.sw3 { display: inline-block; width: 16px; height: 5px; border-radius: 2px; box-shadow: 0 0 0 1px #fff; }
-.sw3.pl { height: 10px; }
-.sw3.dr { width: 4px; height: 12px; }
-.sw3.di { width: 8px; height: 8px; transform: rotate(45deg); border-radius: 1px; }
+.sw3 { display: inline-block; width: 16px; height: 10px; border-radius: 2px; box-shadow: 0 0 0 1px #fff; }
 .v3d-legend .info-dot { pointer-events: auto; margin-left: 0; }
+/* 縮尺の代わりの北の方位記号（左下。3D は遠近で縮尺が変わるため） */
 .v3d-north { position: absolute; left: 10px; bottom: 10px; width: 68px; height: 68px; pointer-events: none; }
 .v3d-north .nb { fill: rgba(255, 255, 255, .88); stroke: var(--ink); stroke-width: 1.5; }
 .v3d-north .nn, .v3d-north .nt { fill: #c92a2a; }
 .v3d-north .ns { fill: var(--ink); }
 .v3d-north .nt { font: 700 12px system-ui, sans-serif; text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
 .v3d-credit { position: absolute; right: 12px; bottom: 12px; }
+/* 3D のカーソルのそばの吹き出し（Ver.1.32。2D の地図の吹き出しと同じ見た目） */
+.v3d-tag { position: absolute; padding: 3px 7px; border-radius: 6px; background: rgba(31, 42, 36, .88); color: #fff; font: 700 12px system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+.v3d-tag[hidden] { display: none; }
 .info-table a, .help-credit a { color: inherit; }
 .help-credit { font-size: 12.5px; line-height: 1.6; padding: 8px 10px; background: #f4f6f2; border-radius: 8px; }
 /* 縮尺（Ver.1.26）：枠なしで地形を透かし、上に「1 km」等、下に L字の線（下辺＋右端の縦線）。どの背景でも見えるよう、文字と線に白い縁取り */

@@ -3,8 +3,8 @@
  *  - 左パネルはタブで「1 地形・エリア」（DEM・既設路網・回避エリア・対象エリア）と「2 ルート設計」を切り替える
  *  - 「2 ルート設計」は ① 探索（幹線／支線／支線（自動）を選んで点を置く）→ ② 探索結果（種類ごとの路線一覧）
  *    → ③ 探索条件 の順に並ぶ。選んだ路線の評価は画面下のドック（評価表＋縦断面図）に出す
- *  - 路線の色は種類ごとに統一（幹線＝黒・太め、支線＝青、支線（自動）＝紫）。縦断勾配の色分けは選択中の路線
- *    （「縦断勾配で色分け」オンなら全路線）だけ
+ *  - 路線の色は種類ごとに統一（幹線＝黒・太め、支線＝青、支線（自動）＝紫）。縦断勾配の色分けは「縦断勾配で色分け」がオンのときだけ
+ *    （選択中の路線も同じ。選択は太い縁取りで強調する）
  *  - 計画路線どうしは分岐点を除いて交差しない（探索で横切れない）。既設路網を横切るかは探索条件で選ぶ
  *    （例外は起点・終点で接続する相手の道の出入り口だけ。支線（自動）は交差する形しか見つからなければ作らない）
  *  - 点の置き方は全種類で共通：起点を置くと「終点」待ちへ進む。幹線が1本もないときは最初から「起点」待ち。
@@ -31,16 +31,17 @@
   const DESIGN_MODES = ['start', 'via', 'goal'];
   // 路線の種類（① 探索のタブ・② 探索結果のグループ）。地図の線の色は種類ごとに統一（幹線＝黒・太め、支線＝青、支線（自動）＝紫）
   const KIND = {
-    main: { label: '幹線', newLabel: '＋ 新しい幹線', color: '#1f2328', colorName: '黒', width: 4.5 },
-    branch: { label: '支線', newLabel: '＋ 支線を追加', color: '#1c64d6', colorName: '青', width: 3.5 },
-    auto: { label: '支線（自動）', newLabel: '', color: '#7b3fe4', colorName: '紫', width: 3.5 },
+    main: { label: '幹線', newLabel: '＋ 新しい幹線', color: '#1f2328', width: 4.5 },
+    branch: { label: '支線', newLabel: '＋ 支線を追加', color: '#1c64d6', width: 3.5 },
+    auto: { label: '支線（自動）', newLabel: '', color: '#7b3fe4', width: 3.5 },
   };
   const KINDS = ['main', 'branch', 'auto'];
   const colorOf = (r) => KIND[r.kind].color;
-  // 種類ごとの表示／非表示（「表示・凡例」のチェック。データは消さない＝見え消し）。選択中の路線は常に表示
+  // 種類ごとの表示／非表示（「表示・凡例」のチェック。データは消さない＝見え消し）。
+  // 隠すときは選択中の路線も隠す（選択は外す）。路線を作る・選ぶときに隠れていれば表示に戻す（Ver.1.32）
   const KIND_LAYER = { main: 'lyMain', branch: 'lyBranch', auto: 'lyAuto' };
   const kindShown = (k) => $(KIND_LAYER[k]).checked;
-  const shown = (r) => r.id === S.sel || kindShown(r.kind);
+  const shown = (r) => kindShown(r.kind);
   /** 'avoid-poly' 等のエリア描画モードを {cat, shape} に分解 */
   const drawModeOf = (m) => (m && m.includes('-') ? { cat: m.split('-')[0], shape: m.split('-')[1] } : null);
 
@@ -141,6 +142,7 @@
     Object.assign(S, { routes: h.routes, areas: h.areas, networks: h.networks, guides: h.guides, autoFails: h.autoFails, kind: h.kind });
     if (h.params && h.params !== S.paramsSet) { writeParams(JSON.parse(h.params)); syncSbParams(); S.paramsSet = h.params; saveParams(); }
     S.sel = h.routes.some((r) => r.id === h.sel) ? h.sel : null;
+    if (selRoute()) showKind(selRoute().kind);
     S.hover = null; S.hoverIdx = -1; S.draft = null;
     setMode(null);
     renderDataPanel();
@@ -332,8 +334,9 @@
   /* ------------------------------------------------------------------ *
    * スナップ（設計済み路線 → 既設路網（読込） → 既設路網（推定）の順に優先）
    * ------------------------------------------------------------------ */
-  function findSnap(x, y, exclude) {
-    const tol = SNAP_PX / view.scale;
+  /** mpp：画面 1px に当たる長さ m（2D は 1/縮尺、3D はカーソルの所の値） */
+  function findSnap(x, y, exclude, mpp = 1 / view.scale) {
+    const tol = SNAP_PX * mpp;
     let best = null;
     for (const r of S.routes) {
       const line = lineOf(r);
@@ -518,7 +521,7 @@
     const a = Math.abs(g);
     return GRADE_COLORS[a <= st.gradeStd ? 0 : a <= st.gradeMax ? 1 : 2];
   }
-  /** 路線を縦断勾配で色分けして描く（選択中の路線、または「縦断勾配で色分け」がオンのときの全路線） */
+  /** 路線を縦断勾配で色分けして描く（「縦断勾配で色分け」がオンのときの全路線） */
   function drawGraded(ctx, v, r, width) {
     const p = r.result.profile, n = p.x.length, st = r.result.stats;
     ctx.lineWidth = width;
@@ -535,9 +538,9 @@
   }
   function drawRoutes(ctx, v) {
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const sel = selRoute(), hov = S.hover && S.hover.id, graded = $('lyGrade').checked;
-    // 非選択の路線（種類の色。幹線→支線→支線（自動）の順に重ね、幹線を下に）→ 選択中の路線（勾配で色分け）の順に描く。
-    // マウスを重ねた路線は太い光彩で強調
+    const s0 = selRoute(), sel = s0 && shown(s0) ? s0 : null, hov = S.hover && S.hover.id, graded = $('lyGrade').checked;
+    // 非選択の路線（幹線→支線→支線（自動）の順に重ね、幹線を下に）→ 選択中の路線（太い縁取りで強調）の順に描く。
+    // 線の色は種類の色、「縦断勾配で色分け」のときは勾配の色（選択中の路線も同じ）。マウスを重ねた路線は太い光彩で強調
     const order = KINDS.flatMap((k) => (kindShown(k) ? S.routes.filter((r) => r.kind === k && r !== sel) : []));
     for (const r of order) {
       const col = colorOf(r), wd = KIND[r.kind].width;
@@ -554,7 +557,7 @@
       else { ctx.strokeStyle = col; ctx.lineWidth = wd; ctx.stroke(); }
     }
     if (sel && sel.partial) drawPartial(ctx, v, sel.partial, '#d6336c');
-    if (sel && sel.result) drawSelected(ctx, v, sel);
+    if (sel && sel.result) drawSelected(ctx, v, sel, graded);
     // 排水施設の推奨位置（横断溝・洗い越し）
     if ($('lyDrain').checked) for (const r of S.routes) if (r.result && shown(r)) drawDrains(ctx, v, r, r === sel);
     // スイッチバック（踊り場・突っ込み＋SB 記号）は全路線について最前面に
@@ -623,14 +626,20 @@
     }
     ctx.lineCap = 'round';
   }
-  function drawSelected(ctx, v, sel) {
-    const p = sel.result.profile, n = p.x.length;
+  /**
+   * 選択中の路線：選択の強調（光彩＋種類の色の外縁＋白の縁取りで太く）と、線の色（種類の色／「縦断勾配で色分け」のときは勾配の色）を分けて描く。
+   * 色分けのオン・オフはすぐ反映する（Ver.1.32。それまでは選択中の路線を常に勾配の色にしていた）
+   */
+  function drawSelected(ctx, v, sel, graded) {
+    const p = sel.result.profile, n = p.x.length, col = colorOf(sel);
     ctx.beginPath();
     for (let i = 0; i < n; i++) { const [sx, sy] = v.toScreen(p.x[i], p.y[i]); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); }
+    ctx.strokeStyle = col;
+    ctx.globalAlpha = 0.22; ctx.lineWidth = 20; ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.lineWidth = 11; ctx.stroke();
     ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 8; ctx.stroke();
-    ctx.strokeStyle = colorOf(sel); ctx.lineWidth = 11; ctx.globalCompositeOperation = 'destination-over'; ctx.stroke();   // 外側の縁取り＝種類の色
-    ctx.globalCompositeOperation = 'source-over';
-    drawGraded(ctx, v, sel, 4.5);
+    if (graded) drawGraded(ctx, v, sel, 4.5);
+    else { ctx.strokeStyle = col; ctx.lineWidth = 4.5; ctx.stroke(); }
     const h = S.hoverIdx;
     if (h >= 0 && h < n) {
       const [sx, sy] = v.toScreen(p.x[h], p.y[h]);
@@ -737,14 +746,18 @@
     }
     return null;
   };
+  /*
+   * 点のドラッグ・クリックは 2D の地図と 3D 画面で共通（Ver.1.32）。x, y は平面直角座標、mpp は画面 1px に当たる長さ m（吸い付き・選択の幅）。
+   * dragPoint は点を置いた位置（吸い付いた所）と吹き出しの文字を返す（3D のピンを動かすため）
+   */
   let dragging = false;
-  view.onDragHandle = (m, x, y, phase) => {
+  function dragPoint(m, x, y, phase, mpp) {
     if (!dragging) { remember('点の移動'); dragging = true; }
     if (phase === 'end') dragging = false;
     if (S.sel !== m.route.id) selectRoute(m.route.id, { keepMode: true });
     let p = [x, y], snap = null;
     if (m.kind === 'start' || m.kind === 'goal') {
-      snap = findSnap(x, y, descendants(m.route));
+      snap = findSnap(x, y, descendants(m.route), mpp);
       if (snap) p = snap.p;
     }
     S.snap = phase === 'end' ? null : snap;
@@ -752,12 +765,15 @@
     if (m.kind === 'start' && phase === 'end') m.route.parent = snap && snap.kind === 'route' ? snap.routeId : null;
     view.requestRender();
     if (phase === 'end') pointsChanged(m.route);
-  };
-  view.onClick = (x, y) => {
+    return { p, tag: S.snap && S.snap.label };
+  }
+  view.onDragHandle = (m, x, y, phase) => dragPoint(m, x, y, phase, 1 / view.scale);
+  view.onClick = (x, y) => mapClick(x, y, 1 / view.scale);
+  function mapClick(x, y, mpp) {
     if (!S.meta || S.busy) return;
     const dm = drawModeOf(S.mode);
     if (dm) { if (dm.shape === 'poly') addPolyVertex(x, y); return; }
-    if (!S.mode) { const r = routeAt(x, y); if (r && r.id !== S.sel) selectRoute(r.id); return; }
+    if (!S.mode) { const r = routeAt(x, y, mpp); if (r && r.id !== S.sel) selectRoute(r.id); return; }
     if (!insideDem(x, y)) { toast('データの範囲外です。DEMデータのある場所をクリックしてください。', true); return; }
     let r = selRoute();
     if (!r && S.mode !== 'start') return;
@@ -766,21 +782,22 @@
       r = newRoute(S.kind === 'auto' ? 'branch' : S.kind);   // 新しい路線は起点を置いた時点で作る
       S.routes.push(r);
       S.sel = r.id;
+      showKind(r.kind);
     }
     if (S.mode === 'start') {
-      const snap = findSnap(x, y, descendants(r));
+      const snap = findSnap(x, y, descendants(r), mpp);
       r.pts.start = snap ? snap.p : [x, y];
       r.parent = snap && snap.kind === 'route' ? snap.routeId : null;
       setMode(r.pts.goal ? null : 'goal');
     } else if (S.mode === 'goal') {
       r.guide = null;
-      const snap = findSnap(x, y, descendants(r));
+      const snap = findSnap(x, y, descendants(r), mpp);
       r.pts.goal = snap ? snap.p : [x, y];
       setMode(null);
     } else if (S.mode === 'via') { r.guide = null; r.pts.vias.push([x, y]); }
     S.snap = null;
     pointsChanged(r);
-  };
+  }
   view.onContext = (x, y, sx, sy) => {
     if (S.busy) return;
     if (S.draft && S.draft.type === 'polygon') { undoPolyVertex(); return; }
@@ -830,9 +847,9 @@
     view.requestRender();
   }
 
-  /** 地図上の位置にいちばん近い路線（画面で 8px 以内） */
-  function routeAt(x, y) {
-    const tol = 8 / view.scale;
+  /** 地図上の位置にいちばん近い路線（画面で 8px 以内。mpp は findSnap と同じ） */
+  function routeAt(x, y, mpp = 1 / view.scale) {
+    const tol = 8 * mpp;
     let best = null;
     for (const r of S.routes) {
       const line = lineOf(r) || r.partial;
@@ -1431,13 +1448,16 @@
     renderGuidePanel();
     view.requestRender();
   }
-  /** 路線の種類ごとの表示／非表示（凡例のチェック・「② 探索結果」の見出しの👁と連動） */
+  /** 路線の種類ごとの表示／非表示（凡例のチェック・「② 探索結果」の見出しの👁と連動）。隠すときは、その種類の選択も外す */
   function setKindShown(kind, on) {
     $(KIND_LAYER[kind]).checked = on;
     if (!on && S.hover && routeById(S.hover.id) && routeById(S.hover.id).kind === kind) S.hover = null;
+    if (!on && selRoute() && selRoute().kind === kind) deselect();
     renderRoutePanel();
     view.requestRender();
   }
+  /** 作った・選んだ路線の種類が隠れていれば表示に戻す（作った路線が見えないままにならないように） */
+  function showKind(kind) { if (!kindShown(kind)) setKindShown(kind, true); }
   /**
    * 一括見え消し「路網だけ表示」：背景地図（地理院地図）の上に路線だけを重ねる。DEM の表示（陰影・傾斜・等高線・沢筋）と
    * 補助の表示（既設路網・エリア・目安ライン）は一時的に隠す。背景地図を選んでいなければ淡色地図にする。
@@ -1551,6 +1571,7 @@
     if (msg.length && !confirm(msg.join('\n') + '\nよろしいですか？（「元に戻す」で取り消せます）')) return;
     remember(old.length ? '支線（自動）の作り直し' : '支線（自動）の作成');
     if (old.length) removeRoutes([...oldIds]);
+    showKind('auto');
     const made = [], fails = [];
     /**
      * 目安ラインの一部 pts を1本の支線（自動）にする。できたら true。できなければ理由を fails に記録する（「つなげず」の内訳。
@@ -1791,6 +1812,7 @@
     if (mode) setHover(null);
     const dm = drawModeOf(mode);
     if (dm && S.focusSaved) toggleFocus();   // エリアを描くときは「路網だけ表示」を解いて、エリアを見えるようにする
+    if (dm && V3D.ctl) { close3D(); toast('エリアは 2D の地図で描きます（3D表示を閉じました）。'); }
     document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
     $('map').classList.toggle('placing', !!mode && !(dm && dm.shape === 'brush'));
     $('map').classList.toggle('painting', !!(dm && dm.shape === 'brush'));
@@ -1844,6 +1866,7 @@
     S.sel = id;
     S.kind = r.kind;
     S.hoverIdx = -1;
+    showKind(r.kind);
     if (!opt.keepMode && !drawModeOf(S.mode)) setMode(!r.pts.start ? 'start' : !r.pts.goal ? 'goal' : null);
     if (S.tab !== 'design') setTab('design');
     renderRoutePanel();
@@ -2394,7 +2417,8 @@
    *  地形：Worker の mesh（対象エリア＋周辺100m。なければ DEM全域〔60ha まで〕。頂点は 100万まで）
    *  模様：2D の地面の層（GROUND_LAYERS）を1枚の絵に描いて貼る
    *  路線（Ver.1.31・段階②）：路面の高さ・幅員の帯、切土・盛土ののり面、踊り場、排水施設（roads3D → view3d の setRoads）
-   *  2D の状態（路線・選択・表示のきまり・地面の層のデータ）が変わると、2D の地図を描くたびに印（sig3D）を比べて描き直す
+   *  点（Ver.1.32）：2D と同じ点のピン（pins3D → setPins）。地形をクリックして点を置く・選ぶ、ピンのドラッグ・右クリック（click3D 等）
+   *  2D の状態（路線・選択・表示のきまり・地面の層のデータ・点）が変わると、2D の地図を描くたびに印（sig3D）を比べて描き直す
    * ------------------------------------------------------------------ */
   const VIEW3D_MARGIN = 100;      // 対象エリアのまわりに含める幅 m
   const VIEW3D_MAX_VERTS = 1e6;   // 地形の頂点の上限（超えるときは間隔を粗くする）
@@ -2447,25 +2471,30 @@
     return d - p.dist[lo] < p.dist[hi] - d ? lo : hi;
   }
   /**
-   * 3D の路線（view3d の setRoads へ渡す形）。2D と同じ表示のきまり：種類の見え消し、選択中の路線と「縦断勾配で色分け」は勾配の色
-   * （選択中は縁が種類の色）、踊り場は路線の色（選択中は SB の色）＋止め線＋SB 記号、「排水施設（推奨）」のチェックで横断溝・洗い越し
+   * 3D の路線（view3d の setRoads へ渡す形）。2D と同じ表示のきまり：種類の見え消し、線の色は種類の色（「縦断勾配で色分け」のときは勾配の色）、
+   * 選択中の路線は光彩（白い縁取り＋種類の色のぼかし）で強調、踊り場は路線の色（選択中は SB の色）＋止め線＋SB 記号、
+   * 「排水施設（推奨）」のチェックで横断溝・洗い越し
    */
   function roads3D() {
     const sel = selRoute(), graded = $('lyGrade').checked, drains = $('lyDrain').checked;
     const lines = [], stripes = [], marks = [];
+    let glow = null;
     for (const r of S.routes) {
       if (!r.result || !shown(r)) continue;
       const p = r.result.profile, st = r.result.stats, n = p.x.length, isSel = r === sel, col = colorOf(r), cross = st.width + 2 * DRAIN_OVER;
       const pts = [], cols = [];
       for (let i = 0; i < n; i++) {
         pts.push([p.x[i], p.y[i], p.road[i]]);
-        if (i < n - 1) cols.push(graded || isSel ? gradeColor(p.grade[i], st) : col);
+        if (i < n - 1) cols.push(graded ? gradeColor(p.grade[i], st) : col);
       }
-      lines.push({ kind: r.kind, pts, cols, width: st.width, edge: isSel ? col : '#ffffff' });
+      lines.push({ pts, cols, width: st.width });
+      if (isSel) glow = { lines: [pts], width: st.width, color: col };
       (r.result.switchbacks || []).forEach((b, k) => {
         const z = p.road[profileIndex(p, p.sbDist[k])], L = Math.hypot(b.end[0] - b.at[0], b.end[1] - b.at[1]) || 1;
         const ux = (b.end[0] - b.at[0]) / L, uy = (b.end[1] - b.at[1]) / L;
-        lines.push({ kind: r.kind, pts: [[b.at[0], b.at[1], z], [b.end[0], b.end[1], z]], cols: [isSel ? SB_COLOR : col], width: st.width, edge: '#ffffff' });
+        const spur = [[b.at[0], b.at[1], z], [b.end[0], b.end[1], z]];
+        lines.push({ pts: spur, cols: [isSel ? SB_COLOR : col], width: st.width });
+        if (isSel) glow.lines.push(spur);
         stripes.push({ x: b.end[0], y: b.end[1], z, ang: Math.atan2(uy, ux), len: cross, depth: 0.8, color: SB_COLOR });
         marks.push({ type: 'sb', x: b.end[0] + ux * 5, y: b.end[1] + uy * 5, z });   // 記号は行き止まりの先（2D と同じ）
       });
@@ -2477,45 +2506,62 @@
         }
       }
     }
-    return { lines, stripes, marks, graded: graded || !!(sel && sel.result && shown(sel)) };
+    return { lines, stripes, marks, glow };
   }
-  /** 3D の凡例の項目（路線があるときだけ）。画面の凡例と画像の文字の両方に使う */
-  function legend3D(spec) {
-    if (!spec.lines.length) return null;
-    const kinds = KINDS.filter((k) => spec.lines.some((l) => l.kind === k));
-    return {
-      kinds,
-      graded: spec.graded,
-      drain: spec.stripes.some((s) => s.color === DRAIN_COLOR), ford: spec.marks.some((q) => q.type === 'ford'),
-      sb: spec.marks.some((q) => q.type === 'sb'),
-    };
-  }
+  /**
+   * 3D の凡例（路線があるときだけ）：3D ならではの切土・盛土ののり面だけ（路線の種類・縦断勾配・SB・排水施設は右の「表示・凡例」と同じなので載せない。Ver.1.32）
+   */
   function renderLegend3D(spec) {
-    const g = legend3D(spec), el = $('v3dLegend');
-    el.hidden = !g;
-    if (!g) return;
-    const T = V3D.mod.SLOPE_TINT;
-    const item = (sw, t) => `<span class="lg3">${sw}${t}</span>`;
-    const bar = (c) => `<i class="sw3" style="background:${c}"></i>`;
-    const rows = [g.kinds.map((k) => item(bar(KIND[k].color), KIND[k].label)).join('') +
-      (g.graded ? `<span class="lg3-sep">縦断勾配：</span>${['標準以内', '標準超〜上限', '上限超'].map((t, i) => item(bar(GRADE_COLORS[i]), t)).join('')}` : '')];
-    rows.push(item(`<i class="sw3 pl" style="background:${T.cut}"></i>`, '切土のり面') + item(`<i class="sw3 pl" style="background:${T.fill}"></i>`, '盛土のり面') +
-      (g.drain ? item(`<i class="sw3 dr" style="background:${DRAIN_COLOR}"></i>`, '横断溝') : '') +
-      (g.ford ? item(`<i class="sw3 di" style="background:${DRAIN_COLOR}"></i>`, '洗い越し') : '') +
-      (g.sb ? item('<span class="sb-badge">SB</span>', 'スイッチバック') : '') +
-      infoDot('路線は、幅員（探索条件の値）どおりの帯を、縦断面図の路面の高さに置いています。地形は路面の高さに削り・盛り、のり面は指針の勾配（切土 6分・盛土 1割。盛土高 2m を超える所は 1割2分）を想定して描いています。図上の目安です。'));
-    el.innerHTML = rows.map((r) => `<div class="lg3-row">${r}</div>`).join('');
+    const el = $('v3dLegend'), T = V3D.mod.SLOPE_TINT;
+    el.hidden = !spec.lines.length;
+    if (el.hidden) return;
+    const item = (c, t) => `<span class="lg3"><i class="sw3" style="background:${c}"></i>${t}</span>`;
+    el.innerHTML = item(T.cut, '切土のり面') + item(T.fill, '盛土のり面') +
+      infoDot('路線は、幅員（探索条件の値）どおりの帯を、縦断面図の路面の高さに置いています。地形は路面の高さに削り・盛り、のり面は指針の勾配（切土 6分・盛土 1割。盛土高 2m を超える所は 1割2分）を想定して描いています。図上の目安です。');
   }
-  /** 画像の保存に書く凡例の1行 */
-  function legendText3D(spec) {
-    const g = legend3D(spec);
-    if (!g) return null;
-    return '凡例：' + [
-      g.kinds.map((k) => `${KIND[k].label}＝${KIND[k].colorName}`).join('・') + (g.graded ? '（縦断勾配：緑＝標準以内・橙＝標準超〜上限・赤＝上限超）' : ''),
-      '淡い茶＝切土のり面・濃い茶＝盛土のり面（切土 6分・盛土 1割の想定）',
-      g.drain || g.ford ? [g.drain && '青い横線＝横断溝', g.ford && '青いひし形＝洗い越し'].filter(Boolean).join('・') + '（推奨位置）' : null,
-      g.sb ? 'SB＝スイッチバック（踊り場）' : null,
-    ].filter(Boolean).join('／');
+  /** 画像の保存に書く凡例の1行（画面の凡例と同じく、のり面だけ） */
+  const legendText3D = (spec) => (spec && spec.lines.length ? '凡例：淡い茶＝切土のり面・濃い茶＝盛土のり面（切土 6分・盛土 1割の想定）' : null);
+  /** 3D の点のピン（2D の markerList と同じ点・色・文字）。key で元の点に戻す。起点・終点が路線の端にあれば路面の高さに立てる */
+  const pinKey = (m) => `${m.route.id}:${m.kind}:${m.idx}`;
+  const pinOf = (key) => (key && markerList().find((m) => pinKey(m) === key)) || null;
+  function pins3D() {
+    return markerList().map((m) => {
+      const p = m.route.result && m.route.result.profile, i = p && m.kind !== 'via' ? (m.kind === 'start' ? 0 : p.x.length - 1) : -1;
+      const z = i >= 0 && Math.hypot(p.x[i] - m.p[0], p.y[i] - m.p[1]) < 2 ? p.road[i] : null;
+      return { key: pinKey(m), x: m.p[0], y: m.p[1], z, color: m.color, label: m.label, small: !!m.small, stroke: m.small ? colorOf(m.route) : '#fff' };
+    });
+  }
+  /*
+   * 3D 画面のマウス操作（Ver.1.32。view3d から呼ばれる）。hit＝カーソルの下の地形の点 {x, y, mpp}、key＝点のピン。
+   * 2D の地図と同じ処理（mapClick・dragPoint・removePoint・findSnap・routeAt）を使う
+   */
+  function click3D(hit, key) {
+    const m = pinOf(key);
+    if (m && !S.mode) { if (m.route.id !== S.sel) selectRoute(m.route.id); return; }
+    if (m) mapClick(m.p[0], m.p[1], hit ? hit.mpp : 1);   // ピンの上で押したら、その点の位置をクリックしたとみなす（2D と同じ）
+    else if (hit) mapClick(hit.x, hit.y, hit.mpp);
+  }
+  function context3D(hit, key) {
+    const m = !S.busy && pinOf(key);
+    if (m) removePoint(m.route, m.kind, m.idx);
+  }
+  function drag3D(key, hit, phase) {
+    const m = pinOf(key);
+    return m ? dragPoint(m, hit.x, hit.y, phase, hit.mpp) : null;
+  }
+  /** カーソルの形・吹き出し・吸い付く位置（2D の cursorAt・onHover と同じきまり）。下の欄の座標・標高も出す */
+  function hover3D(hit, key) {
+    if (hit) { qNext = [hit.x, hit.y]; if (!qBusy) pumpQuery(); } else $('statusInfo').textContent = '—';
+    if (!S.meta || S.busy) return null;
+    const m = pinOf(key);
+    if (m) return m.route.id === S.sel || S.mode ? { cursor: 'move' } : { cursor: 'pointer', tag: `クリックで選択：${m.route.name}` };
+    if (S.mode === 'start' || S.mode === 'goal') {
+      const r = selRoute(), sn = hit && findSnap(hit.x, hit.y, r ? descendants(r) : null, hit.mpp);
+      return { cursor: 'crosshair', tag: sn && sn.label, snap: sn && sn.p };
+    }
+    if (S.mode) return { cursor: 'crosshair' };
+    const r = hit && routeAt(hit.x, hit.y, hit.mpp);
+    return r && r.id !== S.sel ? { cursor: 'pointer', tag: `クリックで選択：${r.name}` } : null;
   }
   const renderExag = () => document.querySelectorAll('.v3d-seg button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.k === V3D.k)));
   async function open3D() {
@@ -2534,7 +2580,10 @@
       const m = await call('mesh', { box: r.box, maxVerts: VIEW3D_MAX_VERTS }, progress);
       $('view3d').hidden = false;
       try {
-        V3D.ctl = V3D.mod.create($('v3dHost'), { onNorth: (a) => $('v3dNorthRot').setAttribute('transform', `rotate(${(a * 180 / Math.PI).toFixed(1)})`) });
+        V3D.ctl = V3D.mod.create($('v3dHost'), {
+          onNorth: (a) => $('v3dNorthRot').setAttribute('transform', `rotate(${(a * 180 / Math.PI).toFixed(1)})`),
+          onClick: click3D, onContext: context3D, onDrag: drag3D, onHover: hover3D,
+        });
         V3D.box = [m.x0, m.y0 - (m.ny - 1) * m.step, m.x0 + (m.nx - 1) * m.step, m.y0];   // 頂点の並ぶ範囲（模様もこの範囲で描く）
         V3D.ctl.setTerrain(m, drapeImage(V3D.box), V3D.k);
         apply3D(false, true);
@@ -2552,19 +2601,21 @@
     V3D.ctl = null;
     $('view3d').hidden = true;
   }
-  // 3D に写す状態の印。tex＝地面の層のデータ（既設路網・エリア・目安ライン・道から遠い場所 等）、roads＝路線と表示のきまり
+  // 3D に写す状態の印。tex＝地面の層のデータ（既設路網・エリア・目安ライン・道から遠い場所 等）、roads＝路線と表示のきまり、pins＝点
   const oids = new WeakMap();
   let oidN = 0;
   const oid = (o) => (o ? oids.get(o) || (oids.set(o, ++oidN), oidN) : 0);
   const sig3D = () => ({
     tex: [S.networks.map(oid), S.areas.map(oid), oid(S.guides), oid(S.cover), oid(S.contour), oid(S.img.roads), oid(S.img.streamFine)].join('|'),
     roads: [$('lyGrade').checked, $('lyDrain').checked, drainSoil(), S.sel, ...S.routes.map((r) => (r.result && shown(r) ? oid(r.result) : 0))].join('|'),
+    pins: markerList().map((m) => `${pinKey(m)}@${m.p.join(',')}${m.small ? 's' : ''}${oid(m.route.result)}`).join('|'),
   });
-  /** 模様（tex）・路線（roads）を描き直す */
+  /** 模様（tex）・路線（roads）を描き直す（点のピンも合わせて置き直す） */
   function apply3D(tex, roads) {
     if (!V3D.ctl) return;
     if (tex) { V3D.ctl.setTexture(drapeImage(V3D.box)); render3DCredit(); }
     if (roads) { V3D.spec = roads3D(); V3D.ctl.setRoads(V3D.spec); renderLegend3D(V3D.spec); }
+    V3D.ctl.setPins(pins3D());
     V3D.sig = sig3D();
   }
   /** 描き直しの予約（続けて起きるときは最後に1回） */
@@ -2574,10 +2625,11 @@
     clearTimeout(V3D.timer);
     V3D.timer = setTimeout(() => { const n = V3D.need; V3D.need = { tex: false, roads: false }; apply3D(n.tex, n.roads); }, 250);
   }
-  /** 2D の地図を描くたびに呼ぶ（地図の最後の層）：3D に写す状態が変わっていれば描き直す */
+  /** 2D の地図を描くたびに呼ぶ（地図の最後の層）：3D に写す状態が変わっていれば描き直す（点のピンは軽いのですぐ） */
   function sync3D() {
     if (!V3D.ctl || !V3D.sig) return;
     const s = sig3D();
+    if (s.pins !== V3D.sig.pins) { V3D.ctl.setPins(pins3D()); V3D.sig.pins = s.pins; }
     if (s.tex !== V3D.sig.tex || s.roads !== V3D.sig.roads) queue3D(s.tex !== V3D.sig.tex, s.roads !== V3D.sig.roads);
   }
   /** 「表示・凡例」の切り替え・背景地図のタイルの到着：模様を描き直す（路線の表示のきまりは印で確かめる） */
@@ -3158,7 +3210,8 @@
       if (document.querySelector('dialog[open]') || e.target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea')) return;
       const poly = S.draft && S.draft.type === 'polygon';
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo(); return; }
-      if (e.key === 'Escape') { if (V3D.ctl) close3D(); else if (S.mode) setMode(null); else if (S.sel) deselect(); }
+      // Esc：点の配置待ち（エリアの描画）を取り消す → 3D表示を閉じる → 選択を外す の順
+      if (e.key === 'Escape') { if (S.mode) setMode(null); else if (V3D.ctl) close3D(); else if (S.sel) deselect(); }
       else if (poly && e.key === 'Enter') { e.preventDefault(); finishPolygon(); }
       else if (poly && e.key === 'Backspace') { e.preventDefault(); undoPolyVertex(); }
     });
