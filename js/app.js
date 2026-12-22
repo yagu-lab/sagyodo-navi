@@ -899,17 +899,9 @@
     const m = [1, 2, 5, 10].map((k) => k * p).filter((v) => v <= target).pop() || p;
     $('scaleBar').querySelector('.scale-line').style.width = `${m * view.scale}px`;
     $('scaleBar').querySelector('span').textContent = m >= 1000 ? `${m / 1000} km` : `${m} m`;
-    placeCredit();   // 縮尺の幅が変わると、出典の置ける範囲も変わる
   }
   /** 右の「表示・凡例」パネルが地図にかぶる幅（たたんでいれば 0） */
   const layerPanelW = () => ($('layerPanel').classList.contains('collapsed') ? 0 : $('layerPanel').offsetWidth);
-  /** サンプルの出典を、左右のパネルに挟まれた地図の中央に置く（狭いときは縮尺と重ならないよう右へずらす） */
-  function placeCredit() {
-    const c = $('mapCredit');
-    if (c.hidden) return;
-    const mapW = $('mapWrap').clientWidth, minL = 12 + $('scaleBar').offsetWidth + 8;
-    c.style.left = `${Math.max(minL, (mapW - layerPanelW() - c.offsetWidth) / 2)}px`;
-  }
 
   /* ------------------------------------------------------------------ *
    * DEMデータ（読込・削除）
@@ -995,7 +987,7 @@
     const lpw = layerPanelW();
     showCredit();
     // 下端の縮尺・出典（高さ＋余白）には地形がかからないようにする
-    view.fit(m.x0, m.y0, m.x1, m.y1, 30, lpw ? lpw + 12 : 0, Math.max(0, $('mapFoot').offsetHeight + 12 - 30 + 8));
+    view.fit(m.x0, m.y0, m.x1, m.y1, 30, lpw ? lpw + 12 : 0, Math.max(0, Math.max($('mapFoot').offsetHeight, $('mapFootR').offsetHeight) + 12 - 30 + 8));
   }
   async function loadContours() {
     if (!S.meta) return;
@@ -1031,12 +1023,11 @@
   /** サンプルDEMの出典（CC BY 4.0 の表示。地図の下端に出す。DEMデータ欄は「出典」の行、使い方にも記載） */
   const SAMPLE_CREDIT = '<span>このサンプルは、以下の著作物を改変して利用しています。</span><span>兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県' +
     '（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）</span>';
-  /** 地図の下端（縮尺の右）の出典：サンプルを表示している間だけ */
+  /** 地図の右下の出典：サンプルを表示している間だけ */
   function showCredit() {
     const c = $('mapCredit'), on = !!(S.meta && S.meta.sample === 'real');
     c.hidden = !on;
     if (on && !c.innerHTML) c.innerHTML = SAMPLE_CREDIT;
-    placeCredit();
   }
   function renderDemInfo() {
     const m = S.meta;
@@ -2704,12 +2695,42 @@
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   /** 補足説明の「ⓘ」（マウスを重ねると説明が出る。画面の文字を減らし、詳しい説明はここへ逃がす。Ver.1.24） */
   function infoDot(text) { return `<span class="info-dot inl" title="${escapeHtml(text)}">ⓘ</span>`; }
+  /**
+   * 「ⓘ」の説明をマウスを重ねたらすぐ出す（ブラウザ標準の title は出るまで約1秒かかるため・Ver.1.29）。
+   * 最初に重ねたときに title を data-tip へ移し（標準の説明と二重に出さない）、黒地の吹き出し .tip を ⓘ の下（入らなければ上）に出す。
+   * 「使い方」などの小窓の中では、小窓より手前に出すため小窓の中に置く。
+   */
+  function bindInfoTips() {
+    const tip = document.createElement('div');
+    tip.className = 'tip';
+    tip.hidden = true;
+    tip.setAttribute('role', 'tooltip');
+    const hide = () => { tip.hidden = true; };
+    document.addEventListener('pointerover', (e) => {
+      const d = e.target.closest && e.target.closest('.info-dot');
+      if (!d) return;
+      if (d.title) { d.dataset.tip = d.title; d.removeAttribute('title'); }   // 後から title を書き換えた場合も、ここで取り込む
+      if (!d.dataset.tip) return;
+      (d.closest('dialog') || document.body).append(tip);
+      tip.textContent = d.dataset.tip;
+      tip.hidden = false;
+      const r = d.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+      tip.style.left = `${clamp(r.left + r.width / 2 - w / 2, 8, innerWidth - w - 8)}px`;
+      tip.style.top = `${r.bottom + 6 + h <= innerHeight - 8 ? r.bottom + 6 : Math.max(8, r.top - 6 - h)}px`;
+    });
+    document.addEventListener('pointerout', (e) => {
+      const d = e.target.closest && e.target.closest('.info-dot');
+      if (d && !d.contains(e.relatedTarget)) hide();
+    });
+    for (const ev of ['pointerdown', 'scroll', 'keydown']) document.addEventListener(ev, hide, true);
+  }
 
   function buildSlopeLegend() {
     $('slopeLegend').innerHTML = E.SLOPE_CLASSES.map((c) => `<span><i style="background:rgb(${c.rgb.join(',')})"></i>${c.label.replace('（原則回避）', '')}</span>`).join('');
   }
 
   function bindUi() {
+    bindInfoTips();
     const openDem = () => $('fileDem').click();
     $('btnOpenDem').onclick = openDem;
     $('btnOpenDem2').onclick = openDem;
@@ -2757,9 +2778,12 @@
       if (tiles.source && !S.epsg) toast(S.meta ? '背景地図を重ねるには、画面上部で座標系を選んでください。' : 'DEMデータを読み込むと背景地図が表示されます。', true);
       view.requestRender();
     };
-    // 起動時の案内は、右上の「表示・凡例」パネルを除いた範囲の中央に置く（折りたたみ・画面幅の変化にも追従）
-    const lpSpace = () => { $('mapWrap').style.setProperty('--lp-space', `${$('layerPanel').offsetWidth + 12}px`); placeCredit(); };
-    if (window.ResizeObserver) new ResizeObserver(placeCredit).observe($('mapWrap'));
+    // 起動時の案内は「表示・凡例」パネルを除いた範囲の中央（--lp-space）、地図右下の出典はパネルの手前（--lp-cover。たためば地図の右端）に置く
+    const lpSpace = () => {
+      const st = $('mapWrap').style;
+      st.setProperty('--lp-space', `${$('layerPanel').offsetWidth + 12}px`);
+      st.setProperty('--lp-cover', `${layerPanelW()}px`);
+    };
     if (window.ResizeObserver) new ResizeObserver(lpSpace).observe($('layerPanel'));
     lpSpace();
     $('btnLayerToggle').onclick = () => {
@@ -2767,7 +2791,7 @@
       const collapsed = p.classList.toggle('collapsed');
       $('btnLayerToggle').setAttribute('aria-expanded', !collapsed);
       p.querySelector('.lp-caret').textContent = collapsed ? '▸' : '▾';
-      placeCredit();
+      lpSpace();
     };
 
     // 既設路網・エリア
