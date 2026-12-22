@@ -203,15 +203,38 @@ button, select, input { font: inherit; color: inherit; }
 .map-canvas[data-cursor=close] { cursor: pointer; }
 .map-tools { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px; }
 .map-btn { width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--line); background: #fff; box-shadow: var(--shadow); cursor: pointer; font-size: 17px; font-weight: 700; color: var(--ink); }
-.map-btn:hover { background: var(--forest-3); }
+.map-btn:hover:not(:disabled) { background: var(--forest-3); }
+.map-btn-3d { font-size: 13px; letter-spacing: .02em; }
+.map-btn:disabled { opacity: .4; cursor: default; background: #fff; }
 /* 地図の左下：縮尺（地図のクリックは下へ通す） */
 .map-foot { position: absolute; left: 12px; bottom: 12px; display: flex; pointer-events: none; }
 /* 地図の右下（右のパネルの手前。--lp-cover は app.js が設定）：サンプルの出典（2段）と背景地図の出典。枠なし・白い縁取りの文字（Ver.1.29） */
-.map-foot-r { position: absolute; right: calc(var(--lp-cover, 0px) + 12px); bottom: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
-  font-size: 11px; font-weight: 600; line-height: 1.45; color: var(--ink); text-shadow: var(--halo); white-space: nowrap; pointer-events: none; transition: right .15s ease; }
-.map-credit { display: flex; flex-direction: column; }
-.map-credit[hidden], .attribution[hidden] { display: none; }
-.map-foot-r a { color: inherit; pointer-events: auto; text-underline-offset: 2px; }
+.map-foot-r { position: absolute; right: calc(var(--lp-cover, 0px) + 12px); bottom: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; transition: right .15s ease; }
+.map-foot-r, .v3d-credit { font-size: 11px; font-weight: 600; line-height: 1.45; color: var(--ink); text-shadow: var(--halo); white-space: nowrap; pointer-events: none; }
+.map-credit, .v3d-credit { display: flex; flex-direction: column; }
+.map-credit[hidden], .attribution[hidden], .v3d-credit[hidden] { display: none; }
+.map-foot-r a, .v3d-credit a { color: inherit; pointer-events: auto; text-underline-offset: 2px; }
+
+/* ---------- 3D表示（Ver.1.30）：地図の上にかぶせる別の画面。右の「表示・凡例」パネルの手前まで ---------- */
+.view3d { position: absolute; top: 0; left: 0; bottom: 0; right: var(--lp-cover, 0px); z-index: 2; background: #e6ece8; }
+.view3d[hidden] { display: none; }
+.v3d-host { position: absolute; inset: 0; }
+.v3d-host canvas { display: block; }
+.v3d-top { position: absolute; top: 12px; left: 12px; right: 12px; pointer-events: none; }
+.v3d-bar { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 8px; background: rgba(255, 255, 255, .94); border-radius: 10px; box-shadow: var(--shadow); pointer-events: auto; }
+.v3d-seg { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 12px; background: #f6f8f7; }
+.v3d-lbl { padding: 0 8px; color: var(--ink-2); white-space: nowrap; }
+.v3d-seg button { border: none; border-left: 1px solid var(--line); background: #fff; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.v3d-seg button:hover { background: var(--forest-3); }
+.v3d-seg button[aria-pressed="true"] { background: var(--forest); color: #fff; }
+.v3d-info { margin-top: 6px; font-size: 11px; font-weight: 600; line-height: 1.55; color: var(--ink); text-shadow: var(--halo); }
+/* 縮尺の代わりの北の方位記号（左下。3D は遠近で縮尺が変わるため） */
+.v3d-north { position: absolute; left: 10px; bottom: 10px; width: 68px; height: 68px; pointer-events: none; }
+.v3d-north .nb { fill: rgba(255, 255, 255, .88); stroke: var(--ink); stroke-width: 1.5; }
+.v3d-north .nn, .v3d-north .nt { fill: #c92a2a; }
+.v3d-north .ns { fill: var(--ink); }
+.v3d-north .nt { font: 700 12px system-ui, sans-serif; text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.v3d-credit { position: absolute; right: 12px; bottom: 12px; }
 .info-table a, .help-credit a { color: inherit; }
 .help-credit { font-size: 12.5px; line-height: 1.6; padding: 8px 10px; background: #f4f6f2; border-radius: 8px; }
 /* 縮尺（Ver.1.26）：枠なしで地形を透かし、上に「1 km」等、下に L字の線（下辺＋右端の縦線）。どの背景でも見えるよう、文字と線に白い縁取り */

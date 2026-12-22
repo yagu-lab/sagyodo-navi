@@ -26,7 +26,7 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.29</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.30</span>
       </div>
     </div>
     <div class="top-actions">
@@ -268,6 +268,7 @@
           <button id="zoomIn" class="map-btn" title="拡大">＋</button>
           <button id="zoomOut" class="map-btn" title="縮小">－</button>
           <button id="zoomFit" class="map-btn" title="データ全体を表示">⤢</button>
+          <button id="btn3d" class="map-btn map-btn-3d" disabled title="3D表示：地形を立体で見ます（対象エリア＋周辺100m。対象エリアがなければDEM全域〔60haまで〕）">3D</button>
         </div>
 
         <!-- 表示・凡例（地図右上に常時表示・折りたたみ可） -->
@@ -375,6 +376,23 @@
         <div class="map-foot-r" id="mapFootR">
           <div id="mapCredit" class="map-credit" hidden></div>
           <div id="attribution" class="attribution" hidden>背景：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a></div>
+        </div>
+        <!-- 3D表示（Ver.1.30）：地図の上にかぶせる別の画面。右の「表示・凡例」は使えるまま（切り替えると地形の模様も変わる） -->
+        <div id="view3d" class="view3d" hidden>
+          <div id="v3dHost" class="v3d-host"></div>
+          <div class="v3d-top">
+            <div class="v3d-bar">
+              <button id="v3dBack" class="btn btn-small">← 2D に戻る</button>
+              <div class="v3d-seg" role="group" aria-label="高さの強調">
+                <span class="v3d-lbl">高さの強調</span><button data-k="1">1.0倍</button><button data-k="1.5">1.5倍</button><button data-k="2">2.0倍</button>
+              </div>
+              <button id="v3dFit" class="btn btn-small" title="全体を見渡す視点に戻します">⤢ 全体</button>
+              <button id="v3dSave" class="btn btn-small btn-primary" title="今の3D画面を、注意書きを付けた PNG 画像で保存します">📷 画像を保存</button>
+            </div>
+            <div class="v3d-info"><span id="v3dInfo"></span><br>左ドラッグ：回転・傾き　右ドラッグ：移動　ホイール：拡大・縮小</div>
+          </div>
+          <svg id="v3dNorth" class="v3d-north" viewBox="-34 -34 68 68" aria-label="北の方位"><circle r="22" class="nb"/><g id="v3dNorthRot"><text y="-25" class="nt">N</text><path d="M0 -17 L6.6 1 L-6.6 1 Z" class="nn"/><path d="M0 14 L6.6 1 L-6.6 1 Z" class="ns"/></g></svg>
+          <div id="v3dCredit" class="v3d-credit" hidden></div>
         </div>
 
         <!-- エリア描画中の操作バー -->
@@ -553,6 +571,7 @@
       <h3>地図の操作</h3>
       <ul class="help-list">
         <li>「表示・凡例」の一番上の「<b>◐ 路網だけ表示</b>」を押すと、背景地図（地理院地図。選んでいなければ淡色地図）の上に路線（幹線・支線・支線（自動））だけを重ねて表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ライン・排水施設の印を一時的に隠します（データは消えません。背景地図にはインターネット接続と座標系の指定が必要です）。もう一度押す（「↩ 元の表示に戻す」）と、押す前の表示に戻ります。</li>
+        <li><b>3D表示</b>：地図の左上の「<b>3D</b>」を押すと、地形を立体で見られます（対象エリア＋周辺100m。対象エリアがなければDEM全域〔60haまで〕）。左ドラッグで回転・傾き、右ドラッグで移動、ホイールで拡大・縮小。「高さの強調」（1.0倍／1.5倍／2.0倍）で起伏を強調できます。地形の模様は、右の「表示・凡例」で選んだ表示（陰影・傾斜区分・等高線・背景地図など）がそのまま貼られます。「<b>📷 画像を保存</b>」で、注意書き付きの PNG 画像に保存できます。「← 2D に戻る」（または Esc）で地図に戻ります。※パソコンの画像処理の機能（WebGL2）を使います。</li>
         <li>ドラッグで移動、マウスホイールで拡大・縮小。「⤢」でデータ全体を表示。右上の「表示・凡例」で表示の切り替えと濃さを調整できます（見出しのクリックで折りたたみ）。</li>
         <li>点はドラッグで移動、右クリックで削除。ほかの路線の線や点にマウスを重ねると指差しのカーソルになって線が光り、クリックで選択できます。</li>
         <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>

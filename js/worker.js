@@ -101,6 +101,31 @@ const handlers = {
       transfer: [img.buffer],
     };
   },
+  /**
+   * 3D表示の地形（Ver.1.30）：範囲 box [x0, y0, x1, y1]（南西・北東）の高さを、頂点が maxVerts 以下になる間隔で返す。
+   * 1m で解析し直した範囲（AD）に収まればその値、そうでなければ全体の解析格子（AN）から双一次補間で取る。
+   * 行は北から南、列は西から東の順。データのない所は NaN。
+   */
+  mesh(msg) {
+    need();
+    const [X0, Y0, X1, Y1] = msg.box;
+    const A = pick([[X0, Y0], [X1, Y1]]);
+    let step = A.res;
+    while (((X1 - X0) / step + 1) * ((Y1 - Y0) / step + 1) > msg.maxVerts) step += A.res;
+    const nx = Math.floor((X1 - X0) / step) + 1, ny = Math.floor((Y1 - Y0) / step) + 1;
+    const z = new Float32Array(nx * ny);
+    let zmin = Infinity, zmax = -Infinity;
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const v = SDEngine.sampleBilinear(A, A.z, X0 + i * step, Y1 - j * step);
+        z[j * nx + i] = v;
+        if (v < zmin) zmin = v;
+        if (v > zmax) zmax = v;
+      }
+    }
+    if (!(zmax >= zmin)) throw new Error('3D表示の範囲に標高データがありません。');
+    return { value: { nx, ny, step, x0: X0, y0: Y1, z, zmin, zmax }, transfer: [z.buffer] };
+  },
   guides(msg) {
     need();
     return { value: SDEngine.guideLines(pick(ringPts(msg.targets || [])), msg) };

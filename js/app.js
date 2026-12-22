@@ -65,7 +65,7 @@
     };
   }
   // 地形の解析を使う処理は、対象エリアの 1m 解析（広いDEMのとき）が済んでから行う
-  const NEEDS_FOCUS = new Set(['route', 'guides', 'coverage', 'branchPlan', 'evaluate', 'query']);
+  const NEEDS_FOCUS = new Set(['route', 'guides', 'coverage', 'branchPlan', 'evaluate', 'query', 'mesh']);
   function call(type, payload, onProgress, transfer) {
     if (NEEDS_FOCUS.has(type)) return ensureFocus(onProgress).then(() => post(type, payload, onProgress, transfer));
     return post(type, payload, onProgress, transfer);
@@ -405,7 +405,8 @@
   }
 
   // DEM 由来の表示は「DEMデータ」の濃さ（opDem）を掛ける。路網・エリア・路線には掛けない
-  view.layers.push(
+  // 地面に描く層（3D表示では、この層を1枚の絵に描いて地形に貼る）。路線・点・札・描画中の線は、その上に描く
+  const GROUND_LAYERS = [
     (ctx, v) => tiles.draw(ctx, v),
     (ctx, v) => { if ($('lyShade').checked) drawRaster(ctx, v, S.img.shade, opac('opDem') * opac('opShade') * (tiles.source ? 0.5 : 1), true); },
     (ctx, v) => { if ($('lySlope').checked) drawRaster(ctx, v, S.img.slope, opac('opDem') * opac('opSlope'), false); },
@@ -416,11 +417,8 @@
     drawAreas,
     drawGaps,
     drawGuides,
-    drawRoutes,
-    drawMarkers,
-    drawGapLabels,
-    drawOverlay,
-  );
+  ];
+  view.layers.push(...GROUND_LAYERS, drawRoutes, drawMarkers, drawGapLabels, drawOverlay);
 
   function drawContours(ctx, v) {
     const c = S.contour;
@@ -945,6 +943,7 @@
     return createImageBitmap(new ImageData(new Uint8ClampedArray(buf.buffer || buf), w, h));
   }
   async function applyDem(v) {
+    close3D();
     const m = v.meta;
     const im = (buf, g) => toBitmap(buf, g.w, g.h).then((bmp) => ({ bmp, x0: g.x0, y0: g.y0, w: g.w, h: g.h, res: g.res }));
     const d = v.display, s = v.stream, rd = v.roads;
@@ -1002,6 +1001,7 @@
     const extra = hasVectors() ? '\n（既設路網・回避エリア・対象エリアは残り、同じ場所のDEMを読み込むと引き続き使えます）' : '';
     if (!confirm(`DEMデータを削除しますか？\n地形の解析結果と、設計したすべての路線も消去されます。${extra}`)) return;
     setMode(null);
+    close3D();
     S.meta = null;
     S.img = { shade: null, slope: null, stream: null, roads: null };
     resetFocus();
@@ -2378,13 +2378,106 @@
     const d = new Date(), pad = (v) => String(v).padStart(2, '0');
     return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
   }
-  function download(text, name, mime) {
-    const url = URL.createObjectURL(new Blob([text], { type: mime }));
+  /** 文字列や Blob（画像）をファイルとして保存（ダウンロード） */
+  function download(data, name, mime) {
+    const url = URL.createObjectURL(new Blob([data], { type: mime }));
     const a = document.createElement('a');
     a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
+  /* ------------------------------------------------------------------ *
+   * 3D表示（Ver.1.30・段階①）：js/view3d.js（Three.js）は、初めて「3D」を押したときに読み込む
+   *  地形：Worker の mesh（対象エリア＋周辺100m。なければ DEM全域〔60ha まで〕。頂点は 100万まで）
+   *  模様：2D の地面の層（GROUND_LAYERS）を1枚の絵に描いて貼る。「表示・凡例」を切り替えると描き直す
+   * ------------------------------------------------------------------ */
+  const VIEW3D_MARGIN = 100;      // 対象エリアのまわりに含める幅 m
+  const VIEW3D_MAX_VERTS = 1e6;   // 地形の頂点の上限（超えるときは間隔を粗くする）
+  const DRAPE_PX = 4096;          // 地形に貼る絵の長辺（画素）
+  const DRAPE_CSS = 1600;         // その絵を描くときの地図の大きさ。線の太さ・記号が、2D でこの幅に全体を表示したときと同じ見え方になる
+  const V3D = { ctl: null, box: null, k: 1.5, timer: 0 };   // ctl：3D の画面、box：地形の範囲、k：高さの強調
+  /** 3D にする範囲 {box:[x0, y0, x1, y1], label}。DEM の内側に収める。DEM全域が広すぎる（60ha 超）ときは null */
+  function view3dRange() {
+    const m = S.meta, e = m.analysisRes, T = areasOf('target');
+    const clip = (b) => [Math.max(b[0], m.x0 + e), Math.max(b[1], m.y1 + e), Math.min(b[2], m.x1 - e), Math.min(b[3], m.y0 - e)];
+    if (!T.length) return demWideHa() > DEM_WIDE_MAX_HA ? null : { box: clip([m.x0, m.y1, m.x1, m.y0]), label: 'DEM全域' };
+    const b = T.map(areaBBox).reduce((a, c) => [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[2], c[2]), Math.max(a[3], c[3])]);
+    const M = VIEW3D_MARGIN;
+    return { box: clip([b[0] - M, b[1] - M, b[2] + M, b[3] + M]), label: `対象エリア＋周辺${M}m` };
+  }
+  /** 2D の地面の層を、範囲 box の1枚の絵に描く（地形の模様。2D と同じ表示・濃さ） */
+  function drapeImage(box) {
+    const [x0, y0, x1, y1] = box, bw = x1 - x0, bh = y1 - y0, wide = bw >= bh;
+    const w = wide ? DRAPE_CSS : DRAPE_CSS * bw / bh, h = wide ? DRAPE_CSS * bh / bw : DRAPE_CSS;
+    const dpr = Math.min(DRAPE_PX, V3D.ctl.maxTexture) / DRAPE_CSS;
+    const c = document.createElement('canvas');
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#f3f2ec';
+    ctx.fillRect(0, 0, c.width, c.height);
+    // 2D の地図と同じ座標の変換（MapView の toScreen 等）を、この絵の大きさで使う
+    const v = Object.assign(Object.create(MapView.prototype), { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, scale: w / bw, w, h, dpr });
+    for (const layer of GROUND_LAYERS) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); layer(ctx, v); ctx.restore(); }
+    return c;
+  }
+  /** 3D の画面の右下の出典（2D の右下と同じもの：サンプルの出典〔2段〕・背景地図の出典。1行ずつ写す） */
+  function render3DCredit() {
+    const rows = [$('mapCredit'), $('attribution')].filter((el) => !el.hidden)
+      .flatMap((el) => (el === $('mapCredit') ? [...el.children] : [el]))
+      .map((el) => `<span>${el.innerHTML}</span>`);
+    $('v3dCredit').innerHTML = rows.join('');
+    $('v3dCredit').hidden = !rows.length;
+  }
+  const renderExag = () => document.querySelectorAll('.v3d-seg button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.k === V3D.k)));
+  async function open3D() {
+    if (!S.meta || S.busy || V3D.ctl) return;
+    const r = view3dRange();
+    if (!r) {
+      toast(`3D表示は、対象エリアを指定しないときは DEM全域が対象で、${DEM_WIDE_MAX_HA} ha までです。このDEM（${fmtArea(S.meta.validArea)}）では、「1 地形・エリア」で対象エリアを指定してください（対象エリア＋周辺${VIEW3D_MARGIN}m を 3D にします）。`, true);
+      return;
+    }
+    let mod;
+    try { mod = await import('./view3d.js'); } catch (e) {
+      toast('3D表示の部品を読み込めませんでした。インターネットにつないで、もう一度押してください（一度使えば、次からはオフラインでも使えます）。', true);
+      return;
+    }
+    if (!mod.supported()) { toast('このパソコン（ブラウザ）では 3D表示を使えません（WebGL2 に対応していません）。2D の地図はこれまでどおり使えます。', true); return; }
+    await runBusy('3D地形を準備中…', async (progress) => {
+      const m = await call('mesh', { box: r.box, maxVerts: VIEW3D_MAX_VERTS }, progress);
+      $('view3d').hidden = false;
+      try {
+        V3D.ctl = mod.create($('v3dHost'), { onNorth: (a) => $('v3dNorthRot').setAttribute('transform', `rotate(${(a * 180 / Math.PI).toFixed(1)})`) });
+        V3D.box = [m.x0, m.y0 - (m.ny - 1) * m.step, m.x0 + (m.nx - 1) * m.step, m.y0];   // 頂点の並ぶ範囲（模様もこの範囲で描く）
+        V3D.ctl.setTerrain(m, drapeImage(V3D.box), V3D.k);
+      } catch (e) { close3D(); throw e; }
+      const [x0, y0, x1, y1] = V3D.box;
+      $('v3dInfo').textContent = `3D範囲：${r.label}（${fmtArea((x1 - x0) * (y1 - y0))}）・地形の間隔 ${fmt(m.step, 1)} m`;
+      render3DCredit();
+    });
+  }
+  function close3D() {
+    if (!V3D.ctl) return;
+    clearTimeout(V3D.timer);
+    V3D.ctl.dispose();
+    V3D.ctl = null;
+    $('view3d').hidden = true;
+  }
+  /** 「表示・凡例」の切り替え・背景地図のタイルの到着で、地形の模様を描き直す（続けて起きるときは最後に1回） */
+  function refresh3D() {
+    if (!V3D.ctl) return;
+    clearTimeout(V3D.timer);
+    V3D.timer = setTimeout(() => { if (V3D.ctl) { V3D.ctl.setTexture(drapeImage(V3D.box)); render3DCredit(); } }, 250);
+  }
+  /** 「📷 画像を保存」：今の3D画面に、注意書き・出典の帯を付けた PNG */
+  async function save3D() {
+    if (!V3D.ctl) return;
+    const credit = [...$('v3dCredit').children].map((el) => el.textContent.replace(/\s+/g, ' ').trim());
+    const d = new Date().toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
+    const blob = await V3D.ctl.snapshot([`作業道NAVI 3D表示（${$('v3dInfo').textContent}・高さの強調 ${V3D.k.toFixed(1)}倍）　${d}`, `⚠ ${DISCLAIMER}`, ...credit]);
+    download(blob, `${demStem()}_3D_${timeStamp()}.png`, 'image/png');
+    toast('3D画面を画像（PNG）で保存しました。');
+  }
+
   /** 「⬇ データ出力」の小窓 */
   function openExport() {
     const all = exportRoutes('all').length, sel = selRoute();
@@ -2455,10 +2548,9 @@
       })),
     };
   }
-  function projFileName() {
-    const stem = S.meta.sample ? 'サンプル' : String(S.meta.name || 'dem').replace(/\.[^.]*$/, '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
-    return `${stem}_作業道NAVI_${timeStamp()}.json`;
-  }
+  /** 保存するファイル名の頭（DEM の名前。サンプルは「サンプル」） */
+  const demStem = () => (S.meta.sample ? 'サンプル' : String(S.meta.name || 'dem').replace(/\.[^.]*$/, '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40));
+  const projFileName = () => `${demStem()}_作業道NAVI_${timeStamp()}.json`;
   async function saveProject() {
     if (!S.meta) { toast('DEMデータを読み込んでから保存してください。', true); return; }
     if (S.busy || routeQueue.size) { toast('探索中は保存できません。終わってからもう一度押してください。', true); return; }
@@ -2669,7 +2761,7 @@
    * ------------------------------------------------------------------ */
   function setControlsDisabled(dis) {
     document.querySelectorAll('#tab-data .tool').forEach((b) => (b.disabled = dis));
-    ['btnOpenNetwork', 'btnOpenAvoid', 'btnOpenTarget', 'btnRemoveDem', 'btnGoDesign'].forEach((id) => ($(id).disabled = dis));
+    ['btnOpenNetwork', 'btnOpenAvoid', 'btnOpenTarget', 'btnRemoveDem', 'btnGoDesign', 'btn3d'].forEach((id) => ($(id).disabled = dis));
     renderRoutePanel();
   }
   async function runBusy(text, fn) {
@@ -2740,6 +2832,15 @@
     document.querySelector('[data-action=sample]').onclick = loadSample;
     $('btnRemoveDem').onclick = removeDem;
     $('btnHelp').onclick = () => $('dlgHelp').showModal();
+    // 3D表示
+    $('btn3d').onclick = open3D;
+    $('v3dBack').onclick = close3D;
+    $('v3dFit').onclick = () => V3D.ctl && V3D.ctl.resetView();
+    $('v3dSave').onclick = save3D;
+    for (const b of document.querySelectorAll('.v3d-seg button')) b.onclick = () => { V3D.k = +b.dataset.k; renderExag(); if (V3D.ctl) V3D.ctl.setExaggeration(V3D.k); };
+    renderExag();
+    for (const ev of ['change', 'input', 'click']) $('layerPanel').addEventListener(ev, refresh3D);
+    tiles.onLoad = refresh3D;
     // 「DEMの広さと解析の細かさ」の表は地図中央の案内カードにだけ書き、「使い方」には写しを入れる（同じ表を二重に持たない）
     for (const n of document.querySelectorAll('#emptyState .dem-size > :not(.ds-h)')) $('helpSize').append(n.cloneNode(true));
     $('dotDemSize').onclick = () => { $('dlgHelp').showModal(); $('helpSize').scrollIntoView({ block: 'center' }); };
@@ -2938,7 +3039,7 @@
       if (document.querySelector('dialog[open]') || e.target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea')) return;
       const poly = S.draft && S.draft.type === 'polygon';
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo(); return; }
-      if (e.key === 'Escape') { if (S.mode) setMode(null); else if (S.sel) deselect(); }
+      if (e.key === 'Escape') { if (V3D.ctl) close3D(); else if (S.mode) setMode(null); else if (S.sel) deselect(); }
       else if (poly && e.key === 'Enter') { e.preventDefault(); finishPolygon(); }
       else if (poly && e.key === 'Backspace') { e.preventDefault(); undoPolyVertex(); }
     });

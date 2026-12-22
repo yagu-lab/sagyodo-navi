@@ -426,6 +426,17 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
    * **保存していない変更の印**：remember（元に戻すの記録）が呼ばれる操作で「保存」の右上に黄色の丸。保存・開くで消える。変更があるままページを閉じようとするとブラウザの確認（beforeunload）。
    * **新規**：確認のあと、探索条件・土質の保存値を消して再読み込み（保存していない変更があればその旨も確認文に出す）。
 
+8. **3D表示（Ver.1.30〜・B方式：2D はそのまま、別の 3D 画面を設ける。ユーザーと決定）**
+   * 段階：① 地形（Ver.1.30・実装済み）→ ② 路線の帯・踊り場・排水施設 → ③ 縦断面図と連動した走行視点 → ④ 仕上げ。**次の段階はユーザーの確認を待ってから進める。**
+   * **部品**：Three.js r188（MIT）＋ OrbitControls を esbuild で1つの ES モジュールにまとめた `lib/three.min.js`（約780KB。作り方は `lib/LICENSES.txt`）。`js/view3d.js`（ES モジュール）がそれを import し、app は初めて「3D」を押したときに `import('./view3d.js')` で読む（2D だけ使う人の起動を重くしない）。sw.js の ASSETS に両方を入れてオフラインで動かす。
+   * **画面**：地図の左上（ズームボタンの下）の「3D」（#btn3d。DEM 読込前・処理中は押せない）。#view3d は地図の上にかぶせる（右は --lp-cover まで。左右のパネルはそのまま使える）。上のバー「← 2D に戻る｜高さの強調 1.0倍・1.5倍・2.0倍（初期 1.5）｜⤢ 全体｜📷 画像を保存」、範囲の案内と操作の説明、左下に北の方位記号（縮尺は出さない）、右下に 2D と同じ出典。Esc・DEM の読み直し・削除で閉じる。
+   * **範囲**（app の view3dRange）：対象エリアの外枠＋VIEW3D_MARGIN（100m）。対象エリアがなければ DEM全域（DEM_WIDE_MAX_HA＝60ha まで。超えればお知らせ）。DEM の内側に収める。
+   * **地形**：Worker の mesh が、頂点 VIEW3D_MAX_VERTS（100万）以下になる間隔（解析格子の整数倍）で高さを返す（AD〔1m の対象エリア解析〕に収まれば AD、そうでなければ AN。NEEDS_FOCUS に mesh を入れる）。データのない頂点を含む三角形は作らない。外周に土色の側面（skirt）。高さの強調は group.scale.y（注視点とカメラも縦に伸ばす）。
+   * **模様**：2D の地面の層（app の GROUND_LAYERS。背景地図・陰影・傾斜・沢筋・等高線・既設路網〔推定〕・既設路網・エリア・道から遠い場所・目安ライン）を、MapView の変換を借りた仮の view で1枚の canvas（CSS 1600px 相当・長辺 4096px か GPU の上限）に描いて貼る（app の drapeImage）。「表示・凡例」の操作と背景地図のタイルの到着（TileLayer の onLoad）で 250ms 待って描き直す（refresh3D）。地理院タイルは CORS を許可しているので img.crossOrigin='anonymous'（canvas を汚さず画像の保存ができる）。
+   * **描画**：操作したときだけ描く（OrbitControls の change）。preserveDrawingBuffer で画像の保存に使う。WebGL2 が使えなければお知らせを出して開かない。
+   * **画像の保存**（view3d の snapshot）：3D の絵＋左下の北の方位記号＋下の白い帯（題名・範囲・高さの強調・日時／⚠ 注意書き〔DISCLAIMER〕／出典〔サンプル・背景地図〕）。ファイル名「（demStem）_3D_（timeStamp）.png」。
+   * 実測（開発用 PC・headless の SwiftShader）：サンプル 27ha で約3〜4秒（頂点 約27万・1.0m 間隔）。
+
 ### 3-4. コードの構成と共通部品（Ver.1.20 の全体点検で整理）
 * 新しい処理を書くときは、まず下の共通部品を使う（同じ計算を別の場所に書き足さない）。
 * **app.js**：
@@ -434,6 +445,7 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
   * 道から遠い場所：`GAP`（理由）・`LINK_WHY`（つなげずの内訳）・`gapLabel`（札の文字）・`guideSpacing`（目安ラインの間隔）・`renderGapLegend`（凡例の N m）・`coverNote`（ⓘ の説明）・`autoDoneNote`（支線（自動）の作成後の一文）
   * 表示：`infoDot`（補足説明の「ⓘ」）・`clamp`・`roundRect`（角丸。古いブラウザでは四角）・`layerPanelW`（右のパネルが地図にかぶる幅）・`drawTag`（地図の吹き出し）・`escapeHtml`（HTML と KML・GPX の XML の両方に使う）・`timeStamp`（ファイル名の日時）
   * 状態 S のフィールドはすべて S の初期化の所にコメント付きで並べる（後から足すときも同じ）。
+* **view3d.js**：`supported`（WebGL2 の有無）・`create(host, {onNorth})` が返す `setTerrain`・`setTexture`・`setExaggeration`・`resetView`・`snapshot`・`dispose`・`maxTexture`。app の 3D 側は `view3dRange`・`drapeImage`・`open3D`／`close3D`・`refresh3D`・`save3D`・`demStem`（保存ファイル名の頭。プロジェクト保存と共用）。
 * **engine.js**：`slopeDist`（斜面に沿った距離。org で境の高さを写す）・`snapToGrade`（ラインを等勾配へ寄せる）・`windowZ`（窓の地盤高）・`steepLength`（物差し①）・`runMax`（最大・最小フィルタ）・`densifyPts`・`distanceTransform`・`boxBlur`・`forCellsNearSeg`・`buildWindow`。`Heap`〜`flowAccumulation` の公開は Node での検証用。
 * **画面の文言の方針（Ver.1.24・ユーザー依頼）**：常に見える説明は1〜2行の要点だけにし、詳しい説明・理由・数値の根拠は「ⓘ」（マウスを重ねると出る説明。app の infoDot、HTML では `<span class="info-dot inl" title="…">ⓘ</span>`）へ逃がす。「ⓘ」（.info-dot）は、マウスを重ねるとすぐ黒地の吹き出し（.tip。app の bindInfoTips が title を data-tip へ移して出す。標準の title は約1秒遅れるため・Ver.1.29）で説明を出す。小窓の中では小窓の中に置く。ただし、操作の迷いを防ぐ案内（点の置き方・「作り直す」の警告等）、注意事項（免責表記・縦断勾配の色が「通行不可」でないこと・データを外部に送らないこと）は画面に残す。ⓘ にした箇所は アプリ変更メモ.md の Ver.1.24 に一覧。
 * **点検の記録（Ver.1.20〜Ver.1.24）**：使われていない関数・定数・CSS クラス・HTML の id を機械的に洗い出し（0件になるまで）、重複した処理を上の共通部品にまとめた。詳細は アプリ変更メモ.md の Ver.1.20〜Ver.1.24。

@@ -171,15 +171,17 @@
       this.epsg = null;
       this.opacity = 1;
       this.cache = new Map();
+      this.onLoad = null;  // タイルが届いたときに呼ぶ（3D表示の地形の模様を描き直すため）
     }
     _img(key, url) {
       let e = this.cache.get(key);
       if (e) { this.cache.delete(key); this.cache.set(key, e); return e; } // LRU 更新
       const img = new Image();
       e = { img, ok: false };
-      img.onload = () => { e.ok = true; this.view.requestRender(); };
+      img.onload = () => { e.ok = true; this.view.requestRender(); if (this.onLoad) this.onLoad(); };
       img.onerror = () => { e.ok = false; };
       img.referrerPolicy = 'no-referrer';
+      img.crossOrigin = 'anonymous';   // 3D表示の地形の模様・画像の保存に使えるように（地理院タイルは CORS を許可している）
       img.src = url;
       this.cache.set(key, e);
       if (this.cache.size > CACHE_SIZE) this.cache.delete(this.cache.keys().next().value);
