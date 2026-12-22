@@ -194,7 +194,7 @@
       const corners = [toLL(0, 0), toLL(view.w, 0), toLL(0, view.h), toLL(view.w, view.h)];
       const lons = corners.map((c) => c[0]), lats = corners.map((c) => c[1]);
       const lat = (Math.min(...lats) + Math.max(...lats)) / 2;
-      const mpp = 1 / view.scale;
+      const mpp = 1 / (view.scale * (view.tileK || 1));   // tileK：3D の模様では細かい段階のタイルを使う
       let z = Math.round(Math.log2(156543.034 * Math.cos(lat * Math.PI / 180) / mpp));
       z = Math.max(src.min, Math.min(src.max, z));
       let x0, x1, y0, y1;

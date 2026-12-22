@@ -229,6 +229,16 @@ button, select, input { font: inherit; color: inherit; }
 .v3d-seg button[aria-pressed="true"] { background: var(--forest); color: #fff; }
 .v3d-info { margin-top: 6px; font-size: 11px; font-weight: 600; line-height: 1.55; color: var(--ink); text-shadow: var(--halo); }
 /* 縮尺の代わりの北の方位記号（左下。3D は遠近で縮尺が変わるため） */
+.v3d-legend { display: inline-flex; flex-direction: column; gap: 4px; margin-top: 6px; padding: 6px 10px; background: rgba(255, 255, 255, .92); border-radius: 8px; box-shadow: var(--shadow); font-size: 11px; color: var(--ink); }
+.v3d-legend[hidden] { display: none; }
+.lg3-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.lg3 { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.lg3-sep { color: var(--ink-2); margin-left: 4px; margin-right: -6px; }
+.sw3 { display: inline-block; width: 16px; height: 5px; border-radius: 2px; box-shadow: 0 0 0 1px #fff; }
+.sw3.pl { height: 10px; }
+.sw3.dr { width: 4px; height: 12px; }
+.sw3.di { width: 8px; height: 8px; transform: rotate(45deg); border-radius: 1px; }
+.v3d-legend .info-dot { pointer-events: auto; margin-left: 0; }
 .v3d-north { position: absolute; left: 10px; bottom: 10px; width: 68px; height: 68px; pointer-events: none; }
 .v3d-north .nb { fill: rgba(255, 255, 255, .88); stroke: var(--ink); stroke-width: 1.5; }
 .v3d-north .nn, .v3d-north .nt { fill: #c92a2a; }

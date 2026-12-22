@@ -31,9 +31,9 @@
   const DESIGN_MODES = ['start', 'via', 'goal'];
   // 路線の種類（① 探索のタブ・② 探索結果のグループ）。地図の線の色は種類ごとに統一（幹線＝黒・太め、支線＝青、支線（自動）＝紫）
   const KIND = {
-    main: { label: '幹線', newLabel: '＋ 新しい幹線', color: '#1f2328', width: 4.5 },
-    branch: { label: '支線', newLabel: '＋ 支線を追加', color: '#1c64d6', width: 3.5 },
-    auto: { label: '支線（自動）', newLabel: '', color: '#7b3fe4', width: 3.5 },
+    main: { label: '幹線', newLabel: '＋ 新しい幹線', color: '#1f2328', colorName: '黒', width: 4.5 },
+    branch: { label: '支線', newLabel: '＋ 支線を追加', color: '#1c64d6', colorName: '青', width: 3.5 },
+    auto: { label: '支線（自動）', newLabel: '', color: '#7b3fe4', colorName: '紫', width: 3.5 },
   };
   const KINDS = ['main', 'branch', 'auto'];
   const colorOf = (r) => KIND[r.kind].color;
@@ -418,7 +418,7 @@
     drawGaps,
     drawGuides,
   ];
-  view.layers.push(...GROUND_LAYERS, drawRoutes, drawMarkers, drawGapLabels, drawOverlay);
+  view.layers.push(...GROUND_LAYERS, drawRoutes, drawMarkers, drawGapLabels, drawOverlay, sync3D);   // sync3D：3D表示中は、変わった所を3Dにも写す
 
   function drawContours(ctx, v) {
     const c = S.contour;
@@ -426,11 +426,13 @@
     ctx.globalAlpha = opac('opDem');
     v.setWorldTransform(ctx, c.x0, c.y0);
     const px = 1 / v.scale;
-    ctx.strokeStyle = 'rgba(70, 55, 35, .55)';
-    ctx.lineWidth = 0.7 * px;
+    // 3D の模様（v.drape）では少し太く濃く：見渡すと絵が縮み、細い線は薄れるため
+    const [a1, w1, a2, w2] = v.drape ? [0.8, 1, 1, 1.8] : [0.55, 0.7, 0.85, 1.4];
+    ctx.strokeStyle = `rgba(70, 55, 35, ${a1})`;
+    ctx.lineWidth = w1 * px;
     ctx.stroke(c.minor);
-    ctx.strokeStyle = 'rgba(70, 55, 35, .85)';
-    ctx.lineWidth = 1.4 * px;
+    ctx.strokeStyle = `rgba(70, 55, 35, ${a2})`;
+    ctx.lineWidth = w2 * px;
     ctx.stroke(c.major);
   }
 
@@ -511,9 +513,10 @@
     ctx.setLineDash([]);
   }
 
+  const GRADE_COLORS = ['#2e9d5b', '#f08c00', '#d6336c'];   // 縦断勾配の色：標準以内・標準超〜上限・上限超
   function gradeColor(g, st) {
     const a = Math.abs(g);
-    return a <= st.gradeStd ? '#2e9d5b' : a <= st.gradeMax ? '#f08c00' : '#d6336c';
+    return GRADE_COLORS[a <= st.gradeStd ? 0 : a <= st.gradeMax ? 1 : 2];
   }
   /** 路線を縦断勾配で色分けして描く（選択中の路線、または「縦断勾配で色分け」がオンのときの全路線） */
   function drawGraded(ctx, v, r, width) {
@@ -2387,15 +2390,19 @@
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
   /* ------------------------------------------------------------------ *
-   * 3D表示（Ver.1.30・段階①）：js/view3d.js（Three.js）は、初めて「3D」を押したときに読み込む
+   * 3D表示（Ver.1.30〜）：js/view3d.js（Three.js）は、初めて「3D」を押したときに読み込む
    *  地形：Worker の mesh（対象エリア＋周辺100m。なければ DEM全域〔60ha まで〕。頂点は 100万まで）
-   *  模様：2D の地面の層（GROUND_LAYERS）を1枚の絵に描いて貼る。「表示・凡例」を切り替えると描き直す
+   *  模様：2D の地面の層（GROUND_LAYERS）を1枚の絵に描いて貼る
+   *  路線（Ver.1.31・段階②）：路面の高さ・幅員の帯、切土・盛土ののり面、踊り場、排水施設（roads3D → view3d の setRoads）
+   *  2D の状態（路線・選択・表示のきまり・地面の層のデータ）が変わると、2D の地図を描くたびに印（sig3D）を比べて描き直す
    * ------------------------------------------------------------------ */
   const VIEW3D_MARGIN = 100;      // 対象エリアのまわりに含める幅 m
   const VIEW3D_MAX_VERTS = 1e6;   // 地形の頂点の上限（超えるときは間隔を粗くする）
   const DRAPE_PX = 4096;          // 地形に貼る絵の長辺（画素）
-  const DRAPE_CSS = 1600;         // その絵を描くときの地図の大きさ。線の太さ・記号が、2D でこの幅に全体を表示したときと同じ見え方になる
-  const V3D = { ctl: null, box: null, k: 1.5, timer: 0 };   // ctl：3D の画面、box：地形の範囲、k：高さの強調
+  const DRAPE_FIT = 0.7;          // 3D で全体を見渡したときの地形の大きさ（3D 画面の長辺に対する割合のおよそ）
+  const DRAIN_OVER = 0.8;         // 横断溝・踊り場の止め線を、路面の両側へはみ出させる長さ m
+  // ctl：3D の画面、mod：view3d.js、box：地形の範囲、k：高さの強調（初期 1.0倍）、timer・need：描き直しの予約、sig：描いた時の印、spec：描いた路線
+  const V3D = { ctl: null, mod: null, box: null, k: 1, timer: 0, need: { tex: false, roads: false }, sig: null, spec: null };
   /** 3D にする範囲 {box:[x0, y0, x1, y1], label}。DEM の内側に収める。DEM全域が広すぎる（60ha 超）ときは null */
   function view3dRange() {
     const m = S.meta, e = m.analysisRes, T = areasOf('target');
@@ -2405,18 +2412,23 @@
     const M = VIEW3D_MARGIN;
     return { box: clip([b[0] - M, b[1] - M, b[2] + M, b[3] + M]), label: `対象エリア＋周辺${M}m` };
   }
-  /** 2D の地面の層を、範囲 box の1枚の絵に描く（地形の模様。2D と同じ表示・濃さ） */
+  /**
+   * 2D の地面の層を、範囲 box の1枚の絵に描く（地形の模様。2D と同じ表示・濃さ）。
+   * 線の太さ・記号は、3D で全体を見渡したときの地形の大きさに 2D で全体を表示したときと同じ見え方にし（css）、
+   * 絵そのものは長辺 4096 画素で描く（近づいても線がにじまない）。等高線は少し太く濃く（drape）、背景地図は細かい段階のタイル（tileK）
+   */
   function drapeImage(box) {
+    const host = $('v3dHost'), css = clamp(Math.round(Math.max(host.clientWidth, host.clientHeight) * DRAPE_FIT), 500, 1600);
     const [x0, y0, x1, y1] = box, bw = x1 - x0, bh = y1 - y0, wide = bw >= bh;
-    const w = wide ? DRAPE_CSS : DRAPE_CSS * bw / bh, h = wide ? DRAPE_CSS * bh / bw : DRAPE_CSS;
-    const dpr = Math.min(DRAPE_PX, V3D.ctl.maxTexture) / DRAPE_CSS;
+    const w = wide ? css : css * bw / bh, h = wide ? css * bh / bw : css;
+    const dpr = Math.min(DRAPE_PX, V3D.ctl.maxTexture) / css;
     const c = document.createElement('canvas');
     c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#f3f2ec';
     ctx.fillRect(0, 0, c.width, c.height);
     // 2D の地図と同じ座標の変換（MapView の toScreen 等）を、この絵の大きさで使う
-    const v = Object.assign(Object.create(MapView.prototype), { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, scale: w / bw, w, h, dpr });
+    const v = Object.assign(Object.create(MapView.prototype), { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, scale: w / bw, w, h, dpr, drape: true, tileK: dpr / 2 });
     for (const layer of GROUND_LAYERS) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); layer(ctx, v); ctx.restore(); }
     return c;
   }
@@ -2428,6 +2440,83 @@
     $('v3dCredit').innerHTML = rows.join('');
     $('v3dCredit').hidden = !rows.length;
   }
+  /** 縦断プロファイル p の距離 d に最も近い点の番号 */
+  function profileIndex(p, d) {
+    let lo = 0, hi = p.dist.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (p.dist[m] < d) lo = m; else hi = m; }
+    return d - p.dist[lo] < p.dist[hi] - d ? lo : hi;
+  }
+  /**
+   * 3D の路線（view3d の setRoads へ渡す形）。2D と同じ表示のきまり：種類の見え消し、選択中の路線と「縦断勾配で色分け」は勾配の色
+   * （選択中は縁が種類の色）、踊り場は路線の色（選択中は SB の色）＋止め線＋SB 記号、「排水施設（推奨）」のチェックで横断溝・洗い越し
+   */
+  function roads3D() {
+    const sel = selRoute(), graded = $('lyGrade').checked, drains = $('lyDrain').checked;
+    const lines = [], stripes = [], marks = [];
+    for (const r of S.routes) {
+      if (!r.result || !shown(r)) continue;
+      const p = r.result.profile, st = r.result.stats, n = p.x.length, isSel = r === sel, col = colorOf(r), cross = st.width + 2 * DRAIN_OVER;
+      const pts = [], cols = [];
+      for (let i = 0; i < n; i++) {
+        pts.push([p.x[i], p.y[i], p.road[i]]);
+        if (i < n - 1) cols.push(graded || isSel ? gradeColor(p.grade[i], st) : col);
+      }
+      lines.push({ kind: r.kind, pts, cols, width: st.width, edge: isSel ? col : '#ffffff' });
+      (r.result.switchbacks || []).forEach((b, k) => {
+        const z = p.road[profileIndex(p, p.sbDist[k])], L = Math.hypot(b.end[0] - b.at[0], b.end[1] - b.at[1]) || 1;
+        const ux = (b.end[0] - b.at[0]) / L, uy = (b.end[1] - b.at[1]) / L;
+        lines.push({ kind: r.kind, pts: [[b.at[0], b.at[1], z], [b.end[0], b.end[1], z]], cols: [isSel ? SB_COLOR : col], width: st.width, edge: '#ffffff' });
+        stripes.push({ x: b.end[0], y: b.end[1], z, ang: Math.atan2(uy, ux), len: cross, depth: 0.8, color: SB_COLOR });
+        marks.push({ type: 'sb', x: b.end[0] + ux * 5, y: b.end[1] + uy * 5, z });   // 記号は行き止まりの先（2D と同じ）
+      });
+      if (drains) {
+        for (const q of drainsOf(r).points) {
+          const z = p.road[profileIndex(p, q.d)];
+          if (q.type === 'ford') marks.push({ type: 'ford', x: q.x, y: q.y, z });
+          else stripes.push({ x: q.x, y: q.y, z, ang: q.ang, len: cross, depth: 1, color: DRAIN_COLOR });
+        }
+      }
+    }
+    return { lines, stripes, marks, graded: graded || !!(sel && sel.result && shown(sel)) };
+  }
+  /** 3D の凡例の項目（路線があるときだけ）。画面の凡例と画像の文字の両方に使う */
+  function legend3D(spec) {
+    if (!spec.lines.length) return null;
+    const kinds = KINDS.filter((k) => spec.lines.some((l) => l.kind === k));
+    return {
+      kinds,
+      graded: spec.graded,
+      drain: spec.stripes.some((s) => s.color === DRAIN_COLOR), ford: spec.marks.some((q) => q.type === 'ford'),
+      sb: spec.marks.some((q) => q.type === 'sb'),
+    };
+  }
+  function renderLegend3D(spec) {
+    const g = legend3D(spec), el = $('v3dLegend');
+    el.hidden = !g;
+    if (!g) return;
+    const T = V3D.mod.SLOPE_TINT;
+    const item = (sw, t) => `<span class="lg3">${sw}${t}</span>`;
+    const bar = (c) => `<i class="sw3" style="background:${c}"></i>`;
+    const rows = [g.kinds.map((k) => item(bar(KIND[k].color), KIND[k].label)).join('') +
+      (g.graded ? `<span class="lg3-sep">縦断勾配：</span>${['標準以内', '標準超〜上限', '上限超'].map((t, i) => item(bar(GRADE_COLORS[i]), t)).join('')}` : '')];
+    rows.push(item(`<i class="sw3 pl" style="background:${T.cut}"></i>`, '切土のり面') + item(`<i class="sw3 pl" style="background:${T.fill}"></i>`, '盛土のり面') +
+      (g.drain ? item(`<i class="sw3 dr" style="background:${DRAIN_COLOR}"></i>`, '横断溝') : '') +
+      (g.ford ? item(`<i class="sw3 di" style="background:${DRAIN_COLOR}"></i>`, '洗い越し') : '') +
+      (g.sb ? item('<span class="sb-badge">SB</span>', 'スイッチバック') : '') +
+      infoDot('路線は、幅員（探索条件の値）どおりの帯を、縦断面図の路面の高さに置いています。地形は路面の高さに削り・盛り、のり面は指針の勾配（切土 6分・盛土 1割。盛土高 2m を超える所は 1割2分）を想定して描いています。図上の目安です。'));
+    el.innerHTML = rows.map((r) => `<div class="lg3-row">${r}</div>`).join('');
+  }
+  /** 画像の保存に書く凡例の1行 */
+  function legendText3D(spec) {
+    const g = legend3D(spec);
+    if (!g) return null;
+    return '凡例：' + [
+      g.kinds.map((k) => `${KIND[k].label}＝${KIND[k].colorName}`).join('・') + (g.graded ? '（縦断勾配：緑＝標準以内・橙＝標準超〜上限・赤＝上限超）' : ''),
+      '淡い茶＝切土のり面・濃い茶＝盛土のり面（切土 6分・盛土 1割の想定）',
+      g.drain || g.ford ? [g.drain && '青い横線＝横断溝', g.ford && '青いひし形＝洗い越し'].filter(Boolean).join('・') + '（推奨位置）' : null,
+      g.sb ? 'SB＝スイッチバック（踊り場）' : null,
+    ].filter(Boolean).join('／');
+  }
   const renderExag = () => document.querySelectorAll('.v3d-seg button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.k === V3D.k)));
   async function open3D() {
     if (!S.meta || S.busy || V3D.ctl) return;
@@ -2436,19 +2525,19 @@
       toast(`3D表示は、対象エリアを指定しないときは DEM全域が対象で、${DEM_WIDE_MAX_HA} ha までです。このDEM（${fmtArea(S.meta.validArea)}）では、「1 地形・エリア」で対象エリアを指定してください（対象エリア＋周辺${VIEW3D_MARGIN}m を 3D にします）。`, true);
       return;
     }
-    let mod;
-    try { mod = await import('./view3d.js'); } catch (e) {
+    try { V3D.mod = V3D.mod || await import('./view3d.js'); } catch (e) {
       toast('3D表示の部品を読み込めませんでした。インターネットにつないで、もう一度押してください（一度使えば、次からはオフラインでも使えます）。', true);
       return;
     }
-    if (!mod.supported()) { toast('このパソコン（ブラウザ）では 3D表示を使えません（WebGL2 に対応していません）。2D の地図はこれまでどおり使えます。', true); return; }
+    if (!V3D.mod.supported()) { toast('このパソコン（ブラウザ）では 3D表示を使えません（WebGL2 に対応していません）。2D の地図はこれまでどおり使えます。', true); return; }
     await runBusy('3D地形を準備中…', async (progress) => {
       const m = await call('mesh', { box: r.box, maxVerts: VIEW3D_MAX_VERTS }, progress);
       $('view3d').hidden = false;
       try {
-        V3D.ctl = mod.create($('v3dHost'), { onNorth: (a) => $('v3dNorthRot').setAttribute('transform', `rotate(${(a * 180 / Math.PI).toFixed(1)})`) });
+        V3D.ctl = V3D.mod.create($('v3dHost'), { onNorth: (a) => $('v3dNorthRot').setAttribute('transform', `rotate(${(a * 180 / Math.PI).toFixed(1)})`) });
         V3D.box = [m.x0, m.y0 - (m.ny - 1) * m.step, m.x0 + (m.nx - 1) * m.step, m.y0];   // 頂点の並ぶ範囲（模様もこの範囲で描く）
         V3D.ctl.setTerrain(m, drapeImage(V3D.box), V3D.k);
+        apply3D(false, true);
       } catch (e) { close3D(); throw e; }
       const [x0, y0, x1, y1] = V3D.box;
       $('v3dInfo').textContent = `3D範囲：${r.label}（${fmtArea((x1 - x0) * (y1 - y0))}）・地形の間隔 ${fmt(m.step, 1)} m`;
@@ -2458,22 +2547,52 @@
   function close3D() {
     if (!V3D.ctl) return;
     clearTimeout(V3D.timer);
+    V3D.need = { tex: false, roads: false };
     V3D.ctl.dispose();
     V3D.ctl = null;
     $('view3d').hidden = true;
   }
-  /** 「表示・凡例」の切り替え・背景地図のタイルの到着で、地形の模様を描き直す（続けて起きるときは最後に1回） */
+  // 3D に写す状態の印。tex＝地面の層のデータ（既設路網・エリア・目安ライン・道から遠い場所 等）、roads＝路線と表示のきまり
+  const oids = new WeakMap();
+  let oidN = 0;
+  const oid = (o) => (o ? oids.get(o) || (oids.set(o, ++oidN), oidN) : 0);
+  const sig3D = () => ({
+    tex: [S.networks.map(oid), S.areas.map(oid), oid(S.guides), oid(S.cover), oid(S.contour), oid(S.img.roads), oid(S.img.streamFine)].join('|'),
+    roads: [$('lyGrade').checked, $('lyDrain').checked, drainSoil(), S.sel, ...S.routes.map((r) => (r.result && shown(r) ? oid(r.result) : 0))].join('|'),
+  });
+  /** 模様（tex）・路線（roads）を描き直す */
+  function apply3D(tex, roads) {
+    if (!V3D.ctl) return;
+    if (tex) { V3D.ctl.setTexture(drapeImage(V3D.box)); render3DCredit(); }
+    if (roads) { V3D.spec = roads3D(); V3D.ctl.setRoads(V3D.spec); renderLegend3D(V3D.spec); }
+    V3D.sig = sig3D();
+  }
+  /** 描き直しの予約（続けて起きるときは最後に1回） */
+  function queue3D(tex, roads) {
+    V3D.need.tex = V3D.need.tex || tex;
+    V3D.need.roads = V3D.need.roads || roads;
+    clearTimeout(V3D.timer);
+    V3D.timer = setTimeout(() => { const n = V3D.need; V3D.need = { tex: false, roads: false }; apply3D(n.tex, n.roads); }, 250);
+  }
+  /** 2D の地図を描くたびに呼ぶ（地図の最後の層）：3D に写す状態が変わっていれば描き直す */
+  function sync3D() {
+    if (!V3D.ctl || !V3D.sig) return;
+    const s = sig3D();
+    if (s.tex !== V3D.sig.tex || s.roads !== V3D.sig.roads) queue3D(s.tex !== V3D.sig.tex, s.roads !== V3D.sig.roads);
+  }
+  /** 「表示・凡例」の切り替え・背景地図のタイルの到着：模様を描き直す（路線の表示のきまりは印で確かめる） */
   function refresh3D() {
     if (!V3D.ctl) return;
-    clearTimeout(V3D.timer);
-    V3D.timer = setTimeout(() => { if (V3D.ctl) { V3D.ctl.setTexture(drapeImage(V3D.box)); render3DCredit(); } }, 250);
+    queue3D(true, false);
+    sync3D();
   }
-  /** 「📷 画像を保存」：今の3D画面に、注意書き・出典の帯を付けた PNG */
+  /** 「📷 画像を保存」：今の3D画面に、凡例・注意書き・出典の帯を付けた PNG */
   async function save3D() {
     if (!V3D.ctl) return;
     const credit = [...$('v3dCredit').children].map((el) => el.textContent.replace(/\s+/g, ' ').trim());
     const d = new Date().toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
-    const blob = await V3D.ctl.snapshot([`作業道NAVI 3D表示（${$('v3dInfo').textContent}・高さの強調 ${V3D.k.toFixed(1)}倍）　${d}`, `⚠ ${DISCLAIMER}`, ...credit]);
+    const lines = [`作業道NAVI 3D表示（${$('v3dInfo').textContent}・高さの強調 ${V3D.k.toFixed(1)}倍）　${d}`, legendText3D(V3D.spec), `⚠ ${DISCLAIMER}`, ...credit];
+    const blob = await V3D.ctl.snapshot(lines.filter(Boolean));
     download(blob, `${demStem()}_3D_${timeStamp()}.png`, 'image/png');
     toast('3D画面を画像（PNG）で保存しました。');
   }
