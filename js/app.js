@@ -2719,6 +2719,9 @@
     document.querySelector('[data-action=sample]').onclick = loadSample;
     $('btnRemoveDem').onclick = removeDem;
     $('btnHelp').onclick = () => $('dlgHelp').showModal();
+    // 「DEMの広さと解析の細かさ」の表は地図中央の案内カードにだけ書き、「使い方」には写しを入れる（同じ表を二重に持たない）
+    for (const n of document.querySelectorAll('#emptyState .dem-size > :not(.ds-h)')) $('helpSize').append(n.cloneNode(true));
+    $('dotDemSize').onclick = () => { $('dlgHelp').showModal(); $('helpSize').scrollIntoView({ block: 'center' }); };
     $('selCrs').onchange = (e) => {
       const prev = S.epsg;
       setCrs(e.target.value, false);

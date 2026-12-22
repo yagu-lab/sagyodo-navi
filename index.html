@@ -26,11 +26,11 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.27</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.28</span>
       </div>
     </div>
     <div class="top-actions">
-      <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を1ファイル開きます（タイルに分かれたDEMは、1枚に結合したものを開いてください）。&#10;DEMの広さと解析の細かさ（0.5mメッシュの場合）：約400haまでは全体を1m格子で解析します。それより広いDEMでも、対象エリアを指定すれば、その中と周辺約300mを1m格子で解析します（指定しないと全体が1.5〜3m）。約1,600ha（4km四方）を超えるDEMは1mに間引いて読み込みます。範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨。">
+      <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を1ファイル開きます（タイルに分かれたDEMは、1枚に結合したものを開いてください）。&#10;DEMの広さと解析の細かさ（0.5mメッシュの場合）：約400haまでは全体を1m格子で解析します。それより広いDEMでも、対象エリアを指定すれば、その中と周辺約300mを1m格子で解析します（指定しないと全体が1.5〜3m）。約1,600ha（4km四方）を超えるDEMは1mに間引いて読み込みます。範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨。&#10;目安ライン・支線（自動）：対象エリアを指定しないと DEM全域が対象で、使えるのはデータのある部分が約60haまでのDEMです。それより広いDEMでは対象エリアを指定してください。">
         <span class="ico">📂</span>DEMデータを開く
       </button>
       <!-- DEM は1ファイル。multiple は、位置情報のワールドファイル（.tfw 等）を .tif と一緒に選べるようにするためだけ（.tif が2つ以上なら知らせて読まない） -->
@@ -74,7 +74,7 @@
             <div class="btn-row tight">
               <button id="btnOpenDem2" class="btn btn-small">📂 開く</button>
               <button id="btnRemoveDem" class="btn btn-small btn-ghost btn-danger" disabled title="読み込んだDEMデータと、設計した路線を消去します">🗑 削除</button>
-              <span class="info-dot" title="DEMの広さと解析の細かさ（0.5mメッシュの場合）：約400haまでは全体を1m格子で解析します。それより広いDEMでも、対象エリアを指定すれば、その中と周辺約300mを1m格子で解析します（指定しないと全体が1.5〜3m）。約1,600ha（4km四方）を超えるDEMは1mに間引いて読み込みます。範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨。">ⓘ 広さと解析の細かさ</span>
+              <span id="dotDemSize" class="info-dot link" title="DEMの広さと解析の細かさ（0.5mメッシュの場合）：約400haまでは全体を1m格子で解析します。それより広いDEMでも、対象エリアを指定すれば、その中と周辺約300mを1m格子で解析します（指定しないと全体が1.5〜3m）。約1,600ha（4km四方）を超えるDEMは1mに間引いて読み込みます。範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨。&#10;目安ライン・支線（自動）：対象エリアを指定しないと DEM全域が対象で、使えるのはデータのある部分が約60haまでのDEMです。それより広いDEMでは対象エリアを指定してください。&#10;（クリックで、使える機能の表を開きます）">ⓘ 広さと解析の細かさ</span>
             </div>
           </div>
         </details>
@@ -386,32 +386,31 @@
 
         <div id="emptyState" class="empty-state">
           <div class="empty-card">
-            <div class="empty-icon">⛰</div>
-            <h3>DEMデータを読み込んでください</h3>
+            <h3><span class="empty-icon">⛰</span>DEMデータを読み込んでください</h3>
             <p>GeoTIFF（.tif）を1ファイル、ここへドラッグするか、下のボタンから選んでください。</p>
             <div class="empty-actions">
               <button class="btn btn-primary" data-action="open">📂 DEMデータを開く</button>
               <button class="btn" data-action="sample">サンプルで試す</button>
             </div>
             <div class="dem-size">
-              <div class="ds-h">0.5mメッシュのDEMを開いたときの解析の細かさ</div>
+              <div class="ds-h">0.5mメッシュのDEMを開いたときの解析の細かさと、使える機能</div>
               <table class="size-table">
                 <thead>
-                  <tr><th rowspan="2">DEMの広さ</th><th rowspan="2">開くデータ</th><th colspan="2">解析の細かさ</th></tr>
-                  <tr><th>対象エリアを指定したとき</th><th>指定しないとき</th></tr>
+                  <tr><th rowspan="2">DEMの広さ</th><th rowspan="2">開くデータ</th><th colspan="5" class="st-grp">対象エリアを指定したとき</th><th colspan="5" class="st-grp">対象エリアを指定しないとき</th></tr>
+                  <tr><th>解析の細かさ</th><th class="st-k k-main">幹線</th><th class="st-k k-branch">支線</th><th class="st-k k-guide">目安<br>ライン</th><th class="st-k k-auto">支線<br>（自動）</th><th>解析の細かさ</th><th class="st-k k-main">幹線</th><th class="st-k k-branch">支線</th><th class="st-k k-guide">目安<br>ライン</th><th class="st-k k-auto">支線<br>（自動）</th></tr>
                 </thead>
                 <tbody>
-                  <tr><th>約400haまで</th><td>0.5m のまま</td><td>全体が <b>1m</b></td><td>全体が <b>1m</b></td></tr>
-                  <tr><th>約400〜900ha</th><td>0.5m のまま</td><td>対象エリア＋周辺300m が <b>1m</b>（ほかは 1.5m）</td><td>全体が 1.5m</td></tr>
-                  <tr><th>約900〜1,600ha</th><td>0.5m のまま</td><td>対象エリア＋周辺300m が <b>1m</b>（ほかは 2m）</td><td>全体が 2m</td></tr>
-                  <tr><th>約1,600〜3,600ha</th><td>1m に間引く</td><td>対象エリア＋周辺300m が <b>1m</b>（ほかは 3m）</td><td>全体が 3m</td></tr>
+                  <tr><th>約60haまで</th><td>0.5m のまま</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td></tr>
+                  <tr><th>約60〜400ha</th><td>0.5m のまま</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
+                  <tr><th>約400〜900ha</th><td>0.5m のまま</td><td>対象エリア＋周辺300m<br>が <b>1m</b>（ほかは 1.5m）</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が 1.5m</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
+                  <tr><th>約900〜1,600ha</th><td>0.5m のまま</td><td>対象エリア＋周辺300m<br>が <b>1m</b>（ほかは 2m）</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が 2m</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
+                  <tr><th>約1,600〜3,600ha</th><td>1m に間引く</td><td>対象エリア＋周辺300m<br>が <b>1m</b>（ほかは 3m）</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が 3m</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
                 </tbody>
               </table>
               <ul class="size-notes">
-                <li>DEMの範囲が小さいほど、読み込みや探索が速く快適です。</li>
-                <li><b>1m 格子の解析</b>：0.5mメッシュは、となり合う4点（2×2）を平均して 1m にしてから、傾斜・水の流れ・路線の線形を計算します。切り株・倒木や計測の細かな凸凹に判定が振り回されないよう、高さのむらを均して、道の幅（2.5〜3m）に見合った地形の形をとらえるためです（1mメッシュのDEMはそのまま使います）。</li>
-                <li>対象エリアがまわりを含めて約400haを超えると 1m で解析できないため、「対象エリア」欄に「絞ってください」と表示されます。</li>
-                <li>メモリ8GB以上のパソコンを推奨します。</li>
+                <li>○＝使える、×＝使えない。指定しないときは DEM全域が対象です。全域に目安ラインを引けるのは約60haまでのDEMで<span class="info-dot inl" title="データのある部分の面積で決まります。60haを超えるDEMを全域のまま扱うと、支線（自動）の作成に5分を超えることがあるためです。広いDEMでは、「1 地形・エリア」で対象エリアを指定してください（指定した対象エリアの広さには上限はありません）。&#10;目安ラインは道から測るので、どの広さでも、先に幹線を引くか既設路網を読み込んでから引きます。">ⓘ</span>、支線（自動）は目安ラインから作るので同じ条件です。</li>
+                <li>0.5mメッシュは、2×2 を平均した <b>1m 格子</b>で解析します<span class="info-dot inl" title="切り株・倒木や計測の細かな凸凹に判定が振り回されないよう、高さのむらを均して、道の幅（2.5〜3m）に見合った地形の形をとらえるためです。傾斜・水の流れ・路線の線形をこの格子で計算します（1mメッシュのDEMはそのまま使います）。">ⓘ</span>。対象エリアがまわりを含めて約400haを超えると 1m にできず、「対象エリア」欄に「絞ってください」と出ます。</li>
+                <li>範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨します。</li>
               </ul>
             </div>
             <p class="small muted">データはこのパソコンのブラウザ内だけで処理され、外部に送信されません。</p>
@@ -557,24 +556,8 @@
         <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>
         <li>エリアの上で右クリックすると、そのエリアを削除できます。</li>
         <li>画面右上の「<b>↶ 元に戻す</b>」（Ctrl+Z / ⌘Z）で、点の配置・路線の削除・目安ライン・エリアなどの操作を1手ずつ（最大30手）取り消せます。</li>
-        <li><b>DEMの広さと解析の細かさ</b>（0.5mメッシュのDEMの場合）：対象エリアを指定すれば、どの広さでも路線を計画する所は 1m 格子で解析します（「1 地形・エリア」の対象エリア欄に表示）。300MB を超えるファイルは、読み込む前に確認が出ます。
-          <div class="dem-size help-size"><table class="size-table">
-                <thead>
-                  <tr><th rowspan="2">DEMの広さ</th><th rowspan="2">開くデータ</th><th colspan="2">解析の細かさ</th></tr>
-                  <tr><th>対象エリアを指定したとき</th><th>指定しないとき</th></tr>
-                </thead>
-                <tbody>
-                  <tr><th>約400haまで</th><td>0.5m のまま</td><td>全体が <b>1m</b></td><td>全体が <b>1m</b></td></tr>
-                  <tr><th>約400〜900ha</th><td>0.5m のまま</td><td>対象エリア＋周辺300m が <b>1m</b>（ほかは 1.5m）</td><td>全体が 1.5m</td></tr>
-                  <tr><th>約900〜1,600ha</th><td>0.5m のまま</td><td>対象エリア＋周辺300m が <b>1m</b>（ほかは 2m）</td><td>全体が 2m</td></tr>
-                  <tr><th>約1,600〜3,600ha</th><td>1m に間引く</td><td>対象エリア＋周辺300m が <b>1m</b>（ほかは 3m）</td><td>全体が 3m</td></tr>
-                </tbody>
-              </table><ul class="size-notes">
-                <li>DEMの範囲が小さいほど、読み込みや探索が速く快適です。</li>
-                <li><b>1m 格子の解析</b>：0.5mメッシュは、となり合う4点（2×2）を平均して 1m にしてから、傾斜・水の流れ・路線の線形を計算します。切り株・倒木や計測の細かな凸凹に判定が振り回されないよう、高さのむらを均して、道の幅（2.5〜3m）に見合った地形の形をとらえるためです（1mメッシュのDEMはそのまま使います）。</li>
-                <li>対象エリアがまわりを含めて約400haを超えると 1m で解析できないため、「対象エリア」欄に「絞ってください」と表示されます。</li>
-                <li>メモリ8GB以上のパソコンを推奨します。</li>
-              </ul></div></li>
+        <li><b>DEMの広さと解析の細かさ・使える機能</b>（0.5mメッシュのDEMの場合）：対象エリアを指定すれば、どの広さでも路線を計画する所は 1m 格子で解析し、すべての機能が使えます。指定しないときは DEM全域が対象で、目安ライン・支線（自動）はデータのある部分が約60haまでのDEMで使えます。300MB を超えるファイルは、読み込む前に確認が出ます。
+          <div id="helpSize" class="dem-size help-size"></div></li>
         <li><b>作業の保存と続き</b>：画面右上の「<b>保存</b>」（Ctrl+S / ⌘S）で、作業中のデータ一式（座標系・対象エリア・回避エリア・既設路網・幹線・支線・支線（自動）・目安ライン・探索条件）をプロジェクトファイル（.json）に保存します。「<b>開く</b>」でそのファイルを選ぶと続きから編集できます（地図にドラッグしても開けます）。DEM は容量が大きいためファイルに含まれません。開くときに同じDEMを選ぶよう案内が出ます（サンプルは自動で読み込みます）。保存していない変更があると「保存」に黄色の印が付きます。「<b>新規</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
       </ul>
       <h3>サンプルデータについて</h3>

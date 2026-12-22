@@ -3,3 +3,5 @@
 node_modules/
 reference/住友林業_frd_pamphlet.pdf
 sample/DEM_sample.tif
+# 取説・パンフ用の画面写真（他セッション・ユーザーの作業用。公開しない）
+manual-screenshots-self/
