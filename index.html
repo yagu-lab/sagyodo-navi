@@ -26,11 +26,11 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.33</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.34</span>
       </div>
     </div>
     <div class="top-actions">
-      <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を1ファイル開きます（タイルに分かれたDEMは、1枚に結合したものを開いてください）。&#10;DEMの広さと解析の細かさ（0.5mメッシュの場合）：約400haまでは全体を1m格子で解析します。それより広いDEMでも、対象エリアを指定すれば、その中と周辺約300mを1m格子で解析します（指定しないと全体が1.5〜3m）。約1,600ha（4km四方）を超えるDEMは1mに間引いて読み込みます。範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨。&#10;目安ライン・支線（自動）：対象エリアを指定しないと DEM全域が対象で、使えるのはデータのある部分が約60haまでのDEMです。それより広いDEMでは対象エリアを指定してください。">
+      <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を1ファイル開きます（タイルに分かれたDEMは、1枚に結合したものを開いてください）。&#10;DEMの広さと解析の細かさ（0.5mメッシュの場合）：約400haまでは全体を1m格子で解析します。それより広いDEMでも、対象エリアを指定すれば、その中と周辺約300mを1m格子で解析します（指定しないと全体が1.5〜3m）。約1,600ha（4km四方）を超えるDEMは1mに間引いて読み込みます。範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨。&#10;目安ライン・支線（自動）・3D表示：対象エリアを指定しないと DEM全域が対象で、使えるのはデータのある部分が約60haまでのDEMです。それより広いDEMでは対象エリアを指定してください。">
         <span class="ico">📂</span>DEMデータを開く
       </button>
       <!-- DEM は1ファイル。multiple は、位置情報のワールドファイル（.tfw 等）を .tif と一緒に選べるようにするためだけ（.tif が2つ以上なら知らせて読まない） -->
@@ -74,7 +74,7 @@
             <div class="btn-row tight">
               <button id="btnOpenDem2" class="btn btn-small">📂 開く</button>
               <button id="btnRemoveDem" class="btn btn-small btn-ghost btn-danger" disabled title="読み込んだDEMデータと、設計した路線を消去します">🗑 削除</button>
-              <span id="dotDemSize" class="info-dot link" title="DEMの広さと解析の細かさ（0.5mメッシュの場合）：約400haまでは全体を1m格子で解析します。それより広いDEMでも、対象エリアを指定すれば、その中と周辺約300mを1m格子で解析します（指定しないと全体が1.5〜3m）。約1,600ha（4km四方）を超えるDEMは1mに間引いて読み込みます。範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨。&#10;目安ライン・支線（自動）：対象エリアを指定しないと DEM全域が対象で、使えるのはデータのある部分が約60haまでのDEMです。それより広いDEMでは対象エリアを指定してください。&#10;（クリックで、使える機能の表を開きます）">ⓘ 広さと解析の細かさ</span>
+              <span id="dotDemSize" class="info-dot link" title="DEMの広さと解析の細かさ（0.5mメッシュの場合）：約400haまでは全体を1m格子で解析します。それより広いDEMでも、対象エリアを指定すれば、その中と周辺約300mを1m格子で解析します（指定しないと全体が1.5〜3m）。約1,600ha（4km四方）を超えるDEMは1mに間引いて読み込みます。範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨。&#10;目安ライン・支線（自動）・3D表示：対象エリアを指定しないと DEM全域が対象で、使えるのはデータのある部分が約60haまでのDEMです。それより広いDEMでは対象エリアを指定してください。&#10;（クリックで、使える機能の表を開きます）">ⓘ 広さと解析の細かさ</span>
             </div>
           </div>
         </details>
@@ -380,34 +380,32 @@
         <!-- 3D表示（Ver.1.30〜）：地図の上にかぶせる別の画面。右の「表示・凡例」・左のパネルは使えるまま（切り替え・路線の変更は3Dにも写る） -->
         <div id="view3d" class="view3d" hidden>
           <div id="v3dHost" class="v3d-host"></div>
-          <div class="v3d-top">
+          <!-- 左上：操作の帯（1枚。Ver.1.34）。走行視点では、その下の段に走行の操作と今いる地点の値。操作の説明・範囲は「ⓘ 操作」に -->
+          <div class="v3d-panel">
             <div class="v3d-bar">
               <button id="v3dBack" class="btn btn-small">← 2D に戻る</button>
               <div id="v3dExag" class="v3d-seg" role="group" aria-label="高さの強調">
-                <span class="v3d-lbl">高さの強調</span><button data-k="1">1.0倍</button><button data-k="1.5">1.5倍</button><button data-k="2">2.0倍</button>
+                <span class="v3d-lbl">高さ<span class="v3d-wide">の強調</span></span><button data-k="1">1.0倍</button><button data-k="1.5">1.5倍</button><button data-k="2">2.0倍</button>
               </div>
-              <button id="v3dFit" class="btn btn-small" title="全体を見渡す視点に戻します">⤢ 全体</button>
               <button id="v3dDrive" class="btn btn-small" title="選択中の路線を、運転席の高さ（路面から約2m）から前を見て、起点から終点へ走ります（路線を選ぶと押せます）" disabled>🚙 走行視点</button>
-              <button id="v3dSave" class="btn btn-small btn-primary" title="今の3D画面を、注意書きを付けた PNG 画像で保存します">📷 画像を保存</button>
+              <button id="v3dFit" class="btn btn-small" title="全体を見渡す視点に戻します（走行視点の間は隠れます）">⤢ 全体</button>
+              <button id="v3dSave" class="btn btn-small btn-primary" title="今の3D画面を、凡例と注意書きを付けた PNG 画像で保存します">📷 <span class="v3d-wide">画像を</span>保存</button>
+              <span id="v3dHelp" class="info-dot v3d-help">ⓘ 操作</span>
             </div>
             <!-- 走行視点（Ver.1.33）：走行の操作と、今いる地点の値 -->
-            <div id="v3dDriveBar" class="v3d-bar v3d-drive" hidden>
+            <div id="v3dDriveBar" class="v3d-drive" hidden>
               <button id="v3dPlay" class="btn btn-small btn-primary">▶ 走行</button>
               <button id="v3dRestart" class="btn btn-small" title="起点に戻ります">⏮ 最初から</button>
-              <div id="v3dSpeed" class="v3d-seg" role="group" aria-label="走行の速さ">
+              <div id="v3dSpeed" class="v3d-seg" role="group" aria-label="走行の速さ" title="1倍は時速 10 km（作業道を走る林業機械・トラックの速さの目安）">
                 <span class="v3d-lbl">速さ</span><button data-k="1">1倍</button><button data-k="2">2倍</button><button data-k="4">4倍</button>
               </div>
-              <span class="info-dot inl" title="1倍は時速 10 km（作業道を走る林業機械・トラックの速さの目安）です。目の高さは路面から約 2 m（運転席の目の高さ）。カーブでは少し先の道の向きを見て、切り返し（スイッチバック）では向きをゆっくり変えます。">ⓘ</span>
               <input id="v3dPos" type="range" min="0" max="100" step="any" value="0" aria-label="走行の位置（起点からの距離）">
               <span id="v3dPosText" class="v3d-pos"></span>
-              <div id="v3dReadout" class="v3d-readout"></div>
             </div>
-            <div class="v3d-info"><span id="v3dInfo"></span>
-              <div id="v3dHint">クリック：点の配置・路線の選択（何もない所：選択を解除）　点をドラッグ：移動　点を右クリック：削除<br>左ドラッグ：回転・傾き　右ドラッグ：移動　ホイール：拡大・縮小</div>
-              <div id="v3dDriveHint" hidden>左ドラッグ：見回す（ダブルクリックで前を向く）　縦断面図をクリック・ドラッグ：その地点へ<br>スペースキー：走行／一時停止　Esc：鳥瞰に戻る</div>
-            </div>
-            <div id="v3dLegend" class="v3d-legend" hidden></div>
+            <div id="v3dReadout" class="v3d-readout" hidden></div>
           </div>
+          <!-- 左下：凡例（路線があるとき。切土・盛土ののり面）と北の方位記号。右下：出典。どれも箱なし・白い縁取りの文字（2D の縮尺・出典と同じ） -->
+          <div id="v3dLegend" class="v3d-legend" hidden></div>
           <svg id="v3dNorth" class="v3d-north" viewBox="-34 -34 68 68" aria-label="北の方位"><circle r="22" class="nb"/><g id="v3dNorthRot"><text y="-25" class="nt">N</text><path d="M0 -17 L6.6 1 L-6.6 1 Z" class="nn"/><path d="M0 14 L6.6 1 L-6.6 1 Z" class="ns"/></g></svg>
           <div id="v3dCredit" class="v3d-credit" hidden></div>
         </div>
@@ -433,19 +431,19 @@
               <div class="ds-h">0.5mメッシュのDEMを開いたときの解析の細かさと、使える機能</div>
               <table class="size-table">
                 <thead>
-                  <tr><th rowspan="2">DEMの広さ</th><th rowspan="2">開くデータ</th><th colspan="5" class="st-grp">対象エリアを指定したとき</th><th colspan="5" class="st-grp">対象エリアを指定しないとき</th></tr>
-                  <tr><th>解析の細かさ</th><th class="st-k k-main">幹線</th><th class="st-k k-branch">支線</th><th class="st-k k-guide">目安<br>ライン</th><th class="st-k k-auto">支線<br>（自動）</th><th>解析の細かさ</th><th class="st-k k-main">幹線</th><th class="st-k k-branch">支線</th><th class="st-k k-guide">目安<br>ライン</th><th class="st-k k-auto">支線<br>（自動）</th></tr>
+                  <tr><th rowspan="2">DEMの広さ</th><th rowspan="2">開くデータ</th><th colspan="6" class="st-grp">対象エリアを指定したとき</th><th colspan="6" class="st-grp">対象エリアを指定しないとき</th></tr>
+                  <tr><th>解析の細かさ</th><th class="st-k k-main">幹線</th><th class="st-k k-branch">支線</th><th class="st-k k-guide">目安<br>ライン</th><th class="st-k k-auto">支線<br>(自動)</th><th class="st-k k-3d">3D</th><th>解析の細かさ</th><th class="st-k k-main">幹線</th><th class="st-k k-branch">支線</th><th class="st-k k-guide">目安<br>ライン</th><th class="st-k k-auto">支線<br>(自動)</th><th class="st-k k-3d">3D</th></tr>
                 </thead>
                 <tbody>
-                  <tr><th>約60haまで</th><td>0.5m のまま</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td></tr>
-                  <tr><th>約60〜400ha</th><td>0.5m のまま</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
-                  <tr><th>約400〜900ha</th><td>0.5m のまま</td><td>対象エリア＋周辺300m<br>が <b>1m</b>（ほかは 1.5m）</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が 1.5m</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
-                  <tr><th>約900〜1,600ha</th><td>0.5m のまま</td><td>対象エリア＋周辺300m<br>が <b>1m</b>（ほかは 2m）</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が 2m</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
-                  <tr><th>約1,600〜3,600ha</th><td>1m に間引く</td><td>対象エリア＋周辺300m<br>が <b>1m</b>（ほかは 3m）</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が 3m</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
+                  <tr><th>約60haまで</th><td>0.5m のまま</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td></tr>
+                  <tr><th>約60〜400ha</th><td>0.5m のまま</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が <b>1m</b></td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
+                  <tr><th>約400〜900ha</th><td>0.5m のまま</td><td>対象エリア＋周辺300m<br>が <b>1m</b>（ほかは 1.5m）</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が 1.5m</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
+                  <tr><th>約900〜1,600ha</th><td>0.5m のまま</td><td>対象エリア＋周辺300m<br>が <b>1m</b>（ほかは 2m）</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が 2m</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
+                  <tr><th>約1,600〜3,600ha</th><td>1m に間引く</td><td>対象エリア＋周辺300m<br>が <b>1m</b>（ほかは 3m）</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ok">○</td><td>全体が 3m</td><td class="st-ok">○</td><td class="st-ok">○</td><td class="st-ng">×</td><td class="st-ng">×</td><td class="st-ng">×</td></tr>
                 </tbody>
               </table>
               <ul class="size-notes">
-                <li>○＝使える、×＝使えない。指定しないときは DEM全域が対象です。全域に目安ラインを引けるのは約60haまでのDEMで<span class="info-dot inl" title="データのある部分の面積で決まります。60haを超えるDEMを全域のまま扱うと、支線（自動）の作成に5分を超えることがあるためです。広いDEMでは、「1 地形・エリア」で対象エリアを指定してください（指定した対象エリアの広さには上限はありません）。&#10;目安ラインは道から測るので、どの広さでも、先に幹線を引くか既設路網を読み込んでから引きます。">ⓘ</span>、支線（自動）は目安ラインから作るので同じ条件です。</li>
+                <li>○＝使える、×＝使えない。指定しないときは DEM全域が対象です。全域に目安ラインを引けるのは約60haまでのDEMで<span class="info-dot inl" title="データのある部分の面積で決まります。60haを超えるDEMを全域のまま扱うと、支線（自動）の作成に5分を超えることがあるためです。広いDEMでは、「1 地形・エリア」で対象エリアを指定してください（指定した対象エリアの広さには上限はありません）。&#10;目安ラインは道から測るので、どの広さでも、先に幹線を引くか既設路網を読み込んでから引きます。&#10;3D表示は、対象エリアを指定すると「対象エリア＋周辺100m」を立体にします（広い範囲では地形の格子を粗くして描きます）。">ⓘ</span>、支線（自動）（目安ラインから作る）と 3D表示も同じ条件です。</li>
                 <li>0.5mメッシュは、2×2 を平均した <b>1m 格子</b>で解析します<span class="info-dot inl" title="切り株・倒木や計測の細かな凸凹に判定が振り回されないよう、高さのむらを均して、道の幅（2.5〜3m）に見合った地形の形をとらえるためです。傾斜・水の流れ・路線の線形をこの格子で計算します（1mメッシュのDEMはそのまま使います）。">ⓘ</span>。対象エリアがまわりを含めて約400haを超えると 1m にできず、「対象エリア」欄に「絞ってください」と出ます。</li>
                 <li>範囲が小さいほど速く快適です。メモリ8GB以上のパソコンを推奨します。</li>
               </ul>
@@ -588,13 +586,13 @@
       <h3>地図の操作</h3>
       <ul class="help-list">
         <li>「表示・凡例」の一番上の「<b>◐ 路網だけ表示</b>」を押すと、背景地図（地理院地図。選んでいなければ淡色地図）の上に路線（幹線・支線・支線（自動））だけを重ねて表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ライン・排水施設の印を一時的に隠します（データは消えません。背景地図にはインターネット接続と座標系の指定が必要です）。もう一度押す（「↩ 元の表示に戻す」）と、押す前の表示に戻ります。</li>
-        <li><b>3D表示</b>：地図の左上の「<b>3D</b>」を押すと、地形を立体で見られます（対象エリア＋周辺100m。対象エリアがなければDEM全域〔60haまで〕）。左ドラッグで回転・傾き、右ドラッグで移動、ホイールで拡大・縮小。<b>3Dのままでも、2Dと同じように地形をクリックして起点・経由点・終点を置けます</b>（その場で短くクリック＝点の配置・路線の選択。何もない所のクリックで選択を解除。点はドラッグで移動、右クリックで削除。幹線などの近くでは「幹線から分岐」と出て線の上に吸い付きます）。「高さの強調」（初めは1.0倍＝実際の起伏。1.5倍／2.0倍で強調）。地形の模様は、右の「表示・凡例」で選んだ表示（陰影・傾斜区分・等高線・背景地図など）がそのまま貼られます。<b>路線</b>は幅員どおりの帯で、縦断面図の路面の高さに置き、まわりに<b>切土のり面（淡い茶）・盛土のり面（濃い茶）</b>を描きます（切土6分・盛土1割の想定）。色は2Dと同じ（幹線＝黒・支線＝青・支線（自動）＝紫。「縦断勾配で色分け」のときは勾配の色。選んだ路線は白い縁取りとぼかしで強調）。スイッチバックの踊り場と「SB」、排水施設（横断溝＝青い横線・洗い越し＝青いひし形）も表示します。左上の凡例は3Dならではの「切土のり面・盛土のり面」だけです（路線の色などは右の「表示・凡例」と同じ）。3Dを開いたまま路線を作る・選ぶ・表示を切り替えると、3Dにもすぐ反映されます。<b>走行視点</b>：路線を選んで「<b>🚙 走行視点</b>」を押すと、運転席の高さ（路面から約2m）から前を見て、起点から終点へ走れます（カメラが運転席へ飛んで切り替わります）。「▶ 走行／⏸ 一時停止」（スペースキーでも可）、「⏮ 最初から」、速さ（1倍＝時速10km・2倍・4倍）、つまみで好きな地点へ。上の欄に、今いる地点の縦断勾配（2Dと同じ色）・地盤傾斜・想定切土高と、沢筋の横断・スイッチバックが出ます。画面下の縦断面図にも<b>現在位置の橙の線</b>が出て、縦断面図をクリック・ドラッグするとその地点へ移ります。左ドラッグで見回し（ダブルクリックで前を向く）。「↩ 鳥瞰に戻る」（または Esc）で元の見渡す視点に戻ります（選んでいる路線を変える・隠すと自動で戻ります）。「<b>📷 画像を保存</b>」で、凡例・注意書き付きの PNG 画像に保存できます。「← 2D に戻る」（または Esc。点の配置待ち・走行視点のときは、1回目の Esc でそれを取り消します）で地図に戻ります。エリア（回避・対象）は2Dの地図で描きます（描き始めると3Dは閉じます）。※パソコンの画像処理の機能（WebGL2）を使います。</li>
+        <li><b>3D表示</b>：地図の左上の「<b>3D</b>」を押すと、地形を立体で見られます（対象エリア＋周辺100m。対象エリアがなければDEM全域〔60haまで〕）。左上の帯に、操作のボタンがまとまっています（操作のしかたと3Dにした範囲は、帯の右端の「<b>ⓘ 操作</b>」にマウスを重ねると出ます）。左ドラッグで回転・傾き、右ドラッグで移動、ホイールで拡大・縮小。<b>3Dのままでも、2Dと同じように地形をクリックして起点・経由点・終点を置けます</b>（その場で短くクリック＝点の配置・路線の選択。何もない所のクリックで選択を解除。点はドラッグで移動、右クリックで削除。幹線などの近くでは「幹線から分岐」と出て線の上に吸い付きます）。「高さの強調」（初めは1.0倍＝実際の起伏。1.5倍／2.0倍で強調）。地形の模様は、右の「表示・凡例」で選んだ表示（陰影・傾斜区分・等高線・背景地図など）がそのまま貼られます。<b>路線</b>は幅員どおりの帯で、縦断面図の路面の高さに置き、まわりに<b>切土のり面（淡い茶）・盛土のり面（濃い茶）</b>を描きます（切土6分・盛土1割の想定）。色は2Dと同じ（幹線＝黒・支線＝青・支線（自動）＝紫。「縦断勾配で色分け」のときは勾配の色。選んだ路線は白い縁取りとぼかしで強調）。スイッチバックの踊り場と「SB」、排水施設（横断溝＝青い横線・洗い越し＝青いひし形）も表示します。左下（方位記号の上）の凡例は3Dならではの「切土のり面・盛土のり面」だけです（路線の色などは右の「表示・凡例」と同じ）。のり面は、上端が元の地盤にすり付く所まで描いています。背景の地形（1m 格子。広い範囲ではもっと粗い）とのり面（横断方向に 20cm 刻み）の計算の細かさの違いで、境にわずかなすき間や段差が見えることがあります（凡例の ⓘ に説明があります）。3Dを開いたまま路線を作る・選ぶ・表示を切り替えると、3Dにもすぐ反映されます。<b>走行視点</b>：路線を選んで「<b>🚙 走行視点</b>」を押すと、運転席の高さ（路面から約2m）から前を見て、起点から終点へ走れます（カメラが運転席へ飛んで切り替わります）。「▶ 走行／⏸ 一時停止」（スペースキーでも可）、「⏮ 最初から」、速さ（1倍＝時速10km・2倍・4倍）、つまみで好きな地点へ（操作のボタンは帯の2段目に出て、走行中は「⤢ 全体」が隠れます）。帯の3段目に、今いる地点の縦断勾配（2Dと同じ色）・地盤傾斜・想定切土高と、沢筋の横断・スイッチバックが出ます。画面下の縦断面図にも<b>現在位置の橙の線</b>が出て、縦断面図をクリック・ドラッグするとその地点へ移ります。左ドラッグで見回し（ダブルクリックで前を向く）。「↩ 鳥瞰に戻る」（または Esc）で元の見渡す視点に戻ります（選んでいる路線を変える・隠すと自動で戻ります）。「<b>📷 画像を保存</b>」で、凡例・注意書き付きの PNG 画像に保存できます。「← 2D に戻る」（または Esc。点の配置待ち・走行視点のときは、1回目の Esc でそれを取り消します）で地図に戻ります。エリア（回避・対象）は2Dの地図で描きます（描き始めると3Dは閉じます）。※パソコンの画像処理の機能（WebGL2）を使います。</li>
         <li>ドラッグで移動、マウスホイールで拡大・縮小。「⤢」でデータ全体を表示。右上の「表示・凡例」で表示の切り替えと濃さを調整できます（見出しのクリックで折りたたみ）。</li>
         <li>点はドラッグで移動、右クリックで削除。ほかの路線の線や点にマウスを重ねると指差しのカーソルになって線が光り、クリックで選択できます。</li>
         <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>
         <li>エリアの上で右クリックすると、そのエリアを削除できます。</li>
         <li>画面右上の「<b>↶ 元に戻す</b>」（Ctrl+Z / ⌘Z）で、点の配置・路線の削除・目安ライン・エリアなどの操作を1手ずつ（最大30手）取り消せます。</li>
-        <li><b>DEMの広さと解析の細かさ・使える機能</b>（0.5mメッシュのDEMの場合）：対象エリアを指定すれば、どの広さでも路線を計画する所は 1m 格子で解析し、すべての機能が使えます。指定しないときは DEM全域が対象で、目安ライン・支線（自動）はデータのある部分が約60haまでのDEMで使えます。300MB を超えるファイルは、読み込む前に確認が出ます。
+        <li><b>DEMの広さと解析の細かさ・使える機能</b>（0.5mメッシュのDEMの場合）：対象エリアを指定すれば、どの広さでも路線を計画する所は 1m 格子で解析し、すべての機能が使えます。指定しないときは DEM全域が対象で、目安ライン・支線（自動）・3D表示はデータのある部分が約60haまでのDEMで使えます。300MB を超えるファイルは、読み込む前に確認が出ます。
           <div id="helpSize" class="dem-size help-size"></div></li>
         <li><b>作業の保存と続き</b>：画面右上の「<b>保存</b>」（Ctrl+S / ⌘S）で、作業中のデータ一式（座標系・対象エリア・回避エリア・既設路網・幹線・支線・支線（自動）・目安ライン・探索条件）をプロジェクトファイル（.json）に保存します。「<b>開く</b>」でそのファイルを選ぶと続きから編集できます（地図にドラッグしても開けます）。DEM は容量が大きいためファイルに含まれません。開くときに同じDEMを選ぶよう案内が出ます（サンプルは自動で読み込みます）。保存していない変更があると「保存」に黄色の印が付きます。「<b>新規</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
       </ul>

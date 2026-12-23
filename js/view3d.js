@@ -9,6 +9,7 @@
  *  点のドラッグ＝点の移動、点の右クリック＝削除。地形上の位置は、カーソルの光線と地形の交点（pick）を平面直角座標に戻して app に渡す。
  *  Ver.1.33 から走行視点（段階③）：選んだ路線を、路面から EYE m の運転席の高さで進む向きを見ながら走る（setDrive・setDrivePos）。
  *  鳥瞰と走行視点の切り替えは、カメラを FLY_MS かけて飛ばす。走行中は左ドラッグで見回す。
+ *  Ver.1.34：切土ののり面の上端の外にできていた溝をなくした（carve は裾の近くだけ下げ、低い切土の上端の外は slopeGeometry の縁 rim でかぶせる）。
  */
 import * as THREE from '../lib/three.min.js';
 
@@ -88,6 +89,8 @@ export function create(host, opts = {}) {
   const ribbonMat = flatMat(1), stripeMat = flatMat(2);
   // のり面は陰影を付けて立体に見せる。帯より奥（補正を弱く）に描く
   const slopeMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  // のり面の上端の外の縁（slopeGeometry の rim）：地形と同じ模様で、のり面と同じ補正で描く（削った地形の上にかぶせる）
+  const rimMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
   /*
    * 選択中の路線の光彩（Ver.1.32。2D の選択の強調と同じ考え）：帯のまわりに、画面上で一定の幅の白い縁取り（GLOW_WHITE px）と
    * 種類の色のぼかし（GLOW_PX px）。帯の幅は画面上の大きさに直して足すので、近づいても帯に隠れない。
@@ -121,7 +124,7 @@ export function create(host, opts = {}) {
     depthWrite: false, blending: THREE.CustomBlending, side: THREE.DoubleSide,
   });
   const markTex = { sb: markTexture('sb'), ford: markTexture('ford') };
-  let terrain = null, skirt = null, ribbon = null, slopes = null, stripes = null, glow = null;
+  let terrain = null, skirt = null, ribbon = null, slopes = null, rim = null, stripes = null, glow = null;
   let M = null, ground = null;   // M：地形の格子 {nx, ny, step, x0, y0, W, D, base}、ground：元の地盤の高さ（データなしは NaN）
   let carvedKey = '';           // 地形を削った路線の形の印（色・選択だけが変わったときは削り直さない）
   let width = 1, depth = 1, relief = 1, exag = 1;   // 範囲の東西・南北の長さ、高低差（m）、高さの強調
@@ -243,8 +246,8 @@ export function create(host, opts = {}) {
     const t = new THREE.CanvasTexture(canvas);
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    material.map = t;
-    material.needsUpdate = true;
+    material.map = rimMat.map = t;
+    material.needsUpdate = rimMat.needsUpdate = true;
     render();
   }
 
@@ -262,10 +265,12 @@ export function create(host, opts = {}) {
     const key = spec.lines.map((l) => { const a = l.pts[0], b = l.pts[l.pts.length - 1]; return [l.width, l.pts.length, a[0], a[1], a[2], b[0], b[1], b[2]].join(','); }).join(';');
     if (key !== carvedKey) { carve(spec.lines); carvedKey = key; pins.children.forEach(placePin); }
     if (spec.lines.length) {
+      const sg = slopeGeometry(spec.lines);
       ribbon = new THREE.Mesh(ribbonGeometry(spec.lines), ribbonMat);
-      slopes = new THREE.Mesh(slopeGeometry(spec.lines), slopeMat);
+      slopes = new THREE.Mesh(sg.slope, slopeMat);
+      rim = new THREE.Mesh(sg.rim, rimMat);
       ribbon.renderOrder = 2;
-      group.add(ribbon, slopes);
+      group.add(ribbon, slopes, rim);
     }
     if (spec.glow) {
       glowMat.uniforms.rib.value = spec.glow.width / 2 + EDGE;
@@ -343,8 +348,8 @@ export function create(host, opts = {}) {
     if (show || ring.visible) { ring.visible = show; render(); }
   }
   function clearRoads() {
-    for (const o of [ribbon, slopes, stripes, glow]) if (o) { group.remove(o); o.geometry.dispose(); }
-    ribbon = slopes = stripes = glow = null;
+    for (const o of [ribbon, slopes, rim, stripes, glow]) if (o) { group.remove(o); o.geometry.dispose(); }
+    ribbon = slopes = rim = stripes = glow = null;
     for (const s of marks.children.slice()) { marks.remove(s); s.material.dispose(); }
   }
   /** 記号・ピン・輪の位置（高さの強調に合わせる）と大きさ（画面上で一定の画素数。絵の userData の w・h） */
@@ -374,8 +379,12 @@ export function create(host, opts = {}) {
   const heightAt = (X, Z) => bilerp(X, Z, terrain.geometry.attributes.position.array, 3, 1);
   /**
    * 路線の通る所の地形を削る（切土の所だけ下げる）。のり面そのものは slopeGeometry で細かく描くので（地形の格子は 1m 以上で、
-   * 高さ 1m 前後ののり面は格子では表せない）、地形はそれより下に置いて、帯とのり面を隠さないようにする：
-   * 路面（幅員＋縁取り）と格子1つ分の外までは路面高以下、その外は格子1つ分外へずらした 1:0.6 の面以下。
+   * 高さ 1m 前後ののり面は格子では表せない）、地形はそれより下に置いて、帯とのり面を隠さないようにする。
+   * のり面の裾（路面の端）から e m の頂点の高さの上限：
+   *  e が格子1つ分まで＝路面高、格子 1.5 個分まで＝格子1つ分外へずらした 1:0.6 の面（裾をまたぐ三角形が路面の端より上に出ないように）、
+   *  その先＝1:0.6 の面（わずかに下げる）。裾をまたぐ三角形は格子 √2 個分より短いので、その先の頂点はのり面どおりの高さでよい
+   *  （Ver.1.33 までは、その先もずらした面で下げていたため、のり面の上端の外に格子1つ分ほどの溝ができていた。Ver.1.34）。
+   * 裾の近くで下げた頂点がのり面の上端より外に出る所（低い切土）は、slopeGeometry の縁（rim）でかぶせる。
    * 盛土の所は元の地形のまま（盛土ののり面がその上に載る）。頂点ごとに最も近い路線を使う。
    */
   function carve(lines) {
@@ -383,9 +392,9 @@ export function create(host, opts = {}) {
     const geo = terrain.geometry, pa = geo.attributes.position.array;
     for (let p = 0; p < N; p++) pa[p * 3 + 1] = ground[p] === ground[p] ? ground[p] : 0;
     if (lines.length) {
-      const best = new Float32Array(N).fill(Infinity), zr = new Float32Array(N), flat = new Float32Array(N);
+      const best = new Float32Array(N).fill(Infinity), zr = new Float32Array(N), foot = new Float32Array(N);
       for (const l of lines) {
-        const f = l.width / 2 + EDGE + step, R = f + REACH;
+        const t0 = l.width / 2 + EDGE, R = t0 + step + REACH;
         const q = l.pts.map(([x, y, z]) => toLocal(x, y, z));
         for (let k = 0; k < q.length - 1; k++) {
           const [ax, ay, az] = q[k], [bx, by, bz] = q[k + 1], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
@@ -397,15 +406,17 @@ export function create(host, opts = {}) {
               const X = i * step - W / 2, p = j * nx + i;
               const t = L2 ? Math.min(1, Math.max(0, ((X - ax) * dx + (Z - az) * dz) / L2)) : 0;
               const d = Math.hypot(ax + dx * t - X, az + dz * t - Z);
-              if (d < R && d < best[p]) { best[p] = d; zr[p] = ay + (by - ay) * t; flat[p] = f; }
+              if (d < R && d < best[p]) { best[p] = d; zr[p] = ay + (by - ay) * t; foot[p] = t0; }
             }
           }
         }
       }
+      const near = 1.5 * step, lip = 0.05 * step;
       for (let p = 0; p < N; p++) {
         const g = ground[p];
         if (best[p] === Infinity || g !== g) continue;
-        pa[p * 3 + 1] = Math.min(g, zr[p] + Math.max(0, best[p] - flat[p]) / CUT_SLOPE);
+        const e = best[p] - foot[p];
+        pa[p * 3 + 1] = Math.min(g, zr[p] + (e < near ? Math.max(0, e - step) : e - lip) / CUT_SLOPE);
       }
     }
     geo.attributes.position.needsUpdate = true;
@@ -448,13 +459,18 @@ export function create(host, opts = {}) {
    * のり面：帯の外側（縁取りの外）から、切土 1:0.6・盛土 1:1.0（2m 超 1:1.2）で元の地盤に届く所までの面。
    * 点ごとに左右の横断を 0.2m 刻みで調べ（地形の格子より細かい）、のり面の幅を路線に沿った前後 3点の中央値にする（地形の細かな凸凹でぎざぎざにしない）。
    * 急斜面で REACH 以内に地盤へ届かない盛土は、のり面をそこで止める（構造物が要る所）。
-   * 切土＝淡い茶、盛土＝濃い茶。のり面のない所は幅 0
+   * 切土＝淡い茶、盛土＝濃い茶。のり面のない所は幅 0。
+   * rim：切土ののり面の上端から、裾から格子 3つ分の所までの縁。元の地盤（届かない所は 1:0.6 の面）に沿わせ、地形と同じ模様で描く。
+   *  carve が裾の近くで下げた地形（低い切土では上端より外に出る）を覆い、のり面の上端が地形にすり付いて見えるようにする（Ver.1.34）。
+   * ほかの路線の帯にかかる所（分岐点・踊り場の付け根）は、のり面も縁も描かない（相手の道を覆わないように。onRoad）
    */
   function slopeGeometry(lines) {
     const pos = [], col = [], cut = new THREE.Color(SLOPE_TINT.cut), fill = new THREE.Color(SLOPE_TINT.fill);
-    for (const l of lines) {
-      const q = l.pts.map(([x, y, z]) => toLocal(x, y, z)), n = q.length;
-      if (n < 2) continue;
+    const rp = [], ruv = [], ridx = [], E = 3 * M.step, J = Math.max(2, Math.ceil(E / 0.5));
+    const qs = lines.map((l) => l.pts.map(([x, y, z]) => toLocal(x, y, z))), onRoad = roadMask(qs, lines);
+    lines.forEach((l, li) => {
+      const q = qs[li], n = q.length;
+      if (n < 2) return;
       const t0 = l.width / 2 + EDGE;
       const nrm = normals(q);
       for (const side of [1, -1]) {
@@ -470,28 +486,79 @@ export function create(host, opts = {}) {
           }
           return sign * e;
         });
-        const P = (k, e) => {   // 路面の端から e m の、のり面上の点
-          const X = q[k][0] + nrm[k][0] * side * (t0 + e), Z = q[k][2] + nrm[k][1] * side * (t0 + e), g = groundAt(X, Z), r = q[k][1];
+        const at = (k, e) => [q[k][0] + nrm[k][0] * side * (t0 + e), q[k][2] + nrm[k][1] * side * (t0 + e)];   // 路面の端から e m の所 [X, Z]
+        const P = (k, e) => {   // のり面上の点
+          const [X, Z] = at(k, e), g = groundAt(X, Z), r = q[k][1];
           return [X, g === g ? slopeZ(r, g, e) : r, Z];
         };
         const rows = w.map((_, k) => {
           const e = w.slice(Math.max(0, k - 3), k + 4).sort((a, b) => a - b);
-          const m = e[e.length >> 1];
-          return [P(k, 0), P(k, Math.abs(m)), m >= 0 ? cut : fill, Math.abs(m) > 0.05];
+          const m = e[e.length >> 1], top = Math.abs(m), lo = P(k, 0), hi = P(k, top);   // lo＝裾（路面の端）、hi＝上端（盛土は下端）
+          return { lo, hi, top, c: m >= 0 ? cut : fill, on: top > 0.05 && !onRoad(lo[0], lo[2], li) && !onRoad(hi[0], hi[2], li),
+            rim: m > 0.05 && top < E && !onRoad(hi[0], hi[2], li) && !onRoad(...at(k, E), li) };
         });
         for (let k = 0; k < n - 1; k++) {
-          const A = rows[k], B = rows[k + 1];
-          if (!A[3] && !B[3]) continue;
-          pos.push(...A[0], ...A[1], ...B[0], ...B[0], ...A[1], ...B[1]);
-          for (const c of [A[2], A[2], B[2], B[2], A[2], B[2]]) col.push(c.r, c.g, c.b);
+          const a = rows[k], b = rows[k + 1];
+          if (!a.on && !b.on) continue;
+          pos.push(...a.lo, ...a.hi, ...b.lo, ...b.lo, ...a.hi, ...b.hi);
+          for (const c of [a.c, a.c, b.c, b.c, a.c, b.c]) col.push(c.r, c.g, c.b);
+        }
+        // 縁：点ごとに上端から E まで J 等分した点を並べ、隣の点と縁があれば面を張る
+        if (!rows.some((r) => r.rim)) continue;
+        const base = rp.length / 3;
+        rows.forEach((row, k) => {
+          const r = q[k][1];
+          for (let j = 0; j <= J; j++) {
+            const e = row.top + (Math.max(row.top, E) - row.top) * j / J, [X, Z] = at(k, e), g = groundAt(X, Z), y = r + e / CUT_SLOPE;
+            rp.push(X, g === g ? Math.min(g, y) : y, Z);
+            ruv.push((X + M.W / 2) / M.W, 1 - (Z + M.D / 2) / M.D);
+          }
+        });
+        for (let k = 0; k < n - 1; k++) {
+          if (!rows[k].rim || !rows[k + 1].rim) continue;
+          for (let j = 0, a = base + k * (J + 1); j < J; j++, a++) ridx.push(a, a + 1, a + J + 1, a + J + 1, a + 1, a + J + 2);
         }
       }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
-    geo.computeVertexNormals();
-    return geo;
+    });
+    const slope = new THREE.BufferGeometry();
+    slope.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    slope.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+    slope.computeVertexNormals();
+    const rim = new THREE.BufferGeometry();
+    rim.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rp), 3));
+    rim.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ruv), 2));
+    rim.setIndex(ridx);
+    rim.computeVertexNormals();
+    return { slope, rim };
+  }
+  /**
+   * ほかの路線の帯（幅員＋縁取り）の上にある点か（3D の座標 X, Z。li＝自分の路線の番号）。10m 升目の索引で、近くの区間だけ調べる
+   */
+  function roadMask(qs, lines) {
+    const C = 10, cells = new Map(), cell = (X, Z) => Math.floor(X / C) * 65536 + Math.floor(Z / C);
+    qs.forEach((q, li) => {
+      const hw = lines[li].width / 2 + EDGE;
+      for (let k = 0; k < q.length - 1; k++) {
+        const a = q[k], b = q[k + 1];
+        for (let X = Math.floor((Math.min(a[0], b[0]) - hw) / C) * C; X <= Math.max(a[0], b[0]) + hw; X += C) {
+          for (let Z = Math.floor((Math.min(a[2], b[2]) - hw) / C) * C; Z <= Math.max(a[2], b[2]) + hw; Z += C) {
+            const c = cell(X, Z);
+            if (!cells.has(c)) cells.set(c, []);
+            cells.get(c).push(li, k);
+          }
+        }
+      }
+    });
+    return (X, Z, li) => {
+      const list = cells.get(cell(X, Z)) || [];
+      for (let t = 0; t < list.length; t += 2) {
+        if (list[t] === li) continue;
+        const q = qs[list[t]], a = q[list[t + 1]], b = q[list[t + 1] + 1], dx = b[0] - a[0], dz = b[2] - a[2], L2 = dx * dx + dz * dz;
+        const u = L2 ? Math.min(1, Math.max(0, ((X - a[0]) * dx + (Z - a[2]) * dz) / L2)) : 0;
+        if (Math.hypot(a[0] + dx * u - X, a[2] + dz * u - Z) < lines[list[t]].width / 2 + EDGE) return true;
+      }
+      return false;
+    };
   }
   /** 光彩の形：点ごとに中心と左右（side −1・0・+1）の3つの頂点。左右へは画面の上で広げる（glowMat）ので、前後の点も持たせる */
   function glowGeometry(lines) {
@@ -879,7 +946,7 @@ export function create(host, opts = {}) {
     controls.dispose();
     clearTerrain();
     if (material.map) material.map.dispose();
-    for (const m of [material, skirtMat, ribbonMat, slopeMat, stripeMat, glowMat, ring.material]) m.dispose();
+    for (const m of [material, skirtMat, ribbonMat, slopeMat, rimMat, stripeMat, glowMat, ring.material]) m.dispose();
     for (const s of pins.children) s.material.dispose();
     for (const t of [...Object.values(markTex), ...pinTex.values(), ring.material.map]) t.dispose();
     renderer.dispose();

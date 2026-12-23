@@ -2429,9 +2429,10 @@
   const DRAPE_FIT = 0.7;          // 3D で全体を見渡したときの地形の大きさ（3D 画面の長辺に対する割合のおよそ）
   const DRAIN_OVER = 0.8;         // 横断溝・踊り場の止め線を、路面の両側へはみ出させる長さ m
   const DRIVE_MPS = 10 / 3.6;     // 走行視点の 1倍の速さ m/秒（時速 10km：作業道を走る林業機械・トラックの速さの目安）
-  // ctl：3D の画面、mod：view3d.js、box：地形の範囲、k：高さの強調（初期 1.0倍）、timer・need：描き直しの予約、sig：描いた時の印、spec：描いた路線、
+  // ctl：3D の画面、mod：view3d.js、box：地形の範囲、info：範囲の説明（「ⓘ 操作」と保存する画像の題名）、step：地形の格子の間隔 m、
+  // k：高さの強調（初期 1.0倍）、timer・need：描き直しの予約、sig：描いた時の印、spec：描いた路線、
   // drive：走行視点の状態 {r（路線）, res（その探索結果）, len（延長）, d（起点からの距離）, i（縦断プロファイルの点の番号）, playing, raf, last}、speed：走行の速さの倍率
-  const V3D = { ctl: null, mod: null, box: null, k: 1, timer: 0, need: { tex: false, roads: false }, sig: null, spec: null, drive: null, speed: 1 };
+  const V3D = { ctl: null, mod: null, box: null, info: '', step: 1, k: 1, timer: 0, need: { tex: false, roads: false }, sig: null, spec: null, drive: null, speed: 1 };
   /** 3D にする範囲 {box:[x0, y0, x1, y1], label}。DEM の内側に収める。DEM全域が広すぎる（60ha 超）ときは null */
   function view3dRange() {
     const m = S.meta, e = m.analysisRes, T = areasOf('target');
@@ -2514,15 +2515,16 @@
     return { lines, stripes, marks, glow };
   }
   /**
-   * 3D の凡例（路線があるときだけ）：3D ならではの切土・盛土ののり面だけ（路線の種類・縦断勾配・SB・排水施設は右の「表示・凡例」と同じなので載せない。Ver.1.32）
+   * 3D の凡例（路線があるときだけ。左下の北の方位記号の上）：3D ならではの切土・盛土ののり面だけ（路線の種類・縦断勾配・SB・排水施設は右の「表示・凡例」と同じなので載せない。Ver.1.32）。
+   * ⓘ に、のり面の描き方と、地形の格子とのり面の計算の細かさの違い（境にすき間・段差が見えることがある）を書く（Ver.1.34）
    */
   function renderLegend3D(spec) {
     const el = $('v3dLegend'), T = V3D.mod.SLOPE_TINT;
     el.hidden = !spec.lines.length;
     if (el.hidden) return;
-    const item = (c, t) => `<span class="lg3"><i class="sw3" style="background:${c}"></i>${t}</span>`;
-    el.innerHTML = item(T.cut, '切土のり面') + item(T.fill, '盛土のり面') +
-      infoDot('路線は、幅員（探索条件の値）どおりの帯を、縦断面図の路面の高さに置いています。地形は路面の高さに削り・盛り、のり面は指針の勾配（切土 6分・盛土 1割。盛土高 2m を超える所は 1割2分）を想定して描いています。図上の目安です。');
+    const item = (c, t, tail = '') => `<span class="lg3"><i class="sw3" style="background:${c}"></i>${t}${tail}</span>`;
+    el.innerHTML = item(T.cut, '切土のり面', infoDot(`路線は、幅員（探索条件の値）どおりの帯を、縦断面図の路面の高さに置いています。のり面は指針の勾配（切土 6分・盛土 1割。盛土高 2m を超える所は 1割2分）を想定し、上端（盛土は下端）が元の地盤にすり付く所まで描いています。\n背景の地形は ${fmt(V3D.step, 1)} m 間隔の格子、のり面は横断方向に 20 cm 刻みで計算しているため、計算の細かさの違いで、のり面と地形の境にわずかなすき間や段差が見えることがあります。現地の地形にすり付く想定で計算しています。図上の目安です。`)) +
+      item(T.fill, '盛土のり面');
   }
   /** 画像の保存に書く凡例の1行（画面の凡例と同じく、のり面だけ） */
   const legendText3D = (spec) => (spec && spec.lines.length ? '凡例：淡い茶＝切土のり面・濃い茶＝盛土のり面（切土 6分・盛土 1割の想定）' : null);
@@ -2586,18 +2588,18 @@
     await runBusy('3D地形を準備中…', async (progress) => {
       const m = await call('mesh', { box: r.box, maxVerts: VIEW3D_MAX_VERTS }, progress);
       $('view3d').hidden = false;
+      V3D.step = m.step;
       try {
         V3D.ctl = V3D.mod.create($('v3dHost'), {
           onNorth: (a) => $('v3dNorthRot').setAttribute('transform', `rotate(${(a * 180 / Math.PI).toFixed(1)})`),
           onClick: click3D, onContext: context3D, onDrag: drag3D, onHover: hover3D,
         });
-        V3D.box = [m.x0, m.y0 - (m.ny - 1) * m.step, m.x0 + (m.nx - 1) * m.step, m.y0];   // 頂点の並ぶ範囲（模様もこの範囲で描く）
+        const [x0, y0, x1, y1] = V3D.box = [m.x0, m.y0 - (m.ny - 1) * m.step, m.x0 + (m.nx - 1) * m.step, m.y0];   // 頂点の並ぶ範囲（模様もこの範囲で描く）
+        V3D.info = `3D範囲：${r.label}（${fmtArea((x1 - x0) * (y1 - y0))}）・地形の間隔 ${fmt(m.step, 1)} m`;
         V3D.ctl.setTerrain(m, drapeImage(V3D.box), V3D.k);
         apply3D(false, true);
         renderDrive();
       } catch (e) { close3D(); throw e; }
-      const [x0, y0, x1, y1] = V3D.box;
-      $('v3dInfo').textContent = `3D範囲：${r.label}（${fmtArea((x1 - x0) * (y1 - y0))}）・地形の間隔 ${fmt(m.step, 1)} m`;
       render3DCredit();
     });
   }
@@ -2725,13 +2727,18 @@
     v.playing = false;   // 終点に着いたら止まる
     renderPlay();
   }
-  /** 走行視点の部品：走行中は下の段（操作と今いる地点の値）と説明を切り替え、「⤢ 全体」は押せなくする */
+  /** 走行視点の部品：走行中は帯の下の段（走行の操作・今いる地点の値）を出し、「⤢ 全体」は隠す。「ⓘ 操作」の説明も切り替える */
   function renderDrive() {
     const on = !!V3D.drive;
-    $('v3dDriveBar').hidden = !on;
-    $('v3dHint').hidden = on;
-    $('v3dDriveHint').hidden = !on;
-    $('v3dFit').disabled = on;
+    $('v3dDriveBar').hidden = $('v3dReadout').hidden = !on;
+    $('v3dFit').hidden = on;
+    $('v3dHelp').title = (on ? [
+      '走行視点：運転席の高さ（路面から約 2 m）から前を見て、起点から終点へ走ります。速さの 1倍は時速 10 km（作業道を走る林業機械・トラックの速さの目安）。カーブでは少し先の道の向きを見て、切り返し（スイッチバック）では向きをゆっくり変えます。',
+      '左ドラッグ：見回す（ダブルクリックで前を向く）', '縦断面図をクリック・ドラッグ：その地点へ', 'スペースキー：走行／一時停止　Esc：鳥瞰に戻る',
+    ] : [
+      V3D.info, 'クリック：点の配置・路線の選択（何もない所：選択を解除）', '点をドラッグ：移動　点を右クリック：削除',
+      '左ドラッグ：回転・傾き　右ドラッグ：移動　ホイール：拡大・縮小', 'Esc：2D に戻る（点の配置待ちのときは、それを取り消す）',
+    ]).join('\n');
     syncDriveBtn();
     if (on) renderPlay();
   }
@@ -2749,7 +2756,7 @@
     const credit = [...$('v3dCredit').children].map((el) => el.textContent.replace(/\s+/g, ' ').trim());
     const d = new Date().toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' }), v = V3D.drive;
     const where = v ? `・走行視点：${v.r.name} ${fmt(v.d)} m 地点` : '';
-    const lines = [`作業道NAVI 3D表示（${$('v3dInfo').textContent}・高さの強調 ${V3D.k.toFixed(1)}倍${where}）　${d}`, legendText3D(V3D.spec), `⚠ ${DISCLAIMER}`, ...credit];
+    const lines = [`作業道NAVI 3D表示（${V3D.info}・高さの強調 ${V3D.k.toFixed(1)}倍${where}）　${d}`, legendText3D(V3D.spec), `⚠ ${DISCLAIMER}`, ...credit];
     const blob = await V3D.ctl.snapshot(lines.filter(Boolean));
     download(blob, `${demStem()}_3D_${timeStamp()}.png`, 'image/png');
     toast('3D画面を画像（PNG）で保存しました。');
