@@ -34,7 +34,7 @@
           <span class="brand-sub">DEM線形検討支援ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.38</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.39</span>
       </div>
     </div>
     <div class="top-actions">
@@ -282,32 +282,41 @@
         <!-- 表示・凡例（地図右上に常時表示・折りたたみ可） -->
         <div class="layer-panel" id="layerPanel">
           <button class="lp-head" id="btnLayerToggle" aria-expanded="true"><span>🗺 表示・凡例</span><span class="lp-caret">▾</span></button>
-          <!-- 一括見え消し：背景（陰影・傾斜・等高線）と路線だけを残す。もう一度押すと元の表示に戻る（パネルをたたんでも出す） -->
+          <!-- 一括見え消し：背景地図と路線だけを残す。もう一度押すと元の表示に戻る（パネルをたたんでも出す） -->
           <div class="lp-focus"><button type="button" id="btnFocus" class="focus-btn" aria-pressed="false" disabled title="背景地図（地理院地図。選んでいなければ淡色地図）と路線（幹線・支線・支線（自動））だけを表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ライン・道から遠い場所・排水施設の印を一時的に隠します（データは消えません）。もう一度押すと元の表示に戻ります。"><span class="fi">◐</span><span class="ft">路網だけ表示</span></button></div>
+          <!-- 並び（Ver.1.39）：主役の路網を上に、背景になる地形・地図を下に。路網 → 既設路網 → 目安ライン → エリア → DEMデータ → 背景地図 -->
           <div class="lp-body">
             <div class="lp-group">
-              <div class="lp-title"><span>DEMデータ</span><input type="range" id="opDem" min="0" max="100" value="100" class="op" title="DEMから作った表示（陰影・傾斜・等高線・沢筋）全体の濃さ。路網・エリア・路線の表示は変わりません"></div>
-              <div class="layer-row">
-                <label class="chk"><input type="checkbox" id="lyShade" checked> 陰影起伏図</label>
-                <input type="range" id="opShade" min="0" max="100" value="100" class="op" title="濃さ">
+              <div class="lp-title"><span>路網</span></div>
+              <div class="legend-kinds" title="チェックを外すと、その種類の路線を地図から一時的に隠します（データは消えません）">
+                <label class="chk"><input type="checkbox" id="lyMain" checked><i class="ln ln-main"></i>幹線</label>
+                <label class="chk"><input type="checkbox" id="lyBranch" checked><i class="ln ln-branch"></i>支線</label>
+                <label class="chk"><input type="checkbox" id="lyAuto" checked><i class="ln ln-auto"></i>支線（自動）</label>
               </div>
-              <div class="layer-row">
-                <label class="chk"><input type="checkbox" id="lySlope" checked> 傾斜区分図</label>
-                <input type="range" id="opSlope" min="0" max="100" value="55" class="op" title="濃さ">
+              <div class="legend-grade">
+                <label class="chk" title="すべての路線（選択中の路線も）を縦断勾配で色分けします。オフのときは種類の色（幹線＝黒・支線＝青・支線（自動）＝紫）で表示します"><input type="checkbox" id="lyGrade"> 縦断勾配で色分け</label>
+                <div class="lg-keys">
+                  <span><i class="ln ln-ok"></i>標準以内</span>
+                  <span><i class="ln ln-warn"></i>標準超〜上限</span>
+                  <span><i class="ln ln-ng"></i>上限超</span>
+                </div>
+                <p class="lg-help">色と <b class="ng">⚠</b> は図上の<b>目安・注意</b>です（通行不可の意味ではありません）。<span class="info-dot inl" title="緑＝指針の標準以内。橙＝指針が短い区間に限って認める範囲（初期値 10〜14°）。赤・⚠＝その上限も超える区間。現地で線形・路面の高さの調整を確認してください。「通行不可」「失敗」の意味ではありません。">ⓘ</span></p>
               </div>
-              <div id="slopeLegend" class="legend-grid"></div>
-              <div class="layer-row">
-                <label class="chk"><input type="checkbox" id="lyContour" checked> 等高線</label>
-                <select id="selContour" class="mini" title="等高線の間隔（太線は5本ごと）">
-                  <option value="1">1m間隔</option>
-                  <option value="2" selected>2m間隔</option>
-                  <option value="5">5m間隔</option>
-                  <option value="10">10m間隔</option>
+              <div class="lg-sb" title="スイッチバック（切り返し）の位置。踊り場（突っ込み）は、行き止まりの止め線を付けた短い太線で示します"><i class="sb-badge">SB</i>スイッチバック<small>（止め線付きの短い線＝踊り場）</small></div>
+              <div class="layer-row packed lg-drain">
+                <label class="chk" title="指針・仕様書・兵庫県の手引きの排水の考え方から、横断溝・洗い越しを置くとよい位置を路線上に示します（図上の目安）"><input type="checkbox" id="lyDrain" checked> 排水施設（推奨）</label>
+                <span class="dr-ico"><i class="dr-cross"></i>横断溝<i class="dr-ford"></i>洗い越し</span>
+              </div>
+              <div class="layer-row packed lg-sub">
+                <label class="chk-label" for="selDrainSoil">横断溝の間隔</label>
+                <select id="selDrainSoil" class="mini" title="横断溝の間隔の目安を決める土質。標準：縦断勾配 10%未満 20m・10〜15% 15m・15%以上 10m。侵食されやすい土質（まさ土・火山灰土・粘性土 等）では一段短くします">
+                  <option value="normal">標準の土質</option>
+                  <option value="soft">侵食されやすい土質</option>
                 </select>
               </div>
-              <div class="layer-row">
-                <label class="chk"><input type="checkbox" id="lyStream" checked title="DEMから推定した沢筋・水みち（集水地形）"> <i class="sw sw-water"></i>沢筋・水みち</label>
-                <input type="range" id="opStream" min="0" max="100" value="85" class="op" title="濃さ">
+              <div class="lg-gap">
+                <label class="chk" title="目安ラインの間隔どおりに道が入れば、どの場所も上下どちらかの道まで斜面に沿って間隔の半分（30mなら15m）以内に収まります。その1.5倍（30mなら約23m）より遠い、木を引き出しにくい所を、理由ごとの色で塗ります。支線（自動）を作った後は、地図の札で理由を示します。表示／非表示は次に開いたときも覚えています"><input type="checkbox" id="lyGap" checked> 道から遠い場所<small class="lg-note">（最寄りの道まで <output id="gapThr">23</output> m 超）</small></label>
+                <span class="gap-keys"><i style="--c:rgb(214,51,108)" title="傾斜35°以上が多く、道を通しにくい所">急斜面</i><i style="--c:rgb(25,113,194)" title="沢・谷底に沿う所（渓流沿いは道を避ける所）">沢筋</i><i style="--c:rgb(230,119,0)" title="目安ラインはあるが、支線（自動）をつなげなかった所。札のかっこ内が理由：遠回り／勾配で届かず／交差回避">つなげず</i><i style="--c:rgb(112,72,232)" title="目安ラインが引けなかった所（道の間が狭い・エリアの隅など）">ラインなし</i></span>
               </div>
             </div>
             <div class="lp-group">
@@ -322,6 +331,11 @@
               </div>
             </div>
             <div class="lp-group">
+              <div class="layer-row packed">
+                <label class="chk" title="斜面長の間隔で引いた、支線の目安ライン（青緑の破線）。ラインを引くときに使った道（基線）は、青緑の半透明の太い帯で示します。橙の破線は、渓流（集水面積 0.5ha 以上）から 12m 以内を沢に沿って走る区間です。指針の「渓流沿いからは離す」に当たる所なので、現地で確かめてください"><input type="checkbox" id="lyGuide" checked> <i class="ln ln-guide"></i><span class="lg-guide">目安ライン（<i class="ln ln-guide-near"></i>沢接近・注意）</span></label>
+              </div>
+            </div>
+            <div class="lp-group">
               <div class="lp-title"><span>エリア</span></div>
               <div class="layer-row packed lg-areas">
                 <label class="chk"><input type="checkbox" id="lyAvoid" checked> <i class="sw-area sw-avoid"></i>回避エリア</label>
@@ -329,37 +343,32 @@
               </div>
             </div>
             <div class="lp-group">
-              <div class="lp-title"><span>路線</span></div>
-              <div class="legend-col legend-kinds" title="チェックを外すと、その種類の路線を地図から一時的に隠します（データは消えません）">
-                <label class="chk lg-chk"><input type="checkbox" id="lyMain" checked><i class="ln ln-main"></i>幹線</label>
-                <label class="chk lg-chk"><input type="checkbox" id="lyBranch" checked><i class="ln ln-branch"></i>支線</label>
-                <label class="chk lg-chk"><input type="checkbox" id="lyAuto" checked><i class="ln ln-auto"></i>支線（自動）</label>
+              <div class="lp-title"><span>DEMデータ</span><input type="range" id="opDem" min="0" max="100" value="100" class="op" title="DEMから作った表示（陰影・傾斜・等高線・沢筋）全体の濃さ。路網・エリア・路線の表示は変わりません"></div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyShade" checked> 陰影起伏図</label>
+                <input type="range" id="opShade" min="0" max="100" value="100" class="op" title="濃さ">
               </div>
-              <div class="legend-grade">
-                <label class="chk lg-chk" title="すべての路線（選択中の路線も）を縦断勾配で色分けします。オフのときは種類の色（幹線＝黒・支線＝青・支線（自動）＝紫）で表示します"><input type="checkbox" id="lyGrade"> 縦断勾配で色分け</label>
-                <div class="legend-col">
-                  <span><i class="ln ln-ok"></i>標準以内</span>
-                  <span><i class="ln ln-warn"></i>標準超〜上限</span>
-                  <span><i class="ln ln-ng"></i>上限超</span>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lySlope" checked> 傾斜区分図</label>
+                <input type="range" id="opSlope" min="0" max="100" value="55" class="op" title="濃さ">
+              </div>
+              <div id="slopeLegend" class="legend-grid"></div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyContour" checked> 等高線</label>
+                <input type="range" id="opContour" min="0" max="100" value="100" class="op" title="濃さ">
+              </div>
+              <div class="layer-row packed lg-sub">
+                <span class="chk-label">間隔</span>
+                <div class="seg-mini" role="radiogroup" aria-label="等高線の間隔" title="等高線の間隔（太線は5本ごと）">
+                  <label><input type="radio" name="contourInt" value="1"><span>1m</span></label>
+                  <label><input type="radio" name="contourInt" value="2" checked><span>2m</span></label>
+                  <label><input type="radio" name="contourInt" value="5"><span>5m</span></label>
+                  <label><input type="radio" name="contourInt" value="10"><span>10m</span></label>
                 </div>
-                <p class="lg-help">色と <b class="ng">⚠</b> は図上の<b>目安・注意</b>です（通行不可の意味ではありません）。<span class="info-dot inl" title="緑＝指針の標準以内。橙＝指針が短い区間に限って認める範囲（初期値 10〜14°）。赤・⚠＝その上限も超える区間。現地で線形・路面の高さの調整を確認してください。「通行不可」「失敗」の意味ではありません。">ⓘ</span></p>
               </div>
-              <div class="legend-col">
-                <span class="wide"><label class="chk lg-chk"><input type="checkbox" id="lyGuide" checked> <i class="ln ln-guide"></i>支線の目安ライン<small class="lg-note">（青緑の帯＝基線）</small></label></span>
-                <span class="wide lg-sub" title="渓流（集水面積 0.5ha 以上）から 12m 以内を沢に沿って走る区間。指針の「渓流沿いからは離す」に当たる所なので、現地で確かめてください"><i class="ln ln-guide-near"></i>目安ライン（沢接近・注意）</span>
-                <span class="wide lg-gap"><label class="chk lg-chk" title="目安ラインの間隔どおりに道が入れば、どの場所も上下どちらかの道まで斜面に沿って間隔の半分（30mなら15m）以内に収まります。その1.5倍（30mなら約23m）より遠い、木を引き出しにくい所を、理由ごとの色で塗ります。支線（自動）を作った後は、地図の札で理由を示します。表示／非表示は次に開いたときも覚えています"><input type="checkbox" id="lyGap" checked> 道から遠い場所<small class="lg-note">（最寄りの道まで <output id="gapThr">23</output> m 超）</small></label><span class="gap-keys"><i style="--c:rgb(214,51,108)" title="傾斜35°以上が多く、道を通しにくい所">急斜面</i><i style="--c:rgb(25,113,194)" title="沢・谷底に沿う所（渓流沿いは道を避ける所）">沢筋</i><i style="--c:rgb(230,119,0)" title="目安ラインはあるが、支線（自動）をつなげなかった所。札のかっこ内が理由：遠回り／勾配で届かず／交差回避">つなげず</i><i style="--c:rgb(112,72,232)" title="目安ラインが引けなかった所（道の間が狭い・エリアの隅など）">ラインなし</i></span></span>
-                <span class="wide lg-sb"><i class="sb-badge">SB</i><span class="lg-text">スイッチバック<small>止め線付きの短い線＝踊り場（突っ込み）</small></span></span>
-              </div>
-              <div class="layer-row packed lg-drain">
-                <label class="chk lg-chk" title="指針・仕様書・兵庫県の手引きの排水の考え方から、横断溝・洗い越しを置くとよい位置を路線上に示します（図上の目安）"><input type="checkbox" id="lyDrain" checked> 排水施設（推奨）</label>
-                <span class="dr-ico"><i class="dr-cross"></i>横断溝<i class="dr-ford"></i>洗い越し</span>
-              </div>
-              <div class="layer-row packed lg-drain-soil">
-                <label class="chk-label" for="selDrainSoil">横断溝の間隔</label>
-                <select id="selDrainSoil" class="mini" title="横断溝の間隔の目安を決める土質。標準：縦断勾配 10%未満 20m・10〜15% 15m・15%以上 10m。侵食されやすい土質（まさ土・火山灰土・粘性土 等）では一段短くします">
-                  <option value="normal">標準の土質</option>
-                  <option value="soft">侵食されやすい土質</option>
-                </select>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyStream" checked title="DEMから推定した沢筋・水みち（集水地形）"> <i class="sw sw-water"></i>沢筋・水みち</label>
+                <input type="range" id="opStream" min="0" max="100" value="85" class="op" title="濃さ">
               </div>
             </div>
             <div class="lp-group">
@@ -397,7 +406,7 @@
               </div>
               <button id="v3dDrive" class="btn btn-small" title="選択中の路線を、運転席の高さ（路面から約2m）から前を見て、起点から終点へ走ります（路線を選ぶと押せます）" disabled>🚙 走行視点</button>
               <button id="v3dFit" class="btn btn-small" title="全体を見渡す視点に戻します（走行視点の間は隠れます）">⤢ 全体</button>
-              <button id="v3dSave" class="btn btn-small btn-primary" title="今の3D画面を、凡例と注意書きを付けた PNG 画像で保存します">📷 <span class="v3d-wide">画像を</span>保存</button>
+              <button id="v3dSave" class="btn btn-small btn-primary" title="今の3D画面を、凡例と注意書きを付けた PNG 画像で保存します">📷 <span><span class="v3d-wide">画像を</span>保存</span></button>
               <span id="v3dHelp" class="info-dot v3d-help">ⓘ 操作</span>
             </div>
             <!-- 走行視点（Ver.1.33）：走行の操作と、今いる地点の値 -->
@@ -430,10 +439,11 @@
         <div id="emptyState" class="empty-state">
           <div class="empty-card">
             <h3><svg class="ico-mtn empty-icon"><use href="#icoMtn"/></svg>DEMデータを読み込んでください</h3>
-            <p>GeoTIFF（.tif）を1ファイル、ここへドラッグするか、下のボタンから選んでください。</p>
-            <div class="empty-actions">
-              <button class="btn btn-primary" data-action="open">📂 DEMデータを開く</button>
-              <button class="btn" data-action="sample">サンプルで試す</button>
+            <!-- 開き方の案内（Ver.1.39）：ボタンは上部バーの1組だけにし、ここでは「ドラッグ＆ドロップ」と上部バーのボタンを指し示す。
+                 ［…］は上部バーのボタンの見本（マウスを重ねると、そのボタンが光る。押しても同じ動き） -->
+            <div class="empty-drop">
+              <div class="ed-main"><svg class="ed-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11"/><path d="m7 9.5 5 5 5-5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>GeoTIFF（.tif）を1ファイル、ここへドラッグ＆ドロップ</div>
+              <div class="ed-sub"><span>または、画面上の<button type="button" class="ref-btn primary" data-ref="btnOpenDem">📂 DEMデータを開く</button>から選んでください。</span><span>はじめての方は<button type="button" class="ref-btn" data-ref="btnSample">サンプルで試す</button>で操作を体験できます。</span></div>
             </div>
             <div class="dem-size">
               <div class="ds-h">0.5mメッシュのDEMを開いたときの解析の細かさと、使える機能</div>
@@ -651,8 +661,8 @@
       <p class="help-lead">画面は「左パネル（操作と路線一覧）」「地図（右上に表示・凡例）」「画面下（選んだ路線の評価と縦断面図）」の3つに分かれています。左パネル上部のタブで「<b>1 地形・エリア</b>」（データの準備）と「<b>2 ルート設計</b>」（線形の作成）を切り替えて使います。</p>
       <h3>1 地形・エリア</h3>
       <ol class="help-steps">
-        <li><b>DEMデータ</b>：0.5mメッシュ等の DEM（GeoTIFF）を1ファイル開きます。タイル（図郭）に分かれたDEMは、つなぎません。1枚に結合したものを開いてください（位置情報が別ファイルの場合は、同名のワールドファイル .tfw も一緒に選びます）。座標系が自動で分からない場合は、画面上部の「座標系」で系番号を選んでください。</li>
-        <li><b>既設路網</b>：林道・既設作業道の線データ（Shapefile / GeoJSON）を読み込めます。データがなくても、地形から推定した「既設路網（推定）」（茶色）が表示されます。</li>
+        <li><b>DEMデータ</b>：0.5mメッシュ等の DEM（GeoTIFF）を1ファイル開きます（画面上部の「<b>📂 DEMデータを開く</b>」、または地図の上へファイルをドラッグ＆ドロップ。はじめての方は「<b>サンプルで試す</b>」で操作を体験できます）。タイル（図郭）に分かれたDEMは、つなぎません。1枚に結合したものを開いてください（位置情報が別ファイルの場合は、同名のワールドファイル .tfw も一緒に選びます）。座標系が自動で分からない場合は、画面上部の「座標系」で系番号を選んでください。</li>
+        <li><b>既設路網</b>：林道・既設作業道の線データ（Shapefile / GeoJSON）を読み込めます（地図では<b>茶色の白縁取り</b>の線）。データがなくても、地形から推定した「既設路網（推定）」（茶色の帯）が表示されます。</li>
         <li><b>回避エリア</b>：路線を通さない範囲を「多角形で囲む」「ブラシで塗る」またはファイルで指定します。</li>
         <li><b>対象エリア</b>：伐採・集材の対象範囲を同じ方法で指定すると、その範囲で路網密度（m/ha）・目安ライン・支線（自動）を計算します。<b>指定しない場合は DEM全域</b>（60 ha まで）を対象にするので、まずはそのまま試せます。それより広い DEM では対象エリアを指定してください。</li>
       </ol>
@@ -690,7 +700,7 @@
       <ul class="help-list">
         <li>「表示・凡例」の一番上の「<b>◐ 路網だけ表示</b>」を押すと、背景地図（地理院地図。選んでいなければ淡色地図）の上に路線（幹線・支線・支線（自動））だけを重ねて表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ライン・排水施設の印を一時的に隠します（データは消えません。背景地図にはインターネット接続と座標系の指定が必要です）。もう一度押す（「↩ 元の表示に戻す」）と、押す前の表示に戻ります。</li>
         <li><b>3D表示</b>：地図の左上の「<b>3D</b>」を押すと、地形を立体で見られます（対象エリア＋周辺100m。対象エリアがなければDEM全域〔60haまで〕）。左上の帯に、操作のボタンがまとまっています（操作のしかたと3Dにした範囲は、帯の右端の「<b>ⓘ 操作</b>」にマウスを重ねると出ます）。左ドラッグで回転・傾き、右ドラッグで移動、ホイールで拡大・縮小。<b>3Dのままでも、2Dと同じように地形をクリックして起点・経由点・終点を置けます</b>（その場で短くクリック＝点の配置・路線の選択。何もない所のクリックで選択を解除。点はドラッグで移動、右クリックで削除。幹線などの近くでは「幹線から分岐」と出て線の上に吸い付きます）。「高さの強調」（初めは1.0倍＝実際の起伏。1.5倍／2.0倍で強調）。地形の模様は、右の「表示・凡例」で選んだ表示（陰影・傾斜区分・等高線・背景地図など）がそのまま貼られます。<b>路線</b>は幅員どおりの帯で、縦断面図の路面の高さに置き、まわりに<b>切土のり面（淡い茶）・盛土のり面（濃い茶）</b>を描きます（切土6分・盛土1割の想定）。色は2Dと同じ（幹線＝黒・支線＝青・支線（自動）＝紫。「縦断勾配で色分け」のときは勾配の色。選んだ路線は白い縁取りとぼかしで強調）。スイッチバックの踊り場と「SB」、排水施設（横断溝＝青い横線・洗い越し＝青いひし形）も表示します。左下（方位記号の上）の凡例は3Dならではの「切土のり面・盛土のり面」だけです（路線の色などは右の「表示・凡例」と同じ）。のり面は、上端が元の地盤にすり付く所まで描いています。背景の地形（1m 格子。広い範囲ではもっと粗い）とのり面（横断方向に 20cm 刻み）の計算の細かさの違いで、境にわずかなすき間や段差が見えることがあります（凡例の ⓘ に説明があります）。3Dを開いたまま路線を作る・選ぶ・表示を切り替えると、3Dにもすぐ反映されます。<b>走行視点</b>：路線を選んで「<b>🚙 走行視点</b>」を押すと、運転席の高さ（路面から約2m）から前を見て、起点から終点へ走れます（カメラが運転席へ飛んで切り替わります）。「▶ 走行／⏸ 一時停止」（スペースキーでも可）、「⏮ 最初から」、速さ（1倍＝時速10km・2倍・4倍）、つまみで好きな地点へ（操作のボタンは帯の2段目に出て、走行中は「⤢ 全体」が隠れます）。帯の3段目に、今いる地点の縦断勾配（2Dと同じ色）・地盤傾斜・想定切土高と、沢筋の横断・スイッチバックが出ます。画面下の縦断面図にも<b>現在位置の橙の線</b>が出て、縦断面図をクリック・ドラッグするとその地点へ移ります。左ドラッグで見回し（ダブルクリックで前を向く）。「↩ 鳥瞰に戻る」（または Esc）で元の見渡す視点に戻ります（選んでいる路線を変える・隠すと自動で戻ります）。「<b>📷 画像を保存</b>」で、凡例・注意書き付きの PNG 画像に保存できます。「← 2D に戻る」（または Esc。点の配置待ち・走行視点のときは、1回目の Esc でそれを取り消します）で地図に戻ります。エリア（回避・対象）は2Dの地図で描きます（描き始めると3Dは閉じます）。※パソコンの画像処理の機能（WebGL2）を使います。</li>
-        <li>ドラッグで移動、マウスホイールで拡大・縮小。「⤢」でデータ全体を表示。右上の「表示・凡例」で表示の切り替えと濃さを調整できます（見出しのクリックで折りたたみ）。</li>
+        <li>ドラッグで移動、マウスホイールで拡大・縮小。「⤢」でデータ全体を表示。右上の「表示・凡例」で表示の切り替えと濃さを調整できます（見出しのクリックで折りたたみ）。「表示・凡例」は、主役の路網を上に、背景になる地形・地図を下にまとめています：上から<b>路網</b>（幹線・支線・支線（自動）、縦断勾配の色分け、スイッチバック、排水施設、道から遠い場所）→ <b>既設路網</b> → <b>目安ライン</b> → <b>エリア</b> → <b>DEMデータ</b>（陰影起伏図・傾斜区分図・等高線〔間隔 1m・2m・5m・10m〕・沢筋・水みち）→ <b>背景地図</b>。</li>
         <li>点はドラッグで移動、右クリックで削除。ほかの路線の線や点にマウスを重ねると指差しのカーソルになって線が光り、クリックで選択できます。</li>
         <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>
         <li>エリアの上で右クリックすると、そのエリアを削除できます。</li>

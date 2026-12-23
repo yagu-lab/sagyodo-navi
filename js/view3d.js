@@ -31,6 +31,7 @@ const DRIVE_FOV = 60, DRIVE_NEAR = 0.25;   // 走行視点の画角（度）・�
 const FLY_MS = 900;        // 鳥瞰と走行視点を切り替えるときにカメラを飛ばす時間 ms
 const FOG_NEAR = 150;      // 走行視点のかすみ（遠くを空の色に溶かして奥行きを感じさせる）が始まる距離 m
 const BG = new THREE.Color(0xe6ece8), SKY = new THREE.Color(0xcfe0ec);   // 背景：鳥瞰・走行視点（空）
+const FONT = getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || 'sans-serif';   // 文字の書体（CSS の --font）
 export const SLOPE_TINT = { cut: '#e2a85c', fill: '#9a6f3c' };   // 切土・盛土ののり面の色（凡例にも使う）
 
 /** WebGL2（Three.js が必要とする機能）が使えるか */
@@ -906,7 +907,7 @@ export function create(host, opts = {}) {
     const src = renderer.domElement, s = renderer.getPixelRatio();
     const lineH = Math.round(17 * s), pad = Math.round(10 * s);
     const out = document.createElement('canvas'), g = out.getContext('2d');
-    const font = `${Math.round(12 * s)}px system-ui, -apple-system, "Hiragino Sans", "Yu Gothic", sans-serif`;
+    const font = `${Math.round(12 * s)}px ${FONT}`;
     g.font = font;
     // 画像の幅に収まらない行は折り返す（1文字ずつ測る）
     const rows = lines.flatMap((t) => {
@@ -960,7 +961,7 @@ function markTexture(type) {
   if (type === 'sb') {
     g.beginPath(); g.roundRect(1, 1, w - 2, h - 2, (h - 2) / 2);
     g.fillStyle = '#343a40'; g.fill(); g.stroke();
-    g.font = 'bold 10px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = `bold 10px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = '#fff'; g.fillText('SB', w / 2, h / 2 + 0.5);
   } else {
     g.beginPath(); g.moveTo(w / 2, 1.5); g.lineTo(w - 1.5, h / 2); g.lineTo(w / 2, h - 1.5); g.lineTo(1.5, h / 2); g.closePath();
@@ -989,7 +990,7 @@ function pinTexture(q) {
   g.closePath();
   g.fillStyle = q.color; g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 3; g.fill();
   g.shadowBlur = 0; g.lineWidth = lw; g.strokeStyle = q.stroke; g.stroke();
-  g.font = `bold ${q.small ? 9 : 11}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `bold ${q.small ? 9 : 11}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = '#fff'; g.fillText(q.label, cx, cy + 0.5);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -1022,7 +1023,7 @@ function drawNorth(g, cx, cy, r, rad) {
   g.beginPath(); g.moveTo(0, -r * 0.78); g.lineTo(r * 0.3, r * 0.05); g.lineTo(-r * 0.3, r * 0.05); g.closePath(); g.fill();
   g.fillStyle = '#1f2a24';
   g.beginPath(); g.moveTo(0, r * 0.62); g.lineTo(r * 0.3, r * 0.05); g.lineTo(-r * 0.3, r * 0.05); g.closePath(); g.fill();
-  g.font = `bold ${Math.round(r * 0.55)}px system-ui, sans-serif`;
+  g.font = `bold ${Math.round(r * 0.55)}px ${FONT}`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = '#c92a2a';
   g.fillText('N', 0, -r * 1.25);

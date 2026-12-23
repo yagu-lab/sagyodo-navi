@@ -17,6 +17,10 @@
   'use strict';
 
   const $ = (id) => document.getElementById(id);
+  // 文字の書体（CSS の --font）。地図の canvas の文字と印刷の文書に使う
+  const FONT = getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || 'sans-serif';
+  /** ラジオボタンの組（name）で選ばれている値（なければ null） */
+  const radioValue = (name) => { const el = document.querySelector(`input[name="${name}"]:checked`); return el ? el.value : null; };
   const E = window.SDEngine;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const fmt = (v, d = 0) => (v == null || v !== v ? '-' : Number(v).toLocaleString('ja-JP', { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -425,8 +429,9 @@
 
   function drawContours(ctx, v) {
     const c = S.contour;
-    if (!c || !$('lyContour').checked || opac('opDem') <= 0) return;
-    ctx.globalAlpha = opac('opDem');
+    const a = opac('opDem') * opac('opContour');
+    if (!c || !$('lyContour').checked || a <= 0) return;
+    ctx.globalAlpha = a;
     v.setWorldTransform(ctx, c.x0, c.y0);
     const px = 1 / v.scale;
     // 3D の模様（v.drape）では少し太く濃く：見渡すと絵が縮み、細い線は薄れるため
@@ -443,7 +448,7 @@
     if (!S.networks.length || !$('lyNetwork').checked || opac('opNetwork') <= 0) return;
     ctx.globalAlpha = opac('opNetwork');
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const [w, col] of [[6, 'rgba(255,255,255,.9)'], [3, '#3b2a1a']]) {
+    for (const [w, col] of [[6, 'rgba(255,255,255,.9)'], [3, XSView.COL.net]]) {   // 茶色の白縁取り（Ver.1.39。黒は幹線と紛らわしいため）
       ctx.lineWidth = w; ctx.strokeStyle = col;
       for (const net of S.networks) for (const l of net.lines) { pathOf(ctx, v, l.pts); ctx.stroke(); }
     }
@@ -621,7 +626,7 @@
       roundRect(ctx, bx - w / 2, by - h / 2, w, h, h / 2);
       ctx.fillStyle = SB_COLOR; ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = 3; ctx.fill(); ctx.shadowBlur = 0;
       ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
-      ctx.font = `bold ${isSel ? 10 : 8.5}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `bold ${isSel ? 10 : 8.5}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#fff'; ctx.fillText('SB', bx, by + 0.5);
     }
     ctx.lineCap = 'round';
@@ -675,7 +680,7 @@
       ctx.beginPath(); ctx.arc(sx, sy, m.small ? 7.5 : 11, 0, Math.PI * 2);
       ctx.fillStyle = m.color; ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 4; ctx.fill();
       ctx.shadowBlur = 0; ctx.lineWidth = m.small ? 2 : 2.5; ctx.strokeStyle = m.small ? colorOf(m.route) : '#fff'; ctx.stroke();
-      ctx.font = `bold ${m.small ? 9 : 11}px system-ui, sans-serif`;
+      ctx.font = `bold ${m.small ? 9 : 11}px ${FONT}`;
       ctx.fillStyle = '#fff'; ctx.fillText(m.label, sx, sy + 0.5);
     }
   }
@@ -726,7 +731,7 @@
   }
   /** 地図上の吹き出しラベル（center: 中央揃え、既定は左端を x に置く） */
   function drawTag(ctx, x, y, text, bg = 'rgba(31, 42, 36, .88)', center = false) {
-    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.font = `bold 12px ${FONT}`;
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     const tw = ctx.measureText(text).width, x0 = center ? x - (tw + 14) / 2 : x;
     ctx.fillStyle = bg;
@@ -1012,7 +1017,7 @@
   }
   async function loadContours() {
     if (!S.meta) return;
-    const c = await call('contours', { interval: +$('selContour').value });
+    const c = await call('contours', { interval: +radioValue('contourInt') });
     const toPath = (a) => { const p = new Path2D(); for (let i = 0; i < a.length; i += 4) { p.moveTo(a[i], a[i + 1]); p.lineTo(a[i + 2], a[i + 3]); } return p; };
     S.contour = { minor: toPath(c.minor), major: toPath(c.major), x0: c.x0, y0: c.y0 };
     view.requestRender();
@@ -1061,7 +1066,7 @@
     }
     const rows = [
       ['ファイル', escapeHtml(m.name)],
-      ['範囲', `${fmt(m.x1 - m.x0)} m × ${fmt(m.y0 - m.y1)} m（有効面積 ${fmt(m.validArea / 10000, 1)} ha）`],
+      ['範囲', `${fmt(m.x1 - m.x0)} m × ${fmt(m.y0 - m.y1)} m<span class="nowrap">（有効面積 ${fmt(m.validArea / 10000, 1)} ha）</span>`],   // 折り返すときは、かっこ書きを丸ごと次の行へ
       ['メッシュ', `${fmt(m.res, 2)} m（${fmt(m.w)} × ${fmt(m.h)}）`],
       ['データ型', m.dtype],
       ['標高', `${fmt(m.zmin, 1)} 〜 ${fmt(m.zmax, 1)} m`],
@@ -1427,7 +1432,7 @@
     const C = S.cover;
     if (!C || !C.img || C.planned || !$('lyGap').checked) return;
     ctx.globalAlpha = 1;
-    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.font = `600 11px ${FONT}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const right = v.w - layerPanelW(), left = $('mapWrap').querySelector('.map-tools').offsetWidth + 16, placed = [];
     for (const g of C.regions) {
@@ -1967,7 +1972,7 @@
   function renderPointList() {
     const r = selRoute();
     const items = [];
-    const row = (name, p, kind, idx) => `<li><span class="dot dot-${kind}"></span><span class="pname">${name}</span><span class="pcoord">X ${fmt(p[0], 1)} / Y ${fmt(p[1], 1)}</span><button title="削除" data-kind="${kind}" data-idx="${idx}">✕</button></li>`;
+    const row = (name, p, kind, idx, xy = `X ${fmt(p[0], 1)} / Y ${fmt(p[1], 1)}`) => `<li><span class="dot dot-${kind}"></span><span class="pname">${name}</span><span class="pcoord" title="${xy}">${xy}</span><button title="削除" data-kind="${kind}" data-idx="${idx}">✕</button></li>`;
     if (r) {
       if (r.pts.start) items.push(row(r.parent != null ? '分岐点' : '起点', r.pts.start, 'start', 0));
       r.pts.vias.forEach((p, i) => items.push(row(`経由点${i + 1}`, p, 'via', i)));
@@ -2015,7 +2020,7 @@
       minRadius: num('pRadius', 6),
       steep35: $('pSteep').value,
       water: $('pWater').value,
-      sbMode: sbModeValue(),
+      sbMode: radioValue('pSb'),
       sbSlope: num('pSbSlope', 30),
       sbCut: num('pSbCut', 1.5),
       sbLanding: Math.min(20, Math.max(8, num('pSbLanding', 12))),
@@ -2031,12 +2036,11 @@
     $('pCrossNet').value = P.crossNet === 'allow' ? 'allow' : 'block';
     const mode = P.sbMode || 'auto';
     document.querySelectorAll('input[name="pSb"]').forEach((el) => (el.checked = el.value === mode));
-    if (!sbModeValue()) document.querySelector('input[name="pSb"][value="auto"]').checked = true;
+    if (!radioValue('pSb')) document.querySelector('input[name="pSb"][value="auto"]').checked = true;
     $('pSbSlope').value = P.sbSlope; $('pSbCut').value = P.sbCut; $('pSbLanding').value = P.sbLanding;
     syncSbParams();
   }
   const MODE_LABEL = { auto: '標準（自動切替）', off: '緩斜面・カーブ優先', only: '急斜面・切り返し優先' };
-  function sbModeValue() { const el = document.querySelector('input[name="pSb"]:checked'); return el ? el.value : null; }
   const SB_DESC = {
     auto: '基本は<b>カーブ</b>で線形を引き、下の条件に当てはまる急斜面・高い切土の折り返しだけ<b>スイッチバック</b>にして探索します。迷ったらこれを選んでください。',
     off: 'スイッチバックを使わず、<b>大回りしてでも緩やかな場所</b>でカーブを切る線形を探します。急な斜面を強く避けるため、道は長くなりがちで、ルートが見つからない場合もあります。',
@@ -2044,7 +2048,7 @@
   };
   /** 選んだ折り返し方法の説明を出し、関係のない設定欄を淡色・入力不可にする */
   function syncSbParams() {
-    const mode = sbModeValue() || 'auto';
+    const mode = radioValue('pSb') || 'auto';
     $('sbDesc').innerHTML = SB_DESC[mode];
     document.querySelectorAll('.sb-cond').forEach((el) => el.classList.toggle('off', mode !== 'auto'));
     document.querySelectorAll('.sb-land').forEach((el) => el.classList.toggle('off', mode === 'off'));
@@ -2785,14 +2789,13 @@
   }
   /** 形式に合わせて小窓の欄を切り替える（横断・土量の CSV・印刷は、踊り場・排水施設の代わりに土量の変化率） */
   function syncExportFmt() {
-    const f = document.querySelector('input[name="expFmt"]:checked').value, xs = f.startsWith('xs-');
+    const f = radioValue('expFmt'), xs = f.startsWith('xs-');
     $('expWith').hidden = $('expAttr').hidden = xs;
     $('expXs').hidden = !xs;
     $('expGo').textContent = f === 'xs-print' ? '🖨 印刷・PDF へ' : '⬇ 出力する';
   }
   function doExport() {
-    const scope = document.querySelector('input[name="expScope"]:checked').value;
-    const fmtKey = document.querySelector('input[name="expFmt"]:checked').value;
+    const scope = radioValue('expScope'), fmtKey = radioValue('expFmt');
     const routes = exportRoutes(scope);
     if (!routes.length) return;
     if (fmtKey === 'xs-csv') { exportEarthwork(routes, scope); return; }
@@ -3402,7 +3405,7 @@
   const PRINT_CSS = `@page { size: A4 portrait; margin: 0; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; color: #1f2a24; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: ${FONT}; line-height: 1.5; color: #1f2a24; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .page { width: ${PAGE.w}mm; height: ${PAGE.h}mm; padding: ${PAGE.m}mm; position: relative; overflow: hidden; break-after: page; }
 .page:last-child { break-after: auto; }
 .ph { height: ${PAGE.head}px; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding-bottom: 5px; border-bottom: 1.5px solid #2f6b4f; font-size: 11px; color: #3b4741; }
@@ -3413,7 +3416,7 @@ body { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI"
 h1 { margin: 0 0 8px; font-size: 18px; color: #1f4d36; } h1 span { margin-left: 12px; font-size: 14px; color: #1f2a24; }
 h2 { margin: 10px 0 4px; font-size: 12.5px; color: #1f4d36; }
 .leg { margin-left: 10px; font-size: 10px; font-weight: 400; color: #3b4741; } .leg i { display: inline-block; width: 16px; height: 2.5px; margin: 0 3px 2px 8px; vertical-align: middle; }
-.leg i.dash { background: repeating-linear-gradient(90deg, #1f7a8c 0 5px, transparent 5px 8px); } .leg i.net { background: repeating-linear-gradient(90deg, #a66128 0 5px, transparent 5px 8px); }
+.leg i.dash { background: repeating-linear-gradient(90deg, #1f7a8c 0 5px, transparent 5px 8px); } .leg i.net { background: repeating-linear-gradient(90deg, ${XSView.COL.net} 0 5px, transparent 5px 8px); }
 .leg i.box { width: 12px; height: 9px; background: #e3e6e3; border: 1px solid #c9d3cd; }
 table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 table.sum { width: 100%; font-size: 11px; } .sum th { background: #eef4f0; font-weight: 600; color: #3b4741; } .sum th, .sum td { border: 1px solid #c9d3cd; padding: 4px 5px; text-align: center; white-space: nowrap; }
@@ -3428,7 +3431,6 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
 .cf { height: ${CELL.foot}px; font-size: 10px; white-space: nowrap; text-align: center; color: #3b4741; }
 .ty { font-size: 9.5px; padding: 0 5px; border-radius: 8px; background: #eceeed; }
 .ty-cut { background: #f6dcb8; } .ty-half { background: #f8ead6; } .ty-fill { background: #e6d6c2; } .ty-skip { color: #7a847f; }
-.xs-svg text { font-family: system-ui, sans-serif; }
 .xs-svg .xs-ax { font-size: 10px; fill: #5f6a64; } .xs-svg .xs-lb { font-size: 10.5px; fill: #3b4741; } .xs-svg .xs-area { font-size: 11.5px; font-weight: 700; fill: #3b2a14; }
 .xs-svg .xs-cz { font-size: 9px; fill: #8a6f4a; } .xs-svg .xs-ps { font-size: 10px; font-weight: 600; fill: #3b4741; }
 .xs-svg .xs-halo, .xs-svg .xs-area { paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }`;
@@ -3457,7 +3459,7 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
   }
   /** 印刷用の文書を見えない iframe に入れて印刷する（印刷の画面で PDF にも保存できる） */
   function doPrint() {
-    const job = XSV.print, scale = +document.querySelector('input[name="prtScale"]:checked').value;
+    const job = XSV.print, scale = +radioValue('prtScale');
     if (!job || !job.data) return;
     const n = printPlan(job.data, scale).total;
     if (n > 100 && !confirm(`${n} ページになります。印刷の準備に時間がかかることがあります。続けますか？`)) return;
@@ -3809,8 +3811,13 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
     $('btnOpenDem2').onclick = openDem;
     $('fileDem').onchange = (e) => { loadFiles(e.target.files); e.target.value = ''; };
     $('btnSample').onclick = loadSample;
-    document.querySelector('[data-action=open]').onclick = openDem;
-    document.querySelector('[data-action=sample]').onclick = loadSample;
+    // 地図中央の案内の［…］：上部バーのボタンを指し示す（マウスを重ねると、そのボタンが光る。押しても同じ動き）
+    document.querySelectorAll('.ref-btn').forEach((el) => {
+      const b = $(el.dataset.ref), point = (on) => () => b.classList.toggle('pointed', on);
+      el.onclick = () => { b.classList.remove('pointed'); b.click(); };
+      el.onmouseenter = el.onfocus = point(true);
+      el.onmouseleave = el.onblur = point(false);
+    });
     $('btnRemoveDem').onclick = removeDem;
     $('btnHelp').onclick = () => $('dlgHelp').showModal();
     // 3D表示
@@ -3844,7 +3851,7 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
 
     // 表示・凡例パネル
     ['lyShade', 'lySlope', 'lyContour', 'lyStream', 'lyRoads', 'lyNetwork', 'lyAvoid', 'lyTarget', 'lyGuide', 'lyGap', 'lyGrade',
-      'opDem', 'opShade', 'opSlope', 'opStream', 'opRoads', 'opNetwork'].forEach((id) => $(id).addEventListener('input', () => view.requestRender()));
+      'opDem', 'opShade', 'opSlope', 'opContour', 'opStream', 'opRoads', 'opNetwork'].forEach((id) => $(id).addEventListener('input', () => view.requestRender()));
     $('btnFocus').onclick = toggleFocus;
     // 排水施設（推奨）・道から遠い場所の表示を覚える。手で切り替えたときだけ（「路網だけ表示」による一時的な切り替えは覚えない）
     for (const [id, key] of Object.entries(SHOW_KEYS)) {
@@ -3860,7 +3867,7 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
       try { localStorage.setItem(DRAIN_SOIL_KEY, e.target.value); } catch (er) { /* 保存不可 */ }
       renderRoutePanel(); view.requestRender();
     };
-    $('selContour').onchange = () => loadContours().catch((e) => toast(e.message, true));
+    document.querySelectorAll('input[name="contourInt"]').forEach((el) => { el.onchange = () => loadContours().catch((e) => toast(e.message, true)); });
     $('selBase').onchange = (e) => {
       tiles.source = e.target.value || null;
       $('attribution').hidden = !tiles.source;

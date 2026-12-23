@@ -15,7 +15,9 @@ const XSView = (() => {
     road: '#2e7d4f',     // 縦断図の路面
     mass: '#8a5420',     // 土積曲線
     map: '#fbfcfa', off: '#e3e6e3', stream: '#5b9bd5', other: '#98a09b',   // 位置図：DEM の中・外の地、沢筋、ほかの路線
+    net: '#a66128',      // 既設路網（位置図・地図の線。CSS の --c-net、engine の推定の色と同じ茶色）
   };
+  const SLOPE_LW = 34;   // 横断図ののり勾配の文字（1:0.6 等）の幅の目安 px
   const n1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
   const n2 = (v) => (Math.round(v * 100) / 100).toFixed(2);
   const px = (v) => Math.round(v * 10) / 10;
@@ -164,8 +166,9 @@ const XSView = (() => {
       for (const [side, sg] of [[L, 1], [R, -1]]) {
         if (!side.kind) continue;
         const tm = sg * (hw + side.e / 2), zm = planZ(s, hw, tm);
-        // のり勾配の文字は面の外側（切土はのり面の下、盛土はのり面の上。左右は中心から外へ）
-        out.push(txt(X(tm) + (sg > 0 ? -8 : 8), Y(zm) + (side.kind === 'cut' ? 14 : -6), `1:${n1(side.m)}`, { anchor: sg > 0 ? 'end' : 'start', cls: 'xs-lb xs-halo' }));
+        // のり勾配の文字は面の外側（切土はのり面の下、盛土はのり面の上。左右は中心から外へ）。図の枠の内側に収め、左の標高の目盛りの数字に重ねない
+        const tx = sg > 0 ? Math.max(X(tm) - 8, ox + SLOPE_LW) : Math.min(X(tm) + 8, ox + (xl + xr) * k - SLOPE_LW);
+        out.push(txt(tx, Y(zm) + (side.kind === 'cut' ? 14 : -6), `1:${n1(side.m)}`, { anchor: sg > 0 ? 'end' : 'start', cls: 'xs-lb xs-halo' }));
         if (!side.reach) out.push(txt(X(sg * (hw + side.e)), Y(planZ(s, hw, sg * (hw + side.e))) + (side.kind === 'cut' ? -6 : 16), '地盤に届かない', { anchor: 'middle', cls: 'xs-lb', fill: COL.clip }));
       }
       // 面積（重心の位置に。印刷は図の下に数値を書くので描かない）
@@ -268,7 +271,7 @@ const XSView = (() => {
       out.push(stroke(base.contours.filter((c) => c.major).map((c) => c.pts), 'stroke="#9a7f5a" stroke-width="1.1"'));
       out.push(stroke(base.streams, `stroke="${COL.stream}" stroke-width="1.4"`));
     }
-    out.push(stroke(o.nets || [], 'stroke="#a66128" stroke-width="1.6" stroke-dasharray="5 3"'));
+    out.push(stroke(o.nets || [], `stroke="${COL.net}" stroke-width="1.6" stroke-dasharray="5 3"`));
     out.push(stroke(o.others || [], `stroke="${COL.other}" stroke-width="1.2"`));
     out.push(stroke(o.route.lines, `stroke="#fff" stroke-width="${compact ? 5.5 : 6.5}"`), stroke(o.route.lines, `stroke="${o.route.color}" stroke-width="${compact ? 3 : 3.4}"`));
     // 文字は重ならない所にだけ置く（taken＝置いた文字の枠。図の端・方位・縮尺の所も空けておく）

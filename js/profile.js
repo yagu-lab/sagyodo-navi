@@ -9,6 +9,7 @@
   const COLORS = { ground: '#9aa59f', ok: '#2e9d5b', warn: '#f08c00', ng: '#d6336c', water: 'rgba(28,110,232,.18)', sb: '#343a40', drain: '#1971c2', grid: '#e6ebe8', axis: '#4c5a52', cursor: '#e8590c' };
   const M = { l: 56, r: 18, t: 14, b: 44 };
   const BAND = 10; // 地盤傾斜帯の高さ
+  const FONT = getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || 'sans-serif';   // 文字の書体（CSS の --font）
 
   function niceStep(range, target) {
     const raw = range / Math.max(1, target);
@@ -94,7 +95,7 @@
       const Y = (z) => M.t + (zmax - z) / (zmax - zmin) * ph;
 
       // 格子と目盛
-      ctx.font = '11px system-ui, sans-serif';
+      ctx.font = `11px ${FONT}`;
       ctx.fillStyle = COLORS.axis; ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1;
       const zs = niceStep(zmax - zmin, 5);
       ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
@@ -156,7 +157,7 @@
       }
       // スイッチバック位置（濃い灰色の縦破線と「SB」記号）
       const sbs = p.sbDist || [];
-      ctx.font = 'bold 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `bold 9px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       for (let k = 0; k < sbs.length; k++) {
         const x = Math.round(X(sbs[k])) + 0.5;
         ctx.strokeStyle = COLORS.sb; ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]);
@@ -214,7 +215,7 @@
         if (sbs.some((d) => Math.abs(d - p.dist[h]) <= 8)) lines.push('スイッチバック（切り返し）地点');
         const dq = drains.find((q) => Math.abs(q.d - p.dist[h]) <= 3);
         if (dq) lines.push(`推奨：${dq.label}`);
-        ctx.font = '12px system-ui, sans-serif';
+        ctx.font = `12px ${FONT}`;
         const tw = Math.max(...lines.map((s) => ctx.measureText(s).width)) + 16, th = lines.length * 17 + 10;
         let tx = x + 12; if (tx + tw > W - 4) tx = x - 12 - tw;
         const ty = M.t + 6;
