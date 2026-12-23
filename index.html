@@ -26,7 +26,7 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.36</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.37</span>
       </div>
     </div>
     <div class="top-actions">
@@ -467,6 +467,7 @@
         <header class="profile-head">
           <h2>路線の評価・縦断面図</h2>
           <span class="dock-route" id="dockRoute"></span>
+          <button id="btnXs" class="btn btn-small btn-xs" disabled title="選んだ路線の横断図と土量（切土・盛土、土積曲線、釣り合わせの参考）を大きな画面で見ます">横断図・土量 ↗</button>
           <button id="btnProfileToggle" class="btn btn-small btn-ghost" title="評価・縦断面図をたたむ／広げる">▾</button>
         </header>
         <div class="dock-body">
@@ -559,6 +560,60 @@
       </div>
     </form>
   </dialog>
+
+  <!-- 横断図・土量（Ver.1.37。横断・土量の段階②）：画面下のドックの「横断図・土量 ↗」から開く -->
+  <dialog id="dlgXs" class="dialog" aria-labelledby="xsTitle">
+    <div class="xs-wrap">
+      <header class="xs-top">
+        <div class="xs-row">
+          <h2 id="xsTitle">横断図・土量</h2>
+          <select id="xsRoute" title="表示する路線"></select>
+          <div class="xs-stats" id="xsStats"></div>
+          <div class="xs-acts">
+            <button id="xsCsv" class="btn btn-small" title="表示中の路線の横断・土量を CSV（Excel で開ける）で保存します。すべての路線は「② 探索結果」の「⬇ データ出力」から">⬇ CSV</button>
+            <button id="xsClose" class="btn btn-small" title="閉じる（Esc）">✕ 閉じる</button>
+          </div>
+        </div>
+        <div class="xs-row xs-row2">
+          <div class="xs-bal" id="xsBal"></div>
+          <label class="xs-c">土量の変化率（締固め） C <input type="number" id="xsC" class="mini" min="0.5" max="1.5" step="0.01"><span class="info-dot inl" title="地山の土を掘って盛土に使うと、締め固めで体積が変わります。地山 1.0 m³ が締め固めた後に何 m³ になるかの割合です（普通土の標準は 0.90）。&#10;差引（残土・不足）は「切土量 − 盛土量 ÷ C」で、地山の量に換算して出します（正＝残土、負＝不足）。">ⓘ</span></label>
+          <div class="xs-all" id="xsAll"></div>
+        </div>
+        <p class="xs-warn">⚠ 図上の概算です（DEM と図上の線形から計算）。測量に基づく設計・積算の数量に代わるものではありません。路面の高さは自動で求めた仮の計画高です<span class="info-dot inl" title="本機能は、地形に沿って自動で計算した仮の計画高（地盤の高さを路線に沿って約15mで均した路面高）から、概算の土量を出しています。&#10;土量のバランスを調整したいときは、地図上で経由点を山側・谷側へ動かして、探索し直してください（縦断計画〔路床高〕の個別の編集には対応していません）。&#10;本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと。">ⓘ</span></p>
+      </header>
+      <section class="xs-long">
+        <div class="xs-bar">
+          <span class="xs-h">縦断図・土積曲線</span>
+          <span class="xs-leg"><span><i class="ln" style="background:#9aa39e"></i>地盤</span><span><i class="ln" style="background:#2e7d4f"></i>計画路面</span><span><i class="ln" style="background:#8a5420"></i>累加土量</span><span><i class="ln ln-dash"></i>釣り合わせ参考</span><span><i class="xs-tri"></i>手で足した測点</span></span>
+          <span class="xs-add">
+            <button id="xsAddMode" class="btn btn-small" aria-pressed="false" title="押してから縦断図をクリックすると、その地点に測点を追加します（もう一度押すか Esc でやめる）">＋ 測点を追加</button>
+            <label>距離 <input type="number" id="xsAddD" class="mini" min="0" step="0.1"> m</label>
+            <button id="xsAddBtn" class="btn btn-small" title="入れた距離（起点から）に測点を追加します">追加</button>
+          </span>
+        </div>
+        <div class="xs-long-body" id="xsLong"><div id="xsLongSvg"></div><div class="xs-cursor" id="xsCursor" hidden></div><div class="xs-tipbox" id="xsTip" hidden></div></div>
+      </section>
+      <section class="xs-main">
+        <div class="xs-tabs" role="tablist">
+          <button class="xs-tab" role="tab" data-xtab="detail" aria-selected="true">選んだ測点</button>
+          <button class="xs-tab" role="tab" data-xtab="grid" aria-selected="false">断面一覧 <span id="xsCount"></span></button>
+          <span class="xs-hint">縦断図・表・一覧をクリックして測点を選ぶ。← → キーで前後の測点へ</span>
+        </div>
+        <div class="xs-detail" id="xsDetail">
+          <div class="xs-secpane">
+            <div class="xs-sechead" id="xsSecHead"></div>
+            <div class="xs-secsvg" id="xsSec"></div>
+            <div class="xs-secinfo" id="xsSecInfo"></div>
+          </div>
+          <div class="xs-tablewrap">
+            <table class="xs-table"><thead><tr><th>測点</th><th>種類</th><th>追加距離<small>m</small></th><th title="中心の切盛高（＋切土・−盛土）">切盛高<small>m</small></th><th title="切土の断面積">切土<small>m²</small></th><th title="盛土の断面積">盛土<small>m²</small></th><th>断面の形</th><th title="累加土量（地山に換算。＋残土側・−不足側）">累加<small>m³</small></th><th></th></tr></thead><tbody id="xsTbody"></tbody></table>
+          </div>
+        </div>
+        <div class="xs-grid" id="xsGrid" hidden><div class="xs-grid-inner" id="xsGridInner"></div></div>
+      </section>
+      <div class="xs-busy" id="xsBusy" hidden><div class="spinner"></div>横断・土量を計算中…</div>
+    </div>
+  </dialog>
   <dialog id="dlgHelp" class="dialog">
     <form method="dialog">
       <h2>作業道NAVI の使い方</h2>
@@ -589,6 +644,15 @@
         <li><b>排水施設（推奨）</b>：路線の上に、排水施設を置くとよい位置を青い印で示します（<b>横断溝</b>＝路線を横切る短い線、<b>洗い越し</b>＝ひし形）。洗い越しは沢筋・水みちを横断する所、横断溝はヘアピン・スイッチバックの上側の入口手前、縦断の凹部（水の集まる所）、尾根部、沢へ下って入る手前、下って終わる起点（既設の道・親の路線との接続部）や終点の手前、それに長い下り区間の途中に置きます（指針 第2-3・仕様書 第4条・第6条6、兵庫県「森林作業道開設の手引き」の「尾根と谷で排水する」）。国の指針は間隔の数値を決めていないため、間隔は兵庫県の手引きが例示する静岡県の基準を目安にしています（縦断勾配 10%未満 20m・10〜15% 15m・15%以上 10m。侵食されやすい土質では一段短く 15m・10m・10m）。土質は「表示・凡例」の「排水施設（推奨）」の横で切り替えられ、路線は変わりません。評価表の「排水施設（推奨）」にマウスを重ねると内訳が出ます。</li>
         <li><b>データ出力</b>：「② 探索結果」の「<b>⬇ データ出力</b>」で、路線を <b>GeoJSON</b>（平面直角座標系のまま／緯度経度 WGS84）・<b>KML</b>・<b>GPX</b> に書き出せます。すべての路線か選択中の路線を選べ、スイッチバックの踊り場と排水施設の推奨位置も一緒に出力できます。路線ごとに種類・延長・勾配・スイッチバックの数と踊り場の延長・排水施設の数などの属性が付き、ファイルには注意書き（現地踏査の確認）も入ります。QGIS や Google Earth、現場の GPS・ナビアプリで使えます。</li>
         <li><b>横断・土量（CSV）</b>：「⬇ データ出力」の形式で「<b>横断・土量（CSV）</b>」を選ぶと、路線ごとの切土・盛土の量を計算して CSV（Excel で開けます）に書き出します。測点は 20m ごと（No.0、No.1…）と終点、推定カーブの始まり・中央・終わり（BC・MC・EC。曲がりの小さい所〔交角26°未満〕は曲線にしません）、スイッチバック、沢筋の横断などです（1m 以内に重なる測点は1つにまとめます）。各測点で路線に直角な横断をとり、幅員どおりの路面と、切土6分・盛土1割（盛土高2m超は1割2分）ののり面が元の地盤にすり付く所までの切土・盛土の断面積を、読み込んだDEM（0.5mのまま）から求め、平均断面法で土量にします。急なカーブ（交角90°以上・半径10m未満）は、断面の重心が通る長さで土量を直します。分岐点の付け根・スイッチバックの折り返し・既設路網と重なる所は二重に数えません。「<b>土量の変化率（締固め）C</b>」（初期値 0.90。小窓で変えられます）で、差引（残土・不足）を地山の量に換算します。路面の高さは自動で求めた<b>仮の計画高</b>（地盤を路線に沿って約15mで均した高さ）です。路面の中心がほぼ地盤の高さになるため、急斜面では盛土が多め（不足）に出やすくなります。土量の釣り合いを変えたいときは、経由点を山側・谷側へ動かして探索し直してください（縦断計画を1か所ずつ編集する機能はありません）。図上の概算で、測量に基づく設計・積算の数量に代わるものではありません。</li>
+        <li><b>横断図・土量の画面</b>：路線を選び、画面下の「路線の評価・縦断面図」の見出しの右端の「<b>横断図・土量 ↗</b>」を押すと、大きな画面で横断・土量を確かめられます。
+          <ul>
+            <li><b>上の欄</b>：路線の切り替え、延長・測点の数・切土量・盛土量・差引（残土／不足）、「<b>土量の変化率（締固め）C</b>」（データ出力の小窓と共通）、「⬇ CSV」（表示中の路線）、全路線の合計。</li>
+            <li><b>釣り合わせ参考</b>：路線全体の路面を同じだけ少し下げた（＝道の中心を山側へ寄せて切り込んだ）とき、切土と盛土が釣り合う下げ幅と、そのときの土量です。横の「ⓘ」に、なぜ盛土が多めに出るのか、参考値の意味をやさしく説明しています。縦断図・横断図の<b>青緑の点線</b>がその場合です。</li>
+            <li><b>縦断図・土積曲線</b>：上は地盤と計画路面の高さと測点の位置、下は起点から足し上げた土量（累加土量。0 より上＝残土側、下＝不足側）です。クリックでいちばん近い測点を選びます。「<b>＋ 測点を追加</b>」を押してから縦断図をクリックするか、「距離」に起点からの m を入れて「追加」で、好きな位置に測点を足せます（橙の三角。プロジェクトの保存ファイルに入り、「↶ 元に戻す」で戻せます。表の「✕」で削除）。</li>
+            <li><b>選んだ測点</b>：横断図（現況の地盤・計画の路面とのり面・切土〔土色〕と盛土〔茶色〕・断面積・のり勾配）と、全切土／半切半盛／全盛土の別、測点の表です。← → キーで前後の測点へ移れます。</li>
+            <li><b>断面一覧</b>：全測点の横断図を小さな図で並べます（見えている所だけ描くので、測点が多くても軽く動きます）。図をクリックすると「選んだ測点」で大きく表示します。</li>
+          </ul>
+          路面の高さは自動で求めた仮の計画高で、縦断計画（路床高）を1か所ずつ編集する機能はありません。図上の概算です。</li>
       </ol>
       <h3>地図の操作</h3>
       <ul class="help-list">
@@ -601,7 +665,7 @@
         <li>画面右上の「<b>↶ 元に戻す</b>」（Ctrl+Z / ⌘Z）で、点の配置・路線の削除・目安ライン・エリアなどの操作を1手ずつ（最大30手）取り消せます。</li>
         <li><b>DEMの広さと解析の細かさ・使える機能</b>（0.5mメッシュのDEMの場合）：対象エリアを指定すれば、どの広さでも路線を計画する所は 1m 格子で解析し、すべての機能が使えます。指定しないときは DEM全域が対象で、目安ライン・支線（自動）・3D表示はデータのある部分が約60haまでのDEMで使えます。300MB を超えるファイルは、読み込む前に確認が出ます。
           <div id="helpSize" class="dem-size help-size"></div></li>
-        <li><b>作業の保存と続き</b>：画面右上の「<b>保存</b>」（Ctrl+S / ⌘S）で、作業中のデータ一式（座標系・対象エリア・回避エリア・既設路網・幹線・支線・支線（自動）・目安ライン・探索条件）をプロジェクトファイル（.json）に保存します。「<b>開く</b>」でそのファイルを選ぶと続きから編集できます（地図にドラッグしても開けます）。DEM は容量が大きいためファイルに含まれません。開くときに同じDEMを選ぶよう案内が出ます（サンプルは自動で読み込みます）。保存していない変更があると「保存」に黄色の印が付きます。「<b>新規</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
+        <li><b>作業の保存と続き</b>：画面右上の「<b>保存</b>」（Ctrl+S / ⌘S）で、作業中のデータ一式（座標系・対象エリア・回避エリア・既設路網・幹線・支線・支線（自動）・目安ライン・探索条件・横断図の画面で手で足した測点）をプロジェクトファイル（.json）に保存します。「<b>開く</b>」でそのファイルを選ぶと続きから編集できます（地図にドラッグしても開けます）。DEM は容量が大きいためファイルに含まれません。開くときに同じDEMを選ぶよう案内が出ます（サンプルは自動で読み込みます）。保存していない変更があると「保存」に黄色の印が付きます。「<b>新規</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
       </ul>
       <h3>サンプルデータについて</h3>
       <p class="help-lead">「サンプルで試す」の地形は、兵庫県の 50cmメッシュ DEM の一部（600m × 450m。ジグザグに登る線形を試しやすい一様な山腹）を切り出し、Float32 形式に変換して使っています。</p>
@@ -617,6 +681,7 @@
   <script src="js/vector.js"></script>
   <script src="js/viewer.js"></script>
   <script src="js/profile.js"></script>
+  <script src="js/xsview.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

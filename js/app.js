@@ -93,7 +93,7 @@
     autoFails: null,        // 支線（自動）にできなかった目安ラインの区切りと理由 {gid, list:[{pts, why}]}（「つなげず」の内訳）
     guides: null,           // 支線の目安ライン {spacing, lines:[{level, z, pts, length}], baseLines, total, areaHa, sig, roadsSig, stamp}
     areas: [],              // エリア {id, cat:'avoid'|'target', type:'polygon', rings, name} | {..., type:'brush', pts, r}
-    routes: [],             // 路線 {id, kind:'main'|'branch'|'auto', name, color, parent, pts:{start, vias, goal}, result, partial, fail}
+    routes: [],             // 路線 {id, kind:'main'|'branch'|'auto', name, color, parent, pts:{start, vias, goal}, result, partial, fail, xsExtra: 手で足した横断の測点の距離 [m…]}
     sel: null,              // 選択中の路線 id（null＝選択なし）
     kind: 'main',           // ① 探索で選んでいる路線の種類
     hover: null,            // マウスを重ねている路線 {id, map}（map: 地図上でのホバー＝クリックで選択できる）
@@ -2813,24 +2813,41 @@
     `地盤は読み込んだ DEM（0.5m などのまま）。急な曲線（交角 ${E.XS.CORR_IA}°以上・半径 ${E.XS.CORR_R}m 未満）は、断面の重心が通る長さで土量を修正。` +
     `分岐点の付け根・スイッチバックの折り返し・既設路網（幅 ${NET_WIDTH}m とみなす）と重なる所は二重に数えない。推定カーブは線形の曲がり具合から推定（交角 ${E.XS.CURVE_IA}°未満〔内角 ${180 - E.XS.CURVE_IA}°以上〕は曲線としない）。` +
     `断面の形は、路面の両端ののり面の種類（両端とも切土＝全切土、両端とも盛土＝全盛土、切土と盛土＝半切半盛）。`;
+  const BAL_NOTE_SHORT = '路線全体の路面を同じだけ下げた（＝道の中心を山側へ寄せて切り込んだ）とき、差引が 0 になる下げ幅とそのときの土量。図上の目安';
+  const BAL_NOTE = '【なぜ盛土が多めに出るのか】\nいまの仮の計画高は、道の中心を元の斜面の高さに合わせています。谷側へ土を盛る斜面（盛土 1割＝高さ 1 に横 1）は、山側を削る斜面（切土 6分＝高さ 1 に横 0.6）よりゆるやかで、長く広がります。そのため、中心を斜面に合わせると、計算上どうしても盛土の量が多くなります。\n' +
+    '【釣り合わせた場合の参考値とは】\n実際の現場では、土が足りなくならないよう、山側へ寄って切り込みながら道を作ります。計画の上で路面を少し下げる（山側へめり込ませる）ことは、現場で道の中心を山側へずらして切り込むことと同じ意味です。\n' +
+    'ここでは、路線全体の路面を同じだけ下げたときに、切土と盛土（締め固めた盛土を地山の量に換算）が釣り合う下げ幅と、そのときの土量を示します。縦断図の青緑の点線（累加土量）と、横断図の青緑の点線（路面）がその場合です。図上の目安なので、実際の切り込み方は現地で決めてください。';
   const EW_PLAN = 'この土量は、地形に沿って自動で求めた仮の計画高による概算です。路面の中心がほぼ地盤の高さになるため、急斜面では盛土が多め（不足）に出やすくなります。土量の釣り合いを変えたいときは、地図で経由点を山側・谷側へ動かして探索し直してください（縦断計画〔路床高〕を1か所ずつ編集する機能はありません）。';
-  /** 横断・土量を Worker で計算する（routes＝計算する路線。重なりは全路線と既設路網で判定する） */
-  function calcEarthwork(routes) {
-    const order = KINDS.flatMap((k) => S.routes.filter((r) => r.kind === k && r.result));
+  /** 横断・土量のある路線（探索済み。数える順＝幹線 → 支線 → 支線（自動）、各種類の中は一覧の順） */
+  const ewRoutes = () => KINDS.flatMap((k) => S.routes.filter((r) => r.kind === k && r.result));
+  /**
+   * 横断・土量を Worker で計算する（routes＝計算する路線。重なりは全路線と既設路網で判定する）。
+   * opts.C：土量の変化率（与えると釣り合わせの参考 balance も求める）、opts.sections：横断図用の地盤の形も付ける
+   */
+  function calcEarthwork(routes, opts = {}) {
     return call('earthwork', {
-      routes: order.map((r) => ({ key: r.id, width: r.result.stats.width, profile: r.result.profile, sbs: r.result.switchbacks || [] })),
+      routes: ewRoutes().map((r) => ({ key: r.id, width: r.result.stats.width, profile: r.result.profile, sbs: r.result.switchbacks || [], extra: r.xsExtra || [] })),
       nets: S.networks.flatMap((n) => n.lines.map((l) => l.pts)),
-      opts: { keys: routes.map((r) => r.id), netWidth: NET_WIDTH },
+      opts: { keys: routes.map((r) => r.id), netWidth: NET_WIDTH, C: opts.C, sections: opts.sections },
     });
   }
+  /** 差引（地山換算）＝切土量 − 盛土量 ÷ C と、その判定 */
+  const ewNet = (cut, fill, C) => cut - fill / C;
+  const ewJudge = (v) => (v > 0.05 ? '残土' : v < -0.05 ? '不足' : '釣り合い');
+  /** 釣り合わせの参考の文（CSV・画面共通）。b＝earthwork の balance */
+  const balText = (b) => (!b ? '' : !b.reach ? `路面を ${E.XS.BAL_MAX} m ${b.dz > 0 ? '下げ' : '上げ'}ても釣り合わない`
+    : Math.abs(b.dz) < 0.005 ? '釣り合っている' : `路面を ${fmt(Math.abs(b.dz), 2)} m ${b.dz > 0 ? '下げる' : '上げる'}`);
+  /** 符号つきの数（＋・−。丸めて 0 なら符号なし） */
+  const signed = (v, d = 1) => { const r = Math.round(v * 10 ** d) / 10 ** d; return `${r > 0 ? '+' : r < 0 ? '−' : ''}${fmt(Math.abs(r), d)}`; };
   const csvCell = (v) => { const t = v == null ? '' : String(v); return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   /** 横断・土量の CSV（Excel で開けるよう、文字コードの印 BOM と CRLF の改行） */
   async function exportEarthwork(routes, scope) {
     let res;
-    try { res = await calcEarthwork(routes); } catch (e) { toast('横断・土量を計算できませんでした（' + e.message + '）。', true); return; }
-    const C = compaction(), byKey = new Map(res.map((x) => [x.key, x]));
+    const C = compaction();
+    try { res = await calcEarthwork(routes, { C }); } catch (e) { toast('横断・土量を計算できませんでした（' + e.message + '）。', true); return; }
+    const byKey = new Map(res.map((x) => [x.key, x]));
     const f2 = (v) => (v == null || v !== v ? '' : v.toFixed(2)), f1 = (v) => (v == null || v !== v ? '' : v.toFixed(1));
-    const net = (c, f) => c - f / C, judge = (v) => (v > 0.05 ? '残土' : v < -0.05 ? '不足' : '釣り合い');
+    const net = (c, f) => ewNet(c, f, C);
     const SIDE = { cut: '切土', fill: '盛土' }, LR = { L: '左', R: '右' };
     const rows = [
       ['作業道NAVI 横断・土量（概算）'],
@@ -2839,18 +2856,22 @@
       ['計算の方法', EW_METHOD],
       ['差引・累加土量', '差引（地山換算）＝ 切土量 − 盛土量 ÷ C。正＝残土、負＝不足。累加土量は、起点から同じ換算で足し上げた値（土積曲線）。'],
       ['縦断計画', EW_PLAN],
+      ['釣り合わせ参考', `${BAL_NOTE_SHORT}（路線ごと。正＝下げる、負＝上げる。±${E.XS.BAL_MAX} m で釣り合わなければ空欄）`],
       ['注意', `本横断・土量は、DEMと図上の線形から求めた概算であり、現地測量（縦断・横断測量）に基づく設計や積算の数量に代わるものではありません。${DISCLAIMER}。`],
       [],
       ['［路線別の集計］'],
-      ['路線', '種類', '延長(m)', '幅員(m)', '測点数', '切土量(m3)', '盛土量(m3)', '差引・地山換算(m3)', '残土／不足', '推定カーブ', 'スイッチバック'],
+      ['路線', '種類', '延長(m)', '幅員(m)', '測点数（踊り場を含む）', '切土量(m3)', '盛土量(m3)', '差引・地山換算(m3)', '残土／不足', '推定カーブ', 'スイッチバック',
+        '釣り合わせ参考：路面の下げ(m)', '釣り合わせ参考：切土量(m3)', '釣り合わせ参考：盛土量(m3)'],
     ];
     let tl = 0, tc = 0, tf = 0;
     for (const r of routes) {
       const e = byKey.get(r.id), v = net(e.cut, e.fill);
       tl += e.length; tc += e.cut; tf += e.fill;
-      rows.push([r.name, KIND[r.kind].label, f1(e.length), f1(r.result.stats.width), e.stations.length, f1(e.cut), f1(e.fill), f1(v), judge(v), e.curves.length, e.spurs.length]);
+      const b = e.balance && e.balance.reach ? e.balance : null;
+      rows.push([r.name, KIND[r.kind].label, f1(e.length), f1(r.result.stats.width), e.stations.length + e.spurs.reduce((t, sp) => t + sp.stations.length, 0), f1(e.cut), f1(e.fill), f1(v), ewJudge(v), e.curves.length, e.spurs.length,
+        b ? f2(b.dz) : '', b ? f1(b.cut) : '', b ? f1(b.fill) : '']);
     }
-    if (routes.length > 1) rows.push(['合計', '', f1(tl), '', '', f1(tc), f1(tf), f1(net(tc, tf)), judge(net(tc, tf))]);
+    if (routes.length > 1) rows.push(['合計', '', f1(tl), '', '', f1(tc), f1(tf), f1(net(tc, tf)), ewJudge(net(tc, tf))]);
     rows.push([], ['［推定カーブ］'], ['路線', '曲線', '向き', 'BC(m)', 'MC(m)', 'EC(m)', '交角IA(°)', '半径R(m)', '土量の修正']);
     for (const r of routes) byKey.get(r.id).curves.forEach((c, k) => rows.push([r.name, `曲線${k + 1}`, c.dir > 0 ? '左' : '右', f2(c.bc), f2(c.mc), f2(c.ec), f1(c.ia), f1(c.r), c.corr ? 'する（急な曲線）' : '']));
     rows.push([], ['［測点ごとの横断と土量］'], ['路線', '測点', '種類', '追加距離(m)', '区間距離(m)', 'X(m)', 'Y(m)', '地盤高(m)', '計画路面高(m)', '中心の切盛高(m)',
@@ -2891,7 +2912,299 @@
     const tag = fileTag(scope, routes);
     download(text, `sagyodo-navi_${tag}_横断土量_${timeStamp()}.csv`, 'text/csv');
     const v = net(tc, tf);
-    toast(`${routes.length} 路線の横断・土量を CSV で出力しました（切土 ${fmt(tc)} m³・盛土 ${fmt(tf)} m³・差引 ${v >= 0 ? '+' : ''}${fmt(v)} m³〔${judge(v)}〕）。図上の概算です。`);
+    toast(`${routes.length} 路線の横断・土量を CSV で出力しました（切土 ${fmt(tc)} m³・盛土 ${fmt(tf)} m³・差引 ${signed(v, 0)} m³〔${ewJudge(v)}〕）。図上の概算です。`);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 横断図・土量の画面（Ver.1.37。横断・土量の段階②）
+   *  画面下のドックの「横断図・土量 ↗」から開く大きな小窓。上：路線・土量・釣り合わせの参考・C、中：縦断図と土積曲線（クリックで測点を選ぶ・足す）、
+   *  下：選んだ測点の横断図と測点の表／断面一覧（見えている所だけ描く）。描画は xsview.js（SVG）。
+   *  路線を開くたびに、その路線だけ詳しく（横断図の地盤の形・釣り合わせの参考つき）計算し、全路線の合計は形を付けずに計算する
+   * ------------------------------------------------------------------ */
+  const XSV = {
+    rid: null,          // 表示中の路線 id
+    det: new Map(),     // 路線 id → { e: earthwork の結果（断面の形・釣り合わせの参考つき）, C: 計算した変化率 }
+    tot: new Map(),     // 路線 id → { cut, fill }（全路線の合計）
+    rows: [],           // 表の行 [{ s: 測点, spur: 踊り場の番号（0＝本線）, j: 本線の測点の番号, at: 縦断図の距離, cum, bal: 累加土量（ふだん・釣り合わせ） }]
+    sel: 0,             // 選んでいる行
+    tab: 'detail',      // 'detail'（選んだ測点）| 'grid'（断面一覧）
+    adding: false,      // 「＋ 測点を追加」中（縦断図のクリックで測点を足す）
+    chart: null,        // 縦断図の距離⇔横位置 { x0, x1, length }
+    memo: new Map(),    // 断面一覧の図（行の番号 → SVG）
+    memoW: 0,           // memo の札の幅
+    ro: null,           // 図の枠の大きさの監視（描き直す）
+  };
+  const XS_CARD = { w: 232, h: 176, gap: 10 };   // 断面一覧の札の大きさ px（w は最小の幅。.xs-card の高さと同じ）
+  const typeCls = (t) => ({ 全切土: 'ty-cut', 半切半盛: 'ty-half', 全盛土: 'ty-fill', なし: 'ty-none' }[t] || 'ty-skip');
+  const tagText = (s) => s.tags.map((t) => (/^No\.\d+$/.test(t) ? '' : t)).filter(Boolean).join('・') || '定点';
+  const xsDet = () => XSV.det.get(XSV.rid);
+  /** 土量の変化率 C を変える（データ出力の小窓と横断図の画面で共通。ブラウザに覚える） */
+  function setCompaction(v) {
+    const c = clamp(Number(v) || 0.9, 0.5, 1.5).toFixed(2);
+    $('expC').value = $('xsC').value = c;
+    try { localStorage.setItem(COMPACT_KEY, c); } catch (e) { /* 保存不可 */ }
+  }
+  async function openXs() {
+    const list = ewRoutes();
+    if (!list.length) return;
+    if (S.busy || routeQueue.size) { toast('探索中は開けません。終わってからもう一度押してください。', true); return; }
+    const sel = selRoute();
+    XSV.rid = (sel && sel.result ? sel : list[0]).id;
+    XSV.det.clear(); XSV.tot.clear(); XSV.memo.clear();
+    XSV.tab = 'detail'; XSV.rows = []; XSV.sel = 0;
+    setXsAdding(false);
+    $('xsRoute').innerHTML = list.map((r) => `<option value="${r.id}">${escapeHtml(r.name)}（${fmt(r.result.stats.length)} m）</option>`).join('');
+    $('xsRoute').value = XSV.rid;
+    $('xsC').value = compaction().toFixed(2);
+    $('xsAddD').value = '';
+    $('xsLongSvg').innerHTML = $('xsSec').innerHTML = $('xsTbody').innerHTML = $('xsSecHead').innerHTML = $('xsSecInfo').innerHTML = $('xsStats').innerHTML = $('xsBal').innerHTML = '';
+    renderXsTab();
+    $('dlgXs').showModal();
+    if (!XSV.ro) { let q = 0; XSV.ro = new ResizeObserver(() => { if (!q) q = requestAnimationFrame(() => { q = 0; renderXsView(); }); }); }
+    for (const id of ['xsLong', 'xsSec', 'xsGrid']) XSV.ro.observe($(id));   // 縦断図・横断図・断面一覧の枠の大きさが変わったら描き直す（1コマに1回。閉じると外す）
+    await loadXs();
+    // 全路線の合計（横断図の形は付けずに、まとめて計算）
+    if (list.length > 1) {
+      renderXsAll();
+      try { for (const e of await calcEarthwork(list)) if (!XSV.tot.has(e.key)) XSV.tot.set(e.key, { cut: e.cut, fill: e.fill }); } catch (e) { /* 合計は出さない */ }
+      renderXsAll();
+    }
+  }
+  /** 表示中の路線を（必要なら計算して）表示する。keepD：選んでおく測点の距離 */
+  async function loadXs(keepD) {
+    const r = routeById(XSV.rid), C = compaction(), have = XSV.det.get(XSV.rid);
+    if (!r || !r.result) return;
+    if (!have || have.C !== C) {
+      $('xsBusy').hidden = false;
+      try {
+        const [e] = await calcEarthwork([r], { C, sections: true });
+        XSV.det.set(r.id, { e, C });
+        XSV.tot.set(r.id, { cut: e.cut, fill: e.fill });
+      } catch (err) { toast('横断・土量を計算できませんでした（' + err.message + '）。', true); return; } finally { if (XSV.rid === r.id) $('xsBusy').hidden = true; }
+      if (XSV.rid !== r.id || !$('dlgXs').open || C !== compaction()) return;   // 計算の間に路線・C を変えた（あとの呼び出しが描く）か、閉じた
+    }
+    buildXsRows(keepD);
+    renderXs();
+  }
+  /** 表の行（本線の測点、スイッチバックの測点の下に踊り場の測点）と累加土量 */
+  function buildXsRows(keepD) {
+    const { e, C } = xsDet(), b = e.balance;
+    const rows = [];
+    let cum = 0, bc = 0;
+    e.stations.forEach((s, j) => {
+      cum += ewNet(s.vCut, s.vFill, C);
+      if (b) bc += ewNet(b.vc[j], b.vf[j], C);
+      rows.push({ s, spur: 0, j, at: s.d, cum, bal: bc });
+      e.spurs.forEach((sp, k) => {
+        if (!s.tags.includes(`SB${sp.no}`)) return;
+        for (const t of sp.stations) { cum += ewNet(t.vCut, t.vFill, C); rows.push({ s: t, spur: sp.no, j, at: s.d, cum, bal: bc }); }
+        if (b) bc += ewNet(b.spurs[k].cut, b.spurs[k].fill, C);
+      });
+    });
+    XSV.rows = rows;
+    XSV.memo.clear();
+    const i = keepD == null ? -1 : rows.findIndex((x) => !x.spur && Math.abs(x.s.d - keepD) < 0.05);
+    XSV.sel = i >= 0 ? i : Math.min(XSV.sel, rows.length - 1);
+    $('xsTbody').innerHTML = rows.map((x, i) => {
+      const s = x.s, del = s.tags.includes('任意') ? `<button class="xs-x" data-del="${s.d}" title="手で足した測点を削除します">✕</button>` : '';
+      return `<tr data-i="${i}" class="${x.spur ? 'spur' : ''}${s.skip ? ' skip' : ''}"><td>${escapeHtml(s.name)}</td><td>${escapeHtml(x.spur ? '踊り場' : tagText(s))}</td>` +
+        `<td>${x.spur ? '' : fmt(s.d, 1)}</td><td>${s.skip ? '' : signed(s.center, 2)}</td><td>${s.skip ? '' : fmt(s.cut, 2)}</td><td>${s.skip ? '' : fmt(s.fill, 2)}</td>` +
+        `<td><span class="xs-type ${typeCls(s.type)}">${s.type}</span></td><td>${signed(x.cum)}</td><td>${del}</td></tr>`;
+    }).join('');
+    $('xsCount').textContent = `（${rows.length}）`;
+  }
+  function renderXs() {
+    const { e, C } = xsDet(), v = ewNet(e.cut, e.fill, C), j = ewJudge(v);
+    $('xsStats').innerHTML = `<span>延長 <b>${fmt(e.length)}</b> m</span><span>測点 <b>${XSV.rows.length}</b></span>` +
+      `<span class="xs-cut">切土 <b>${fmt(e.cut)}</b> m³</span><span class="xs-fill">盛土 <b>${fmt(e.fill)}</b> m³</span>` +
+      `<span>差引 <b>${signed(v, 0)}</b> m³<i class="xs-judge ${j === '残土' ? 'j-out' : j === '不足' ? 'j-short' : 'j-even'}">${j}</i>${infoDot('差引＝切土量 − 盛土量 ÷ C（地山の量に換算）。正＝残土（土が余る）、負＝不足（盛土に使う土が足りない）。踊り場の土量を含みます。')}</span>`;
+    const b = e.balance;
+    let bal = '';
+    if (b && b.reach && Math.abs(b.dz) >= 0.005) {
+      // 路面を下げる量を、地盤の横断の傾き（中央値）で「中心を山側へ寄せる」幅に直す（緩い斜面では出さない）
+      const hw = e.width / 2, at = (s, t) => s.gr[Math.round((t + e.xsW) / E.XS.GR_STEP)];
+      const tans = e.stations.filter((s) => !s.skip).map((s) => Math.abs(at(s, hw) - at(s, -hw)) / (2 * hw)).filter((t) => t === t).sort((a, c) => a - c);
+      const tm = tans[tans.length >> 1] || 0, shift = tm > Math.tan(5 * Math.PI / 180) ? Math.abs(b.dz) / tm : 0;
+      bal = `釣り合わせ参考：<b>${balText(b)}</b>${shift ? `（≒ 中心を${b.dz > 0 ? '山' : '谷'}側へ約 ${fmt(shift, 1)} m 寄せる）` : ''}と、切土 <b>${fmt(b.cut)}</b>・盛土 <b>${fmt(b.fill)}</b> m³ で釣り合います`;
+    } else if (b) bal = `釣り合わせ参考：${balText(b)}`;
+    $('xsBal').innerHTML = bal + infoDot(BAL_NOTE);
+    renderXsAll();
+    renderXsView();
+  }
+  /** 全路線の合計（2路線以上のとき） */
+  function renderXsAll() {
+    const list = ewRoutes();
+    if (list.length < 2) { $('xsAll').textContent = ''; return; }
+    if (list.some((r) => !XSV.tot.has(r.id))) { $('xsAll').textContent = `全 ${list.length} 路線の合計を計算中…`; return; }
+    let c = 0, f = 0;
+    for (const r of list) { const t = XSV.tot.get(r.id); c += t.cut; f += t.fill; }
+    const v = ewNet(c, f, compaction());
+    $('xsAll').textContent = `全 ${list.length} 路線の合計：切土 ${fmt(c)}・盛土 ${fmt(f)}・差引 ${signed(v, 0)} m³（${ewJudge(v)}）`;
+  }
+  /** 大きさで変わる所（縦断図・横断図・断面一覧）を描き直す */
+  function renderXsView() {
+    if (!$('dlgXs').open || !xsDet()) return;
+    renderXsLong();
+    if (XSV.tab === 'detail') renderXsDetail(); else renderXsGrid();
+  }
+  function renderXsLong() {
+    const r = routeById(XSV.rid), { e } = xsDet(), box = $('xsLong');
+    const w = box.clientWidth, h = Math.round(clamp($('dlgXs').clientHeight * 0.24, 160, 220));
+    const main = XSV.rows.filter((x) => !x.spur);
+    const out = XSView.longChart({ w, h, p: r.result.profile, st: main.map((x) => x.s), cum: main.map((x) => x.cum), bal: e.balance && e.balance.reach ? main.map((x) => x.bal) : null, sel: XSV.rows[XSV.sel] ? XSV.rows[XSV.sel].at : null });
+    $('xsLongSvg').innerHTML = out.svg;
+    XSV.chart = out;
+  }
+  const xsOpts = (compact) => { const { e } = xsDet(); return { hw: e.width / 2, W: e.xsW, step: E.XS.GR_STEP, dz: e.balance && e.balance.reach ? e.balance.dz : null, compact }; };
+  function renderXsDetail() {
+    const x = XSV.rows[XSV.sel];
+    if (!x) return;
+    const s = x.s, box = $('xsSec');
+    const manual = s.tags.includes('任意');
+    const o = xsOpts(false);
+    $('xsSecHead').innerHTML = `<b>${escapeHtml(s.name)}</b><span class="xs-tags">${escapeHtml(x.spur ? '踊り場（スイッチバックの行き止まり）' : tagText(s))}</span><span class="xs-type ${typeCls(s.type)}">${s.type}</span>` +
+      (o.dz && !s.skip ? `<span class="xs-legbal"><i class="ln ln-dash"></i>釣り合わせ参考の路面（${signed(-o.dz, 2)} m）</span>` : '') +
+      (manual ? `<button class="btn btn-small" data-del="${s.d}">✕ この測点を削除</button>` : '');
+    const side = (q) => {
+      if (!q || !q.kind) return 'なし';
+      return `${q.kind === 'cut' ? '切土' : '盛土'} 幅 ${fmt(q.e, 2)} m・高さ ${fmt(q.h, 2)} m（1:${fmt(q.m, 1)}）` + (q.clip ? '・ほかの道まで' : !q.reach ? `・${E.XS.REACH} m 以内で地盤に届かない（構造物を検討）` : '');
+    };
+    const kv = s.skip ? [['追加距離', x.spur ? `踊り場 +${fmt(s.d, 1)} m` : `${fmt(s.d, 2)} m`], ['累加土量', `${signed(x.cum)} m³（地山）`], ['', '分岐点・折り返し・既設路網と重なるため、この横断は数えません']] : [
+      ['追加距離', x.spur ? `踊り場 +${fmt(s.d, 1)} m` : `${fmt(s.d, 2)} m`], ['中心の切盛高', `${signed(s.center, 2)} m（${s.center >= 0 ? '切土' : '盛土'}）`],
+      ['地盤高', `${fmt(s.ground, 2)} m`], ['計画路面高', `${fmt(s.road, 2)} m`],
+      ['切土断面積', `${fmt(s.cut, 2)} m²`], ['盛土断面積', `${fmt(s.fill, 2)} m²`],
+      ['区間の土量', s.vCut || s.vFill ? `切土 ${fmt(s.vCut, 1)}・盛土 ${fmt(s.vFill, 1)} m³（前の測点から${s.corr ? '・急な曲線で修正' : ''}）` : '—'], ['累加土量', `${signed(x.cum)} m³（地山）`],
+      ['左ののり面', side(s.L)], ['右ののり面', side(s.R)],
+    ];
+    $('xsSecInfo').innerHTML = kv.map(([k, v]) => (k ? `<dt>${k}</dt><dd>${v}</dd>` : `<dd class="xs-wide">${v}</dd>`)).join('');
+    box.innerHTML = XSView.section(s, Object.assign({ w: box.clientWidth, h: box.clientHeight }, o));   // 下の欄を入れてから、残りの大きさで描く
+    const tb = $('xsTbody');
+    tb.querySelectorAll('tr.sel').forEach((tr) => tr.classList.remove('sel'));
+    const tr = tb.querySelector(`tr[data-i="${XSV.sel}"]`);
+    if (tr) { tr.classList.add('sel'); tr.scrollIntoView({ block: 'nearest' }); }
+  }
+  /** 断面一覧の列の数と札の幅（幅いっぱいに並べる） */
+  const xsCols = () => { const W = $('xsGrid').clientWidth, { w, gap } = XS_CARD, cols = Math.max(1, Math.floor((W + gap) / (w + gap))); return { cols, w: Math.floor((W + gap) / cols) - gap }; };
+  /** 断面一覧：札を格子に並べ、見えている行（と前後1行）だけ描く（数百の断面でも重くならないように） */
+  function renderXsGrid() {
+    const box = $('xsGrid'), inner = $('xsGridInner'), n = XSV.rows.length, { h, gap } = XS_CARD, { cols, w } = xsCols(), rh = h + gap, nr = Math.ceil(n / cols);
+    if (XSV.memoW !== w) { XSV.memo.clear(); XSV.memoW = w; }   // 札の幅が変わったら図を描き直す
+    inner.style.height = `${nr * rh}px`;
+    const r0 = Math.max(0, Math.floor(box.scrollTop / rh) - 1), r1 = Math.min(nr - 1, Math.ceil((box.scrollTop + box.clientHeight) / rh) + 1);
+    let html = '';
+    for (let r = r0; r <= r1; r++) {
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        if (i >= n) break;
+        const x = XSV.rows[i], s = x.s;
+        if (!XSV.memo.has(i)) XSV.memo.set(i, XSView.section(s, Object.assign({ w: w - 2, h: h - 46 }, xsOpts(true))));
+        html += `<div class="xs-card${i === XSV.sel ? ' sel' : ''}" data-i="${i}" style="left:${c * (w + gap)}px;top:${r * rh}px;width:${w}px">` +
+          `<div class="xs-card-h"><b>${escapeHtml(s.name)}</b><span class="xs-tags">${escapeHtml(x.spur ? '踊り場' : tagText(s))}</span><span class="xs-type ${typeCls(s.type)}">${s.type}</span></div>` +
+          `${XSV.memo.get(i)}<div class="xs-card-f">${s.skip ? '数えない' : `切土 ${fmt(s.cut, 2)}・盛土 ${fmt(s.fill, 2)} m²`}</div></div>`;
+      }
+    }
+    inner.innerHTML = html;
+  }
+  function renderXsTab() {
+    document.querySelectorAll('#dlgXs .xs-tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.xtab === XSV.tab)));
+    $('xsDetail').hidden = XSV.tab !== 'detail';
+    $('xsGrid').hidden = XSV.tab !== 'grid';
+  }
+  function selectXs(i, tab) {
+    if (!XSV.rows.length) return;
+    XSV.sel = clamp(i, 0, XSV.rows.length - 1);
+    if (tab) { XSV.tab = tab; renderXsTab(); }
+    renderXsLong();
+    if (XSV.tab === 'detail') renderXsDetail();
+    else {
+      // 選んだ札が見えるようにスクロールして描き直す
+      const box = $('xsGrid'), top = Math.floor(XSV.sel / xsCols().cols) * (XS_CARD.h + XS_CARD.gap);
+      if (top < box.scrollTop || top + XS_CARD.h > box.scrollTop + box.clientHeight) box.scrollTop = top - XS_CARD.gap;
+      renderXsGrid();
+    }
+  }
+  function setXsAdding(on) {
+    XSV.adding = on;
+    $('xsAddMode').setAttribute('aria-pressed', String(on));
+    $('xsLong').classList.toggle('adding', on);
+  }
+  /** 起点から d m に最も近い本線の測点の行 */
+  const xsNearest = (d) => { let b = -1; XSV.rows.forEach((q, i) => { if (!q.spur && (b < 0 || Math.abs(q.s.d - d) < Math.abs(XSV.rows[b].s.d - d))) b = i; }); return b; };
+  /** 縦断図の横位置 → 起点からの距離 */
+  const xsDistAt = (clientX) => { const c = XSV.chart, r = $('xsLong').getBoundingClientRect(); return clamp((clientX - r.left - c.x0) / (c.x1 - c.x0), 0, 1) * c.length; };
+  /** 手で足した測点を増やす・消す（路線の xsExtra。プロジェクトに保存し、「元に戻す」で戻せる） */
+  async function addXsStation(d) {
+    const r = routeById(XSV.rid), { e } = xsDet();
+    d = Math.round(d * 10) / 10;
+    if (!(d > 0 && d < e.length)) { toast(`起点から 0〜${fmt(e.length, 1)} m の間の距離を入れてください。`, true); return; }
+    const near = XSV.rows.findIndex((x) => !x.spur && Math.abs(x.s.d - d) < 0.05);
+    if (near >= 0) { selectXs(near, 'detail'); toast(`${XSV.rows[near].s.name} にはもう測点があります。`); return; }
+    remember('横断の測点の追加');
+    r.xsExtra = [...(r.xsExtra || []), d].sort((a, b) => a - b);
+    XSV.det.delete(r.id);
+    XSV.tab = 'detail'; renderXsTab();
+    await loadXs(d);
+    const x = XSV.rows[XSV.sel];
+    toast(`${x ? x.s.name + ' に' : ''}測点を追加しました（プロジェクトの保存ファイルにも入ります）。`);
+  }
+  async function removeXsStation(d) {
+    const r = routeById(XSV.rid);
+    remember('横断の測点の削除');
+    r.xsExtra = (r.xsExtra || []).filter((x) => Math.abs(x - d) > 0.05);
+    XSV.det.delete(r.id);
+    await loadXs(d);
+    toast('手で足した測点を削除しました。');
+  }
+  function bindXs() {
+    const dlg = $('dlgXs');
+    $('btnXs').onclick = openXs;
+    $('xsClose').onclick = () => dlg.close();
+    dlg.addEventListener('close', () => { setXsAdding(false); $('xsTip').hidden = $('xsCursor').hidden = true; if (XSV.ro) XSV.ro.disconnect(); });
+    // Esc：測点を足すモードの間は、モードだけやめる（小窓は閉じない）
+    dlg.addEventListener('cancel', (e) => { if (XSV.adding) { e.preventDefault(); setXsAdding(false); } });
+    $('xsRoute').onchange = () => { XSV.rid = +$('xsRoute').value; XSV.sel = 0; $('xsGrid').scrollTop = 0; loadXs(); };
+    $('xsC').onchange = () => { const x = XSV.rows[XSV.sel]; setCompaction($('xsC').value); loadXs(x && !x.spur ? x.s.d : null); };
+    $('xsCsv').onclick = () => exportEarthwork([routeById(XSV.rid)], 'sel');
+    $('xsAddMode').onclick = () => setXsAdding(!XSV.adding);
+    const addTyped = () => { const v = parseFloat($('xsAddD').value); if (v === v) addXsStation(v); else toast('起点からの距離（m）を入れてください。', true); };
+    $('xsAddBtn').onclick = addTyped;
+    $('xsAddD').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addTyped(); } };
+    document.querySelectorAll('#dlgXs .xs-tab').forEach((b) => { b.onclick = () => selectXs(XSV.sel, b.dataset.xtab); });
+    // 縦断図：マウスの所の距離・高さ・累加土量を出し、クリックで最寄りの測点を選ぶ（測点を足すモードではその地点に足す）
+    const long = $('xsLong');
+    long.addEventListener('mousemove', (ev) => {
+      if (!XSV.chart || !xsDet()) return;
+      const d = xsDistAt(ev.clientX), c = XSV.chart, x = c.x0 + (c.x1 - c.x0) * d / c.length, p = routeById(XSV.rid).result.profile, i = profileIndex(p, d);
+      const near = XSV.rows[xsNearest(d)];
+      $('xsCursor').style.left = `${x}px`; $('xsCursor').hidden = false;
+      const tip = $('xsTip');
+      tip.innerHTML = `${fmt(d, 1)} m　地盤 ${fmt(p.elev[i], 1)} m・路面 ${fmt(p.road[i], 1)} m<br>${XSV.adding ? 'クリックでここに測点を追加' : `クリックで ${escapeHtml(near.s.name)} を表示`}`;
+      tip.hidden = false;
+      tip.style.left = `${clamp(x + 10, 0, long.clientWidth - tip.offsetWidth)}px`;
+    });
+    long.addEventListener('mouseleave', () => { $('xsTip').hidden = $('xsCursor').hidden = true; });
+    long.addEventListener('click', (ev) => {
+      if (!XSV.chart || !xsDet()) return;
+      const d = xsDistAt(ev.clientX);
+      if (XSV.adding) { setXsAdding(false); addXsStation(d); return; }
+      selectXs(xsNearest(d));
+    });
+    $('xsTbody').addEventListener('click', (ev) => {
+      const del = ev.target.closest('[data-del]');
+      if (del) { removeXsStation(+del.dataset.del); return; }
+      const tr = ev.target.closest('tr[data-i]');
+      if (tr) selectXs(+tr.dataset.i);
+    });
+    $('xsSecHead').addEventListener('click', (ev) => { const del = ev.target.closest('[data-del]'); if (del) removeXsStation(+del.dataset.del); });
+    $('xsGrid').addEventListener('click', (ev) => { const c = ev.target.closest('.xs-card'); if (c) selectXs(+c.dataset.i, 'detail'); });
+    let gridRaf = 0;
+    $('xsGrid').addEventListener('scroll', () => { cancelAnimationFrame(gridRaf); gridRaf = requestAnimationFrame(renderXsGrid); });
+    // ← → ↑ ↓：前後の測点（文字を入れる欄・プルダウンでは使わない）
+    dlg.addEventListener('keydown', (e) => {
+      if (e.target.matches('input, select, textarea') || !XSV.rows.length) return;
+      const k = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+      if (k) { e.preventDefault(); selectXs(XSV.sel + k); }
+    });
   }
 
   /* ------------------------------------------------------------------ *
@@ -2932,6 +3245,7 @@
       routes: S.routes.map((r) => ({
         id: r.id, kind: r.kind, name: r.name, parent: r.parent, pts: r.pts, guide: r.guide || null, gid: r.gid,
         result: r.result ? { line: r.result.line, switchbacks: r.result.switchbacks || [], gridRes: r.result.gridRes } : null,
+        xsExtra: r.xsExtra && r.xsExtra.length ? r.xsExtra : undefined,   // 手で足した横断の測点（Ver.1.37）
         partial: r.partial || null, fail: r.fail ? { reason: r.fail.reason } : null,
       })),
     };
@@ -3020,6 +3334,7 @@
       id: q.id, kind: KINDS.includes(q.kind) ? q.kind : 'branch', name: q.name, parent: q.parent ?? null,
       pts: { start: q.pts.start || null, vias: q.pts.vias || [], goal: q.pts.goal || null },
       result: null, partial: q.partial || null, fail: q.fail || null, guide: q.guide || null, gid: q.gid,
+      xsExtra: Array.isArray(q.xsExtra) ? q.xsExtra.filter((d) => d > 0) : undefined,
     }));
     nextId = 1 + Math.max(0, ...routes.map((r) => r.id), ...S.areas.map((a) => a.id), ...S.networks.map((n) => n.id));
     S.routes = routes;
@@ -3063,6 +3378,7 @@
     const box = $('resultBox');
     const r = selRoute();
     const res = r && r.result;
+    $('btnXs').disabled = !res;
     $('dockRoute').innerHTML = r ? `<i class="rsw" style="background:${colorOf(r)}"></i>${escapeHtml(r.name)}` : '';
     if (!res && !(r && r.fail)) {
       box.className = 'eval-pane muted small';
@@ -3167,8 +3483,10 @@
     }
   }
   let toastTimer = 0;
+  const toastHome = $('toast').parentNode;
   function toast(msg, isError) {
     const t = $('toast');
+    (document.querySelector('dialog[open]') || toastHome).append(t);   // 小窓を開いている間は小窓の中に出す（小窓の後ろに隠れないように。Ver.1.37）
     t.textContent = msg; t.className = 'toast' + (isError ? ' error' : ''); t.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (t.hidden = true), isError ? 7000 : 5500);
@@ -3370,10 +3688,8 @@
     document.querySelectorAll('input[name="expFmt"]').forEach((el) => { el.onchange = syncExportFmt; });
     // 土量の変化率（締固め）C：ブラウザに保存（「新規」で初期値 0.90 に戻る）
     try { const v = localStorage.getItem(COMPACT_KEY); if (v) $('expC').value = clamp(+v || 0.9, 0.5, 1.5).toFixed(2); } catch (e) { /* 保存不可 */ }
-    $('expC').onchange = () => {
-      $('expC').value = compaction().toFixed(2);
-      try { localStorage.setItem(COMPACT_KEY, $('expC').value); } catch (e) { /* 保存不可 */ }
-    };
+    $('expC').onchange = () => setCompaction($('expC').value);
+    bindXs();
     $('dlgExport').addEventListener('close', () => { if ($('dlgExport').returnValue === 'export') doExport(); });
     $('btnClear').onclick = () => {
       if (S.busy || !S.routes.length) return;

@@ -344,6 +344,8 @@ button, select, input { font: inherit; color: inherit; }
 .dialog h3 { font-size: 14px; margin: 16px 0 6px; color: var(--forest); }
 .help-steps { padding-left: 20px; line-height: 1.7; font-size: 13px; }
 .help-steps li { margin-bottom: 6px; }
+.help-steps ul { padding-left: 18px; margin: 2px 0; }
+.help-steps ul li { margin-bottom: 2px; }
 .help-list { padding-left: 20px; font-size: 13px; line-height: 1.7; }
 .warn-box { background: #fff4e6; border: 1px solid #ffd8a8; color: #7a4100; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; line-height: 1.6; }
 .dialog-actions { text-align: right; margin-top: 14px; }
@@ -673,3 +675,93 @@ button, select, input { font: inherit; color: inherit; }
   content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 3px; border-radius: 2px; vertical-align: -1px;
   background: color-mix(in srgb, var(--c) 40%, transparent); border: 1px solid var(--c);
 }
+
+/* ---------- 横断図・土量（Ver.1.37。横断・土量の段階②）：画面下のドックの「横断図・土量 ↗」から開く大きな小窓 ---------- */
+.btn-xs { flex: none; }
+#dlgXs { width: min(1440px, 97vw); height: min(940px, 95vh); max-width: none; overflow: hidden; }
+.xs-wrap { height: 100%; display: flex; flex-direction: column; position: relative; }
+.xs-top { flex: none; padding: 10px 16px 6px; border-bottom: 1px solid var(--line); }
+.xs-row { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+.xs-row h2 { margin: 0; font-size: 17px; }
+#xsRoute { max-width: 260px; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; }
+.xs-stats { display: flex; align-items: baseline; gap: 4px 16px; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
+.xs-stats b { font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.xs-stats .xs-cut b { color: #8a5420; }
+.xs-stats .xs-fill b { color: #5c4026; }
+.xs-judge { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 9px; margin-left: 4px; }
+.xs-judge.j-out { background: #fbe6cc; color: #7a4a12; }      /* 残土 */
+.xs-judge.j-short { background: #dcebf6; color: #1d4f7a; }    /* 不足 */
+.xs-judge.j-even { background: var(--forest-3); color: var(--forest); }
+.xs-acts { margin-left: auto; display: flex; gap: 6px; }
+.xs-row2 { margin-top: 6px; font-size: 12.5px; }
+.xs-bal { background: #e7f3f5; border-left: 3px solid #1f7a8c; padding: 3px 10px; border-radius: 4px; color: #134e5a; }
+.xs-bal b { font-variant-numeric: tabular-nums; }
+.xs-c { display: flex; align-items: center; gap: 4px; }
+.xs-c input { width: 4.8em; font-variant-numeric: tabular-nums; }
+.xs-all { flex-basis: 100%; color: var(--muted); font-variant-numeric: tabular-nums; }   /* いつも専用の1行（後から長い合計が入っても高さを変えない） */
+.xs-warn { margin: 5px 0 0; font-size: 12px; color: #8a5a00; }
+.xs-long { flex: none; padding: 4px 16px 0; border-bottom: 1px solid var(--line); }
+.xs-bar { display: flex; align-items: center; gap: 6px 14px; font-size: 12px; flex-wrap: wrap; min-height: 28px; }
+.xs-h { font-weight: 700; color: var(--forest); font-size: 13px; }
+.xs-leg { display: flex; gap: 10px; color: var(--muted); flex-wrap: wrap; }
+.xs-leg span { display: inline-flex; align-items: center; gap: 4px; }
+.ln-dash { background: repeating-linear-gradient(90deg, #1f7a8c 0 5px, transparent 5px 8px); }
+.xs-tri { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid #f08c00; display: inline-block; }
+.xs-add { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.xs-add input { width: 5.5em; }
+.xs-add .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.xs-long-body { position: relative; cursor: pointer; }
+.xs-long-body.adding { cursor: crosshair; }
+.xs-cursor { position: absolute; top: 4px; bottom: 18px; width: 0; border-left: 1px dashed #1f2a24; pointer-events: none; }
+.xs-tipbox { position: absolute; top: 4px; pointer-events: none; background: rgba(31,42,36,.92); color: #fff; font-size: 11.5px; padding: 4px 8px; border-radius: 5px; white-space: nowrap; line-height: 1.5; }
+.xs-main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 16px 10px; }
+.xs-tabs { flex: none; display: flex; align-items: flex-end; gap: 4px; border-bottom: 1px solid var(--line); padding-top: 6px; }
+.xs-tab { border: 1px solid var(--line); border-bottom: none; background: #f4f7f5; color: var(--ink-2); font-size: 12.5px; padding: 5px 14px; border-radius: 7px 7px 0 0; cursor: pointer; margin-bottom: -1px; }
+.xs-tab[aria-selected="true"] { background: #fff; color: var(--forest); font-weight: 700; border-color: var(--line); border-bottom: 1px solid #fff; }
+.xs-hint { margin-left: auto; font-size: 11.5px; color: var(--muted); padding-bottom: 5px; }
+.xs-detail { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(max-content, 1fr); gap: 14px; padding-top: 8px; }
+.xs-secpane { display: flex; flex-direction: column; min-height: 0; }
+.xs-sechead { flex: none; display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 26px; }
+.xs-sechead b { font-size: 15px; }
+.xs-sechead .xs-tags { color: var(--ink-2); }
+.xs-sechead .btn { margin-left: auto; }
+.xs-legbal { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #1f7a8c; }
+.xs-secsvg { flex: 1; min-height: 120px; position: relative; overflow: hidden; }
+.xs-secsvg > svg { position: absolute; left: 0; top: 0; }   /* 図の大きさで枠の大きさを変えない */
+.xs-secinfo { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 2px 10px; font-size: 12px; padding-top: 4px; border-top: 1px solid #eef1ef; }
+.xs-secinfo dt { color: var(--muted); }
+.xs-secinfo dd { margin: 0; font-variant-numeric: tabular-nums; }
+.xs-secinfo .xs-wide { grid-column: 1 / -1; color: var(--muted); }
+.xs-tablewrap { overflow: auto; scrollbar-gutter: stable; min-height: 0; border: 1px solid var(--line); border-radius: 6px; }
+.xs-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.xs-table th { position: sticky; top: 0; z-index: 1; background: #f4f7f5; color: var(--ink-2); font-weight: 600; padding: 4px 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.xs-table th small { display: block; font-weight: 400; color: var(--muted); }
+.xs-table td { padding: 3px 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid #f0f3f1; }
+.xs-table th:nth-child(-n+2), .xs-table td:nth-child(-n+2), .xs-table td:nth-child(7), .xs-table th:nth-child(7) { text-align: left; }
+.xs-table tbody tr { cursor: pointer; }
+.xs-table tbody tr:hover { background: #f5f8f6; }
+.xs-table tbody tr.sel { background: #fff1dc; }
+.xs-table tr.spur td:first-child { padding-left: 16px; color: var(--ink-2); }
+.xs-table tr.skip td { color: var(--muted); }
+.xs-x { border: none; background: none; color: #c2255c; cursor: pointer; font-size: 12px; padding: 0 2px; }
+.xs-type { font-size: 11px; padding: 0 6px; border-radius: 8px; white-space: nowrap; }
+.ty-cut { background: #fbe6cc; color: #7a4a12; }
+.ty-half { background: #efe6d6; color: #5c4a33; }
+.ty-fill { background: #e5d6c2; color: #4d3520; }
+.ty-none, .ty-skip { background: #eef1ef; color: #6b7570; }
+.xs-grid { flex: 1; min-height: 0; overflow-y: auto; margin-top: 8px; }
+.xs-grid-inner { position: relative; }
+.xs-card { position: absolute; height: 176px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 7px; background: #fff; cursor: pointer; overflow: hidden; }
+.xs-card:hover { border-color: #b7c4bd; }
+.xs-card.sel { border-color: #f08c00; box-shadow: 0 0 0 2px rgba(240,140,0,.35); }
+.xs-card-h { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 7px 0; white-space: nowrap; overflow: hidden; }
+.xs-card-h .xs-tags { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.xs-card-h .xs-type { margin-left: auto; }
+.xs-card-f { font-size: 11px; color: var(--ink-2); padding: 0 7px; font-variant-numeric: tabular-nums; }
+.xs-busy { position: absolute; inset: 0; z-index: 3; background: rgba(255,255,255,.78); display: grid; place-content: center; text-align: center; font-size: 13px; color: var(--ink-2); }
+.xs-svg { display: block; }
+.xs-svg text { font-family: system-ui, sans-serif; }
+.xs-svg .xs-ax { font-size: 11px; fill: #6b7570; }
+.xs-svg .xs-lb { font-size: 11px; fill: #3b4741; }
+.xs-svg .xs-area { font-size: 13px; font-weight: 700; fill: #3b2a14; }
+.xs-svg .xs-halo, .xs-svg .xs-area { paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }

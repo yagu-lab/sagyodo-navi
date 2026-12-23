@@ -1345,6 +1345,8 @@
     CURVE_IA: 26,    // 推定カーブの交角の下限（度）。内角 154°以上（交角 26°未満）は曲線を設けない（兵庫県 作業道作設留意事項 Ⅴ-2）
     CORR_IA: 90, CORR_R: 10,   // 土量の修正をする曲線：交角 90°以上かつ半径 10m 未満（兵庫県 作業道作設留意事項「曲線部の土量計算」）
     MERGE: 1,        // 推定カーブ・沢筋の横断の測点は、これより近いほかの測点にまとめる m（ほぼ同じ横断を並べない）
+    BAL_MAX: 3, BAL_ITER: 10,   // 釣り合わせの参考：路面を上げ下げする最大 m と、二分法の回数（3m→約3mm まで詰める）
+    GR_STEP: 0.25,   // 横断図に描く地盤の形の刻み m
   };
 
   /**
@@ -1423,6 +1425,7 @@
    * 区切り [a, b]（スイッチバックで折り返す所）をまたがない（折り返しの前後の向きを混ぜない）
    */
   function frameAt(p, d, a, b) {
+    if (b - a < 1) { a = p.dist[0]; b = p.dist[p.dist.length - 1]; }   // 長さのない区間（起点のすぐ上のスイッチバック等）は、前後の線形の向き
     const P = profileAt(p, d), A = profileAt(p, Math.max(a, d - 3)), B = profileAt(p, Math.min(b, d + 3));
     const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1;
     return Object.assign(P, { nx: -dy / L, ny: dx / L });
@@ -1496,10 +1499,13 @@
    * @param dem    地盤（読み込んだ DEM { data, w, h, res, x0, y0 }）
    * @param routes [{ key, width, profile（evaluate の profile）, sbs: [{at, end, len}], extra: [距離…]（手で足す測点） }]（数える順）
    * @param nets   既設路網の線 [[[x, y]…]…]（幅は opts.netWidth とみなす）
-   * @param opts   { keys: 計算する路線の key（省略はすべて）, netWidth }
-   * @returns [{ key, length, stations, spurs, curves, cut, fill }]
-   *   stations: [{ d, name, tags, x, y, ground, road, center, cut, fill, cutC, fillC, cutH, type, L, R, skip, corr, vCut, vFill }]
-   *   （vCut・vFill＝前の測点からの区間の土量。踊り場 spurs も同じ形の stations を持つ）
+   * @param opts   { keys: 計算する路線の key（省略はすべて）, netWidth, C: 土量の変化率（与えると釣り合わせの参考 balance を求める）,
+   *                 sections: 横断図用の地盤の形 gr を付ける }
+   * @returns [{ key, length, width, xsW（gr の片側の幅 m）, stations, spurs, curves, cut, fill,
+   *             balance: { dz: 路面を下げる m（負は上げる）, reach: ±XS.BAL_MAX m の中で釣り合ったか, cut, fill, vc, vf: 測点ごとの区間の土量, spurs: [{cut, fill}] } }]
+   *   stations: [{ d, name, tags, x, y, ground, road, center, cut, fill, cutC, fillC, cutH, type, L, R, lim, skip, corr, vCut, vFill, gr }]
+   *   （vCut・vFill＝前の測点からの区間の土量。lim＝左右の数える最大の距離〔ほかの道〕。gr＝中心から −xsW〜xsW の地盤高〔XS.GR_STEP 刻み〕。
+   *    踊り場 spurs も同じ形の stations を持つ）
    */
   function earthwork(dem, routes, nets, opts = {}) {
     const gz = (x, y) => sampleBilinear(dem, dem.data, x, y);
@@ -1553,10 +1559,10 @@
       return { r, p, hw, B, sbs, pieces: pieces.filter((q) => !q.end), spurs: pieces.filter((q) => q.end) };
     });
 
-    /** 横断 1つ（中心 f、区切り piece、路線に沿った距離 d） */
-    const section = (f, piece, d, hw) => {
+    /** 横断の準備（中心 f、区切り piece、路線に沿った距離 d）：数えない所か（skip）と、左右の数える最大の距離 lim（ほかの道の路面に当たる所） */
+    const prep = (f, piece, d, hw) => {
       const here = bandsAt(f.x, f.y);
-      if (here.some((b) => b.rank < piece.rank && !own(b, piece.id, d))) return { skip: true, cut: 0, fill: 0, cutC: 0, fillC: 0, center: gz(f.x, f.y) - f.road, cutH: 0, L: null, R: null };
+      if (here.some((b) => b.rank < piece.rank && !own(b, piece.id, d))) return { f, skip: true, lim: null };
       const inC = new Set(here.map((b) => b.id));
       const lim = [1, -1].map((s) => {
         for (let t = XS.STEP; t <= hw + XS.REACH + 1e-9; t += XS.STEP) {
@@ -1565,7 +1571,19 @@
         }
         return Infinity;
       });
-      return Object.assign(crossSection((t) => gz(f.x + f.nx * t, f.y + f.ny * t), f.road, hw, lim), { skip: false });
+      return { f, skip: false, lim };
+    };
+    /** 準備した横断 x の、路面を dz m 下げたとき（釣り合わせの参考。ふだんは 0）の断面 */
+    const cs = (x, hw, dz) => {
+      const { f } = x, r = f.road - dz;
+      return x.skip ? { skip: true, cut: 0, fill: 0, cutC: 0, fillC: 0, center: gz(f.x, f.y) - r, cutH: 0, L: null, R: null }
+        : Object.assign(crossSection((t) => gz(f.x + f.nx * t, f.y + f.ny * t), r, hw, x.lim), { skip: false });
+    };
+    /** 横断の地盤の形（図に描く用）：中心から左右 W m を XS.GR_STEP 刻み（t＝−W から。左が正） */
+    const groundAcross = (f, W) => {
+      const z = [];
+      for (let t = -W; t <= W + 1e-9; t += XS.GR_STEP) z.push(Math.round(gz(f.x + f.nx * t, f.y + f.ny * t) * 1000) / 1000);
+      return z;
     };
     /** 断面の形：路面の両端ののり面の種類で決める（片側がのり面なしなら、もう片側で）。両端ともなければ、路面の下の切盛が平均 XS.FLAT 未満で「なし」、それ以上は多い方 */
     const kindOf = (s, hw) => {
@@ -1575,21 +1593,22 @@
       return s.cut + s.fill < XS.FLAT * 2 * hw ? 'なし' : s.cut >= s.fill ? '全切土' : '全盛土';
     };
     const plus = (d) => { const k = Math.floor((d + 0.05) / XS.PITCH), r = d - k * XS.PITCH; return r < 0.05 ? `No.${k}` : `No.${k}+${r.toFixed(1)}`; };
-    /** 測点の並びに平均断面法で土量を付ける（corrAt(d1, d2)＝その区間を修正する曲線 { r, dir } か null） */
-    const volumes = (st, corrAt) => {
+    /**
+     * 平均断面法。ds＝測点の距離、sec[j]＝測点 j の断面、out[j]＝折り返しの先の向きの断面（次の区間に使う。なければ sec[j]）、
+     * corrAt(d1, d2)＝その区間を修正する曲線 { r, dir } か null。→ { vc, vf: 前の測点からの区間の切土・盛土量, corr: 修正した区間, cut, fill }
+     */
+    const volumes = (ds, sec, out, corrAt) => {
+      const n = ds.length, vc = new Array(n).fill(0), vf = new Array(n).fill(0), corr = new Array(n).fill(false);
       let cut = 0, fill = 0;
-      for (let j = 0; j < st.length; j++) {
-        const s = st[j];
-        s.vCut = s.vFill = 0;
-        if (!j) continue;
-        const a = st[j - 1].out || st[j - 1], b = s, L = s.d - st[j - 1].d, c = corrAt ? corrAt(st[j - 1].d, s.d) : null;
+      for (let j = 1; j < n; j++) {
+        const a = out[j - 1] || sec[j - 1], b = sec[j], L = ds[j] - ds[j - 1], c = corrAt ? corrAt(ds[j - 1], ds[j]) : null;
         const fac = (x) => (c ? clamp(1 - c.dir * x / c.r, 0.3, 1.7) : 1);   // 断面の重心が通る長さの割合（曲線の内側は短い）
-        s.vCut = (a.cut * fac(a.cutC) + b.cut * fac(b.cutC)) / 2 * L;
-        s.vFill = (a.fill * fac(a.fillC) + b.fill * fac(b.fillC)) / 2 * L;
-        s.corr = !!c;
-        cut += s.vCut; fill += s.vFill;
+        vc[j] = (a.cut * fac(a.cutC) + b.cut * fac(b.cutC)) / 2 * L;
+        vf[j] = (a.fill * fac(a.fillC) + b.fill * fac(b.fillC)) / 2 * L;
+        corr[j] = !!c;
+        cut += vc[j]; fill += vf[j];
       }
-      return { cut, fill };
+      return { vc, vf, corr, cut, fill };
     };
     const want = opts.keys ? new Set(opts.keys) : null;
     const result = [];
@@ -1628,34 +1647,52 @@
         if (c) c[f] = near.d;
       }
       st.sort((u, v) => u.d - v.d);
-      for (const s of st) {
-        const q = pieceAt(s.d, false), f = frameAt(p, s.d, q.a, q.b);
-        Object.assign(s, { name: plus(s.d), x: f.x, y: f.y, ground: gz(f.x, f.y), road: f.road }, section(f, q, s.d, hw));
-        const q2 = pieceAt(s.d, true);
-        if (q2 !== q && s.d < L - 1e-6) s.out = section(frameAt(p, s.d, q2.a, q2.b), q2, s.d, hw);   // 折り返しの先の向きの断面（次の区間の土量に使う）
-      }
+      const ds = st.map((s) => s.d);
+      const items = st.map((s) => {
+        const q = pieceAt(s.d, false), q2 = pieceAt(s.d, true), x = prep(frameAt(p, s.d, q.a, q.b), q, s.d, hw);
+        return { x, o: q2 !== q && s.d < L - 1e-6 ? prep(frameAt(p, s.d, q2.a, q2.b), q2, s.d, hw) : null };   // o＝折り返しの先の向きの横断（次の区間の土量に使う）
+      });
       const corrAt = (d1, d2) => curves.find((c) => c.corr && d1 >= c.bc - 1e-6 && d2 <= c.ec + 1e-6) || null;
-      const tot = volumes(st, corrAt);
       // 踊り場：分岐点の路面高で水平の行き止まり。始点・重複の境・中央・終点で横断
-      const spurOut = spurs.map((sp) => {
+      const spurItems = spurs.map((sp) => {
         const ux = (sp.end[0] - sp.at[0]) / (sp.len || 1), uy = (sp.end[1] - sp.at[1]) / (sp.len || 1);
         const fAt = (t) => ({ x: sp.at[0] + ux * t, y: sp.at[1] + uy * t, road: sp.road, nx: -uy, ny: ux });
-        const ds = [0, sp.len / 2, sp.len], inE = (t) => { const f = fAt(t); return bandsAt(f.x, f.y).some((b) => b.rank < sp.rank && !own(b, sp.id, t)); };
-        if (inE(0)) for (let t = XS.STEP; t < sp.len; t += XS.STEP) if (!inE(t)) { ds.push(t); break; }   // 分岐点の道の帯から出る所（重複の境）
-        const sst = [...new Set(ds.map((t) => Math.round(t * 100) / 100))].sort((a, b) => a - b).map((t) => {
-          const f = fAt(t);
-          return Object.assign({ d: t, name: `SB${sp.no} 踊り場 +${t.toFixed(1)}`, tags: ['踊り場'], x: f.x, y: f.y, ground: gz(f.x, f.y), road: sp.road }, section(f, sp, t, hw));
-        });
-        const v = volumes(sst, null);
-        tot.cut += v.cut; tot.fill += v.fill;
-        return { no: sp.no, len: sp.len, d: sp.d, stations: sst, cut: v.cut, fill: v.fill };
+        const ts = [0, sp.len / 2, sp.len], inE = (t) => { const f = fAt(t); return bandsAt(f.x, f.y).some((b) => b.rank < sp.rank && !own(b, sp.id, t)); };
+        if (inE(0)) for (let t = XS.STEP; t < sp.len; t += XS.STEP) if (!inE(t)) { ts.push(t); break; }   // 分岐点の道の帯から出る所（重複の境）
+        const tt = [...new Set(ts.map((t) => Math.round(t * 100) / 100))].sort((a, b) => a - b);
+        return { sp, ts: tt, xs: tt.map((t) => prep(fAt(t), sp, t, hw)) };
       });
-      for (const s of [...st, ...spurOut.flatMap((x) => x.stations)]) {
+      /** 路面を dz m 下げたときの全測点の断面と土量（dz＝0 がふだんの計算。釣り合わせの参考で dz を変えて呼ぶ） */
+      const measure = (dz) => {
+        const sec = items.map((it) => cs(it.x, hw, dz)), out = items.map((it) => it.o && cs(it.o, hw, dz));
+        const v = volumes(ds, sec, out, corrAt);
+        const sp = spurItems.map((u) => { const s2 = u.xs.map((x) => cs(x, hw, dz)); return Object.assign({ sec: s2 }, volumes(u.ts, s2, [], null)); });
+        return { sec, v, sp, cut: sp.reduce((t, x) => t + x.cut, v.cut), fill: sp.reduce((t, x) => t + x.fill, v.fill) };
+      };
+      const m0 = measure(0), W = hw + XS.REACH + 1;
+      const finish = (s, x, sec, vc, vf, corr) => {
+        Object.assign(s, { x: x.f.x, y: x.f.y, ground: gz(x.f.x, x.f.y), road: x.f.road, lim: x.lim }, sec, { vCut: vc, vFill: vf, corr });
         s.type = s.skip ? '重複（数えない）' : kindOf(s, hw);
         s.cutH = Math.min(9.9, s.cutH);
-        delete s.out;
+        if (opts.sections) s.gr = groundAcross(x.f, W);
+      };
+      st.forEach((s, j) => { s.name = plus(s.d); finish(s, items[j].x, m0.sec[j], m0.v.vc[j], m0.v.vf[j], m0.v.corr[j]); });
+      const spurOut = spurItems.map((u, k) => {
+        const m = m0.sp[k], sst = u.ts.map((t, j) => { const s = { d: t, name: `SB${u.sp.no} 踊り場 +${t.toFixed(1)}`, tags: ['踊り場'] }; finish(s, u.xs[j], m.sec[j], m.vc[j], m.vf[j], false); return s; });
+        return { no: u.sp.no, len: u.sp.len, d: u.sp.d, stations: sst, cut: m.cut, fill: m.fill };
+      });
+      // 釣り合わせの参考（opts.C＝土量の変化率）：路面を一様に dz m 下げて（＝中心を山側へ寄せて切り込む）、差引 切土 − 盛土÷C が 0 になる dz。
+      //  路面を下げるほど切土が増え盛土が減るので、差引は dz について増える。±XS.BAL_MAX m の中を二分法で探す（届かなければ reach＝false）
+      let balance = null;
+      if (opts.C) {
+        const net = (m) => m.cut - m.fill / opts.C, sg = Math.sign(net(m0));
+        let a = 0, b = -sg * XS.BAL_MAX, mb = sg ? measure(b) : m0;
+        const reach = !sg || Math.sign(net(mb)) !== sg;
+        if (!sg) b = 0;
+        else if (reach) for (let k = 0; k < XS.BAL_ITER; k++) { const c = (a + b) / 2, mc = measure(c); if (Math.sign(net(mc)) === sg) a = c; else { b = c; mb = mc; } }
+        balance = { dz: b, reach, cut: mb.cut, fill: mb.fill, vc: mb.v.vc, vf: mb.v.vf, spurs: mb.sp.map((x) => ({ cut: x.cut, fill: x.fill })) };
       }
-      result.push({ key: r.key, length: L, stations: st, spurs: spurOut, curves, cut: tot.cut, fill: tot.fill });
+      result.push({ key: r.key, length: L, width: r.width, xsW: opts.sections ? W : null, stations: st, spurs: spurOut, curves, cut: m0.cut, fill: m0.fill, balance });
     }
     return result;
   }
