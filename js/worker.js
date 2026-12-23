@@ -146,6 +146,12 @@ const handlers = {
     const ev = SDEngine.evaluate(pick(msg.line), msg.line, msg.params, msg.switchbacks || [], DEM);
     return { value: ev, transfer: Object.values(ev.profile).map((a) => a.buffer) };
   },
+  /** 平面位置図の等高線・沢筋（Ver.1.38。枠 box が 1m の解析範囲に収まれば AD） */
+  planLines(msg) {
+    need();
+    const { box } = msg;
+    return { value: SDEngine.planLines(pick([[box.x0, box.y0], [box.x1, box.y1]]), box, msg.cells) };
+  },
   /** 横断・土量（Ver.1.36）：路線（数える順）・既設路網・計算する路線の key → 測点ごとの横断と土量 */
   earthwork(msg) {
     need();

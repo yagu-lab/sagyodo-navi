@@ -14,6 +14,7 @@ const XSView = (() => {
     sel: '#f08c00',      // 選んでいる測点
     road: '#2e7d4f',     // 縦断図の路面
     mass: '#8a5420',     // 土積曲線
+    map: '#fbfcfa', off: '#e3e6e3', stream: '#5b9bd5', other: '#98a09b',   // 位置図：DEM の中・外の地、沢筋、ほかの路線
   };
   const n1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
   const n2 = (v) => (Math.round(v * 100) / 100).toFixed(2);
@@ -42,30 +43,54 @@ const XSView = (() => {
     return g[i] + (g[i + 1] - g[i]) * (f - i);
   }
   const clampI = (i, n) => Math.max(0, Math.min(n - 1, i));
+  let uid = 0;   // SVG の中の id（clipPath）を、1つの文書（印刷）の中で重ならないようにする
 
   /**
-   * 横断図（SVG の文字列）。縦横同じ縮尺。左右は、路線の進む向きに見て左が図の左。
-   * @param s  測点（earthwork の stations の1つ。gr が要る）
-   * @param o  { w, h, hw: 幅員/2, W: gr の片側の幅, step: gr の刻み, dz: 釣り合わせの参考で路面を下げる m（青緑の点線。null なら描かない）, compact: 一覧の小さな図 }
+   * 横断図の枠：描く範囲（中心から左 xl・右 xr m、高さ z0〜z1）と縮尺 k（px/m）、図の大きさ w×h。
+   *  o.k を与えれば縮尺固定（印刷。1px＝1/96 インチなので k＝37.8 で 1/100）で w・h を決め、幅が o.maxW を超えれば外側を、
+   *  高さが o.maxH を超えれば路面の高さを中心に上下を削る（clip）。なければ o.w×o.h に収める
    */
-  function section(s, o) {
-    const { w, h, hw, W, step, compact } = o;
+  function sectionFrame(s, o) {
+    const { hw, W, step, compact } = o;
     const L = s.L || { kind: null, e: 0 }, R = s.R || { kind: null, e: 0 };
     const eL = L.kind ? L.e : 0, eR = R.kind ? R.e : 0;
     const lim = s.lim || [Infinity, Infinity];
     const TL = Math.min(hw + eL, lim[0]), TR = Math.min(hw + eR, lim[1]);   // 数えた範囲
-    // 図の範囲：のり面の先から少し外まで（最低でも路面の端から 3m）。縦は範囲内の地盤と計画の面
-    const xl = Math.min(W, Math.max(hw + eL + 1.5, hw + 3)), xr = Math.min(W, Math.max(hw + eR + 1.5, hw + 3));
+    const pad = compact ? { l: 4, r: 4, t: 4, b: 4 } : { l: 46, r: 12, t: 18, b: 26 };
+    // 図の範囲：のり面の先から少し外まで（画面は 1.5m・最低でも路面の端から 3m。縮尺どおりの印刷は紙に多く並ぶよう 1m・2m）。縦は範囲内の地盤と計画の面
+    const [out1, min1] = o.k ? [1, 2] : [1.5, 3];
+    let xl = Math.min(W, Math.max(hw + eL + out1, hw + min1)), xr = Math.min(W, Math.max(hw + eR + out1, hw + min1));
+    const clipW = !!o.k && (xl + xr) * o.k > o.maxW - pad.l - pad.r;   // 紙の幅に収まらない（外側を削って描く）
+    if (clipW) { const f = (o.maxW - pad.l - pad.r) / o.k / (xl + xr); xl *= f; xr *= f; }
     const zs = [s.road];
     for (let t = -xr; t <= xl + 1e-9; t += step) { const g = groundZ(s, W, step, t); if (g === g) zs.push(g); }
-    for (const t of [-(hw + eR), hw + eL]) { const z = planZ(s, hw, t); if (z != null) zs.push(z); }
+    for (const t of [-(hw + eR), hw + eL]) { if (t <= xl && t >= -xr) { const z = planZ(s, hw, t); if (z != null) zs.push(z); } }
     if (o.dz) zs.push(s.road - o.dz);
     const mz = compact ? 0.3 : 0.6;
     let z0 = Math.min(...zs) - mz, z1 = Math.max(...zs) + mz;
     if (z1 - z0 < 2.5) { const c = (z0 + z1) / 2; z0 = c - 1.25; z1 = c + 1.25; }
-    const pad = compact ? { l: 4, r: 4, t: 4, b: 4 } : { l: 46, r: 12, t: 18, b: 26 };
-    const k = Math.min((w - pad.l - pad.r) / (xl + xr), (h - pad.t - pad.b) / (z1 - z0));
-    const ox = pad.l + ((w - pad.l - pad.r) - (xl + xr) * k) / 2, oy = pad.t + ((h - pad.t - pad.b) - (z1 - z0) * k) / 2;
+    let clip = clipW, { w, h } = o, k = o.k, ox = pad.l, oy = pad.t;
+    if (k && o.maxH && (z1 - z0) * k > o.maxH - pad.t - pad.b) {   // 紙の高さに収まらない（とても急な斜面）
+      const H = (o.maxH - pad.t - pad.b - 1) / k;   // −1：図の大きさの切り上げで超えないように
+      z0 = Math.max(z0, Math.min(s.road - H / 2, z1 - H)); z1 = z0 + H; clip = true;
+    }
+    if (k) { w = Math.ceil((xl + xr) * k + pad.l + pad.r); h = Math.ceil((z1 - z0) * k + pad.t + pad.b); }
+    else {
+      k = Math.min((w - pad.l - pad.r) / (xl + xr), (h - pad.t - pad.b) / (z1 - z0));
+      ox += ((w - pad.l - pad.r) - (xl + xr) * k) / 2; oy += ((h - pad.t - pad.b) - (z1 - z0) * k) / 2;
+    }
+    return { L, R, eL, eR, lim, TL, TR, xl, xr, z0, z1, k, ox, oy, w, h, clip };
+  }
+
+  /**
+   * 横断図（SVG の文字列）。縦横同じ縮尺。左右は、路線の進む向きに見て左が図の左。
+   * @param s  測点（earthwork の stations の1つ。gr が要る）
+   * @param o  { w, h（または縮尺固定の k・maxW・maxH。sectionFrame）, hw: 幅員/2, W: gr の片側の幅, step: gr の刻み,
+   *             dz: 釣り合わせの参考で路面を下げる m（青緑の点線。null なら描かない）, compact: 一覧の小さな図, area: false で面積の文字を描かない }
+   */
+  function section(s, o) {
+    const { hw, W, step, compact } = o;
+    const { L, R, eL, eR, lim, TL, TR, xl, xr, z0, z1, k, ox, oy, w, h, clip } = sectionFrame(s, o);
     const X = (t) => ox + (xl - t) * k, Y = (z) => oy + (z1 - z) * k;   // 左（t>0）が図の左
     const out = [];
     // 方眼（1m。縮尺が小さいときは 2m・5m）
@@ -79,6 +104,8 @@ const XSView = (() => {
       for (let t = Math.ceil(-xr / gs) * gs; t <= xl + 1e-9; t += gs) out.push(txt(X(t), Y(z0) + 15, t ? `${Math.abs(t)}` : '0', { anchor: 'middle', cls: 'xs-ax' }));
       out.push(txt(X(xl) + 2, oy - 5, '← 左', { anchor: 'start', cls: 'xs-ax' }), txt(X(-xr) - 2, oy - 5, '右 →', { anchor: 'end', cls: 'xs-ax' }));
     }
+    // 紙に収まらないときは、面と線を図の枠で切る（目盛りの文字は切らない）
+    if (clip) { const id = `xsc${++uid}`; out.push(`<clipPath id="${id}"><rect x="${px(X(xl))}" y="${px(oy)}" width="${px((xl + xr) * k)}" height="${px((z1 - z0) * k)}"/></clipPath><g clip-path="url(#${id})">`); }
     // 切土・盛土の面：数えた範囲で、地盤と計画の面の間を符号の同じ区間ごとに多角形にする（境は交点で分ける）
     if (!s.skip) {
       const ts = [];
@@ -124,6 +151,7 @@ const XSView = (() => {
     pp.push([X(-hw), Y(s.road)], [X(hw), Y(s.road)]);
     if (L.kind) pp.push([X(hw + eL), Y(planZ(s, hw, hw + eL))]);
     out.push(`<polyline points="${poly(pp)}" fill="none" stroke="${s.skip ? COL.axis : COL.plan}" stroke-width="${compact ? 1.8 : 2.4}"${s.skip ? ' stroke-dasharray="5 3"' : ''} stroke-linejoin="round"/>`);
+    if (clip) out.push('</g>');
     // ほかの道に当たる所（ここまで数えた）
     lim.forEach((lt, i) => {
       if (!(lt < Infinity) || s.skip) return;
@@ -140,9 +168,9 @@ const XSView = (() => {
         out.push(txt(X(tm) + (sg > 0 ? -8 : 8), Y(zm) + (side.kind === 'cut' ? 14 : -6), `1:${n1(side.m)}`, { anchor: sg > 0 ? 'end' : 'start', cls: 'xs-lb xs-halo' }));
         if (!side.reach) out.push(txt(X(sg * (hw + side.e)), Y(planZ(s, hw, sg * (hw + side.e))) + (side.kind === 'cut' ? -6 : 16), '地盤に届かない', { anchor: 'middle', cls: 'xs-lb', fill: COL.clip }));
       }
-      // 面積（重心の位置に）
+      // 面積（重心の位置に。印刷は図の下に数値を書くので描かない）
       for (const [a, c, label] of [[s.cut, s.cutC, '切土'], [s.fill, s.fillC, '盛土']]) {
-        if (a < 0.01) continue;
+        if (a < 0.01 || o.area === false) continue;
         const g = groundZ(s, W, step, c), z = planZ(s, hw, c);
         out.push(txt(X(c), Y(((z == null ? g : z) + g) / 2) + 4, `${label} ${n2(a)} m²`, { anchor: 'middle', cls: 'xs-area' }));
       }
@@ -198,8 +226,9 @@ const XSView = (() => {
     const cp = st.map((s, j) => [X(s.d), YC(cum[j])]), z0 = YC(0);
     if (cp.length > 1) {
       const area = poly([[cp[0][0], z0], ...cp, [cp[cp.length - 1][0], z0]]);
-      out.push(`<clipPath id="xsUp"><rect x="0" y="0" width="${w}" height="${px(z0)}"/></clipPath><clipPath id="xsDn"><rect x="0" y="${px(z0)}" width="${w}" height="${h}"/></clipPath>`);
-      out.push(`<polygon points="${area}" fill="rgba(226,168,92,.35)" clip-path="url(#xsUp)"/><polygon points="${area}" fill="rgba(116,169,207,.35)" clip-path="url(#xsDn)"/>`);
+      const id = `xsm${++uid}`;
+      out.push(`<clipPath id="${id}u"><rect x="0" y="0" width="${w}" height="${px(z0)}"/></clipPath><clipPath id="${id}d"><rect x="0" y="${px(z0)}" width="${w}" height="${h}"/></clipPath>`);
+      out.push(`<polygon points="${area}" fill="rgba(226,168,92,.35)" clip-path="url(#${id}u)"/><polygon points="${area}" fill="rgba(116,169,207,.35)" clip-path="url(#${id}d)"/>`);
     }
     out.push(line(pad.l, z0, w - pad.r, z0, `stroke="${COL.axis}" stroke-width="1"`));
     out.push(txt(pad.l + 6, YC(c1) + 12, '↑ 残土側', { cls: 'xs-ax xs-halo' }), txt(pad.l + 6, YC(c0) - 4, '↓ 不足側', { cls: 'xs-ax xs-halo' }));
@@ -217,5 +246,77 @@ const XSView = (() => {
     };
   }
 
-  return { section, longChart, COL };
+  /**
+   * 平面位置図（SVG の文字列）。北が上・縦横同じ縮尺。等高線・沢筋・既設路網・ほかの路線・この路線と測点。
+   * @param o { w, h, box: 描く範囲 {x0, y0, x1, y1}（m。図の縦横比に合わせて広げる）, dem: DEM の範囲（同じ形。外は灰色）,
+   *            base: engine の planLines の結果（null 可）, nets: 既設路網の折れ線, others: ほかの路線の折れ線, route: { lines: 線と踊り場, color },
+   *            st: 測点 [{ x, y, tx, ty: 進む向き, name, no: No. の番号（ほかは null）, end: 終点か }], pitch: No. の間隔 m,
+   *            compact: 画面の小さな図（文字・記号を控えめに） }
+   * → { svg, tf: 世界座標 → 図の変換 { k, ox, oy, cx, cy } }
+   */
+  function plan(o) {
+    const { w, h, box, base, compact } = o;
+    const m = compact ? 8 : 14, k = Math.min((w - 2 * m) / Math.max(1, box.x1 - box.x0), (h - 2 * m) / Math.max(1, box.y1 - box.y0));
+    const tf = { k, ox: w / 2, oy: h / 2, cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2 };
+    const X = (x) => tf.ox + (x - tf.cx) * k, Y = (y) => tf.oy - (y - tf.cy) * k;
+    const path = (lines) => lines.map((pts) => 'M' + pts.map(([x, y]) => `${px(X(x))} ${px(Y(y))}`).join('L')).join('');
+    const stroke = (lines, st) => (lines.length ? `<path d="${path(lines)}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${st}/>` : '');
+    const out = [`<rect width="${w}" height="${h}" fill="${o.dem ? COL.off : COL.map}"/>`];
+    if (o.dem) out.push(`<rect x="${px(X(o.dem.x0))}" y="${px(Y(o.dem.y1))}" width="${px((o.dem.x1 - o.dem.x0) * k)}" height="${px((o.dem.y1 - o.dem.y0) * k)}" fill="${COL.map}"/>`);
+    if (base) {
+      out.push(stroke(base.contours.filter((c) => !c.major).map((c) => c.pts), 'stroke="#b49d7d" stroke-width="0.6"'));
+      out.push(stroke(base.contours.filter((c) => c.major).map((c) => c.pts), 'stroke="#9a7f5a" stroke-width="1.1"'));
+      out.push(stroke(base.streams, `stroke="${COL.stream}" stroke-width="1.4"`));
+    }
+    out.push(stroke(o.nets || [], 'stroke="#a66128" stroke-width="1.6" stroke-dasharray="5 3"'));
+    out.push(stroke(o.others || [], `stroke="${COL.other}" stroke-width="1.2"`));
+    out.push(stroke(o.route.lines, `stroke="#fff" stroke-width="${compact ? 5.5 : 6.5}"`), stroke(o.route.lines, `stroke="${o.route.color}" stroke-width="${compact ? 3 : 3.4}"`));
+    // 文字は重ならない所にだけ置く（taken＝置いた文字の枠。図の端・方位・縮尺の所も空けておく）
+    const fs = compact ? 10 : 10.5, taken = [[w - m - 12, 0, w, m + 32], [0, h - m - 16, m + 110, h]];
+    const fits = (x0, y0, x1, y1) => x0 >= 2 && x1 <= w - 2 && y0 >= 2 && y1 <= h - 2 && !taken.some((b) => x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]);
+    const place = (x, y, text, anchor) => {
+      const tw = text.length * fs * 0.62, x0 = anchor === 'start' ? x : anchor === 'end' ? x - tw : x - tw / 2, b = [x0 - 2, y - fs, x0 + tw + 2, y + 3];
+      if (!fits(...b)) return false;
+      taken.push(b);
+      return true;
+    };
+    // 測点：路線に直角な短い線と名前（文字は路線の左側。No. は図の上で間が空く間隔ごと＋終点。終点を先に置く）
+    const every = [1, 2, 5, 10, 25, 50, 100].find((n) => n * o.pitch * k >= (compact ? 46 : 30)) || 100;
+    const labels = [];
+    for (const q of o.st) {
+      const label = q.end || (q.no != null && q.no % every === 0);
+      const x = X(q.x), y = Y(q.y), nx = -q.ty, ny = -q.tx, t = label ? 6 : 4;   // 図では y が下向き：左の法線は (−ty, −tx)
+      out.push(line(x - nx * t, y - ny * t, x + nx * t, y + ny * t, `stroke="${o.route.color}" stroke-width="${label ? 1.6 : 1}"`));
+      if (label) labels.push({ x: x + nx * 9, y: y + ny * 9 + 4, name: q.name, end: q.end, anchor: nx > 0.35 ? 'start' : nx < -0.35 ? 'end' : 'middle' });
+    }
+    labels.sort((a, b) => b.end - a.end);
+    for (const l of labels) if (place(l.x, l.y, l.name, l.anchor)) out.push(txt(l.x, l.y, l.name, { anchor: l.anchor, cls: `${compact ? 'xs-pl' : 'xs-ps'} xs-halo` }));
+    // 計曲線の標高（路線と測点の名前を避けて、線の途中のどこかに）
+    if (base && !compact) {
+      const rp = o.route.lines.flat().map(([x, y]) => [X(x), Y(y)]);
+      const nearRoute = (sx, sy) => rp.some(([x, y]) => Math.abs(x - sx) < 22 && Math.abs(y - sy) < 12);
+      for (const c of base.contours) {
+        if (!c.major || c.pts.length < 2) continue;
+        for (const f of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+          const [x, y] = c.pts[Math.floor((c.pts.length - 1) * f)], sx = X(x), sy = Y(y) + 3, text = `${Math.round(c.z)}`;
+          if (!nearRoute(sx, sy - 3) && place(sx, sy, text, 'middle')) { out.push(txt(sx, sy, text, { anchor: 'middle', cls: 'xs-cz xs-halo' })); break; }
+        }
+      }
+    }
+    // 方位と縮尺
+    const sb = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000].find((v) => v * k >= (compact ? 50 : 80)) || 2000, bx = m, by = h - m;
+    out.push(`<path d="M${w - m - 7} ${m + 16}l7 -16l7 16l-7 -5z" fill="#3b4741"/>`, txt(w - m, m + 28, 'N', { anchor: 'middle', cls: 'xs-lb xs-halo' }));
+    out.push(`<path d="M${bx} ${by - 5}v5h${px(sb * k)}v-5" fill="none" stroke="#3b4741" stroke-width="1.3"/>`, txt(bx + sb * k + 4, by, `${sb} m`, { cls: 'xs-ax xs-halo' }));
+    return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="xs-svg">${out.join('')}</svg>`, tf };
+  }
+  /** 位置図の上に重ねる、選んでいる測点の印（tf＝plan の変換。q＝{ x, y, name }） */
+  function planPin(w, h, tf, q) {
+    const x = tf.ox + (q.x - tf.cx) * tf.k, y = tf.oy - (q.y - tf.cy) * tf.k, tw = q.name.length * 7 + 12;
+    const lx = Math.max(2, Math.min(w - tw - 2, x - tw / 2)), ly = y - 30 < 2 ? y + 12 : y - 30;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="xs-svg">` +
+      `<circle cx="${px(x)}" cy="${px(y)}" r="9" fill="${COL.sel}" fill-opacity=".25"/><circle cx="${px(x)}" cy="${px(y)}" r="4.5" fill="${COL.sel}" stroke="#fff" stroke-width="1.6"/>` +
+      `<rect x="${px(lx)}" y="${px(ly)}" width="${tw}" height="18" rx="4" fill="${COL.sel}"/>${txt(lx + tw / 2, ly + 13, q.name, { anchor: 'middle', cls: 'xs-pin' })}</svg>`;
+  }
+
+  return { section, sectionFrame, longChart, plan, planPin, COL };
 })();

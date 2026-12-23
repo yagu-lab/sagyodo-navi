@@ -346,6 +346,7 @@
    * ------------------------------------------------------------------ */
   const STREAM_A0 = 400;     // 水みち（0次谷）とみなし始める集水面積 m2
   const STREAM_A1 = 20000;   // 明瞭な沢とみなす集水面積 m2
+  const STREAM_FORD = 0.45; // 洗い越しを置く・位置図に描く沢筋の沢筋スコア（集水面積 約 2,300m²＝0.23ha 以上）
   const BRANCH_A = 5000;     // 「渓流沿い」バッファの基準となる集水面積 m2
   const BRANCH_BUF = 12;     // 渓流沿いとみなす距離 m
   const MAX_ANALYSIS_CELLS = 4e6;
@@ -526,6 +527,61 @@
       }
     }
     return { minor: new Float32Array(minor), major: new Float32Array(major) };
+  }
+
+  /**
+   * 平面位置図の線（横断図・土量の画面の位置図と印刷）：枠 box {x0, y0, x1, y1}（m）の中の等高線と沢筋を、世界座標の折れ線で返す。
+   *  等高線は長辺 cells 個ほどの格子で取り直して引き、間隔は高低差が 30 本ほどに収まる切りのよい値（5本ごとに計曲線）。
+   *  沢筋は沢筋スコア STREAM_FORD 以上（洗い越しを置く沢）の格子を、下流（集水面積が最も大きい隣）へつないだ線。
+   * → { interval, contours: [{ z, major, pts: [[x, y], …] }], streams: [[[x, y], …]] }
+   */
+  function planLines(A, box, cells) {
+    const step = Math.max(A.res, Math.max(box.x1 - box.x0, box.y1 - box.y0) / cells);
+    const w = Math.ceil((box.x1 - box.x0) / step) + 1, h = Math.ceil((box.y1 - box.y0) / step) + 1;
+    const V = new Float32Array(w * h);
+    let zmin = Infinity, zmax = -Infinity;
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+      const v = sampleBilinear(A, A.z, box.x0 + c * step, box.y1 - r * step);
+      V[r * w + c] = v;
+      if (v === v) { zmin = Math.min(zmin, v); zmax = Math.max(zmax, v); }
+    }
+    const interval = [1, 2, 5, 10, 20, 50, 100].find((v) => (zmax - zmin) / v <= 30) || 100;
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const contours = !(zmax > zmin) ? [] : isoPolylines(V, w, h, interval, Infinity, -Infinity, Infinity).map((q) => ({
+      z: q.k * interval, major: q.k % 5 === 0,
+      pts: simplifyDP(q.pts.map(([c, r]) => [box.x0 + c * step, box.y1 - r * step]), step * 0.4).map(([x, y]) => [r1(x), r1(y)]),
+    }));
+    // 沢筋：枠の中の格子ごとに下流の隣を決め、上流の端（流れ込む沢筋がない所）からたどる（合流点で止める）
+    const i0 = Math.max(0, Math.floor((box.x0 - A.x0) / A.res)), i1 = Math.min(A.w - 1, Math.ceil((box.x1 - A.x0) / A.res));
+    const j0 = Math.max(0, Math.floor((A.y0 - box.y1) / A.res)), j1 = Math.min(A.h - 1, Math.ceil((A.y0 - box.y0) / A.res));
+    const inS = (i, j) => i >= i0 && i <= i1 && j >= j0 && j <= j1 && A.stream[j * A.w + i] >= STREAM_FORD;
+    const down = new Map(), ups = new Map();
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      if (!inS(i, j)) continue;
+      const p = j * A.w + i;
+      let best = -1, ba = A.acc[p];
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if ((di || dj) && inS(i + di, j + dj)) { const q = (j + dj) * A.w + i + di; if (A.acc[q] > ba) { ba = A.acc[q]; best = q; } }
+      }
+      down.set(p, best);
+      if (best >= 0) ups.set(best, (ups.get(best) || 0) + 1);
+    }
+    const xy = (p) => [A.x0 + ((p % A.w) + 0.5) * A.res, A.y0 - (Math.floor(p / A.w) + 0.5) * A.res];
+    const seen = new Set(), streams = [];
+    for (const [p] of down) {
+      if (ups.get(p)) continue;   // 上流の端からだけたどり始める
+      const pts = [];
+      let q = p;
+      for (;;) {
+        pts.push(xy(q));
+        if (seen.has(q)) break;   // ほかの沢筋に合流した
+        seen.add(q);
+        q = down.get(q);
+        if (q == null || q < 0) break;
+      }
+      if (polyLength(pts) >= 15) streams.push(simplifyDP(pts, A.res * 0.7).map(([x, y]) => [r1(x), r1(y)]));   // 15m 未満の切れ端は描かない
+    }
+    return { interval, contours, streams };
   }
 
   /* ------------------------------------------------------------------ *
@@ -1291,7 +1347,7 @@
       if (gslope[i] >= 35) steep35 += L; else if (gslope[i] >= 30) steep30 += L;
       if (cut[i] > P.cutMax) cutOver += L;
       if (cut[i] > maxCut) maxCut = cut[i];
-      const s = stream[i] >= 0.45;
+      const s = stream[i] >= STREAM_FORD;
       if (s && !inStream) crossings++;
       inStream = s;
     }
@@ -1763,7 +1819,7 @@
       return out;
     };
     // 1) 洗い越し（15m 以内は同じ沢の分かれ筋として1か所）
-    const fords = peaks(p.stream, 0.45, 15);
+    const fords = peaks(p.stream, STREAM_FORD, 15);
     for (const i of fords) fixed.push([i, 'ford']);
     // 2) カーブの上側の入口手前：ヘアピン（30m で 135°以上曲がる区間）とスイッチバック（分岐点の前後 8m）
     const head = new Float32Array(n);
@@ -1818,7 +1874,7 @@
     if (cv) {
       for (const i of peaks(cv, 0.5, 20)) {   // 20m 以内の凸部は同じ尾根
         const up = Math.max(road[Math.max(0, i - r15)], road[Math.min(n - 1, i + r15)]) - road[i];
-        if (up >= 0.2 && !(p.stream[i] >= 0.45)) fixed.push([i, 'ridge']);
+        if (up >= 0.2 && !(p.stream[i] >= STREAM_FORD)) fixed.push([i, 'ridge']);
       }
     }
     // 6) 沢の手前：洗い越しへ下って入る側の 10m 手前
@@ -2525,7 +2581,7 @@
   // Heap〜flowAccumulation は内部の部品（Node での検証用に公開）
   G.SDEngine = {
     Heap, downsample, smooth121, forEachGradient, flowAccumulation,
-    buildAnalysis, fineFactor, MAX_ANALYSIS_CELLS, buildDisplay, buildStreamImage, buildRoadImage, contours,
+    buildAnalysis, fineFactor, MAX_ANALYSIS_CELLS, buildDisplay, buildStreamImage, buildRoadImage, contours, planLines,
     route, evaluate, drainPlan, drainSpacing, DRAIN_TYPE, guideLines, coverage, branchPlan, makeSample, sampleBilinear, sampleNearest,
     XS, xsSide, crossSection, earthwork,
     DEFAULT_PARAMS, SLOPE_CLASSES,

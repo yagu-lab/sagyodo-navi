@@ -215,6 +215,8 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
    * **画面構成と操作ルール（v0.6.0 で確定、v0.7.0 で評価を画面下へ）**:
      * **画面全体は3つの領域**（v0.7.0）:
        * **上部バー**：ロゴの右に「by YAGU-LAB」と **バージョン「Ver.1.NN」**（v0.9.0〜。`index.html` の `.brand-ver`。版を上げたら `アプリ変更メモ.md` の版と必ずそろえる）。
+         * ロゴは2段（Ver.1.38・ユーザー依頼）：1段目「作業道NAVI」、2段目「DEM線形検討支援ツール」。2段の左右の端をぴったりそろえる：2段目は text-align-last: justify、1段目の最後の字の後ろの字間は margin-right で打ち消し、2段目の文字の大きさを app の fitBrand が1段目の幅に合わせて決める（9〜12px。起動時・フォントの読込後・画面の大きさの変更時）。
+         * 山のアイコン（Ver.1.38）：index.html の先頭の SVG の symbol #icoMtn（緑の濃淡の2つの山・奥の頂に雪）を `<svg class="ico-mtn"><use href="#icoMtn"/></svg>` で使う（DEM 未読込の案内カードの見出し・「DEMデータ」欄の見出し）。絵文字の ⛰ は Windows では黒い三角になるため使わない。
          * **番号の付け方（2026-12-21 から・ユーザー決定）**：YAGU-LAB のほかのアプリ（Ver.1.13、Ver.1.16 など）と統一し、「Ver.1.NN」の2段の形にする。旧 v0.13.2 を **Ver.1.13** とし、以後は公開（GitHub へ送信）するたびに、小さな修正でも 1.14 → 1.15 → … と 0.01 ずつ上げる（1.9 の次は 1.10）。`アプリ変更メモ.md` の見出しも「v1.14」の形で書く（それ以前の履歴の番号は書き換えない）。幅が足りないときは座標系の欄だけが縮み（ボタンは縮めない）、1440px 以下で「座標系」の文字、1240px 以下でサブタイトルと「by YAGU-LAB」を隠す。データ読込後（座標系名が長く「自動認識」の札が付く状態）でも、どの幅でも横にはみ出さないこと（v0.10.0）。
        * **左パネル**（操作と一覧）：タブ「1 地形・エリア」「2 ルート設計」。
        * **地図**：右端に上下いっぱいの「表示・凡例」パネル（左パネルと対になるドッキング型。たたむと右上の小さな見出しだけ。傾斜区分の凡例は3列。v0.8.0）。幅は 312px（Ver.1.29）。行（.layer-row）は、つまみ・プルダウンを右端にそろえる（space-between）。ただし、組になる項目どうしが離れて見える行（エリアの2つ・排水施設と凡例・横断溝の間隔と土質）は .packed でラベルのすぐ隣に並べる（Ver.1.35・ユーザー依頼）。背景地図の注記は「…設計内容は<br>送信されません）。」で改行する（自動の改行〔word-break: auto-phrase〕だと「（データ・」で切れて1行目の右が空くため）。中身の欄は scrollbar-gutter: stable で、スクロールバーを常に表示する設定でも横にはみ出さない（いちばん幅を取るのは路線の「幹線・支線・支線（自動）」の行）。
@@ -420,6 +422,7 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
      * 路線は縦断プロファイルを約2m おきに間引いた点列（地盤高を z・GPX の ele に）。属性は routeProps（name・kind・length・avgGrade・maxGrade・sbCount・sbSpurLength・drainCross・drainFord・note〔注意書き〕等）。KML は種類ごとの色とフォルダ分け、GPX は路線＝トラック・印＝ウェイポイント。
      * 注意書きはすべての形式のファイル（全体の説明と各路線）と出力後のお知らせに入れる。
    * **横断・土量（CSV）（Ver.1.36）**：同じ小窓の形式の5つ目。選ぶと「一緒に出力するもの」と属性の説明（#expWith・#expAttr）を隠し、「土量の計算」欄（#expXs：土量の変化率 C ＋注記）を出す（app の syncExportFmt）。中身は 3-3-9。
+   * **横断図・土量（印刷・PDF）（Ver.1.38）**：形式の6つ目（xs-print）。欄の切り替えは CSV と同じ（xs- で始まる形式）で、ボタン #expGo は「🖨 印刷・PDF へ」。押すと選んだ路線（すべて／選択中）で印刷の小窓を開く（app の openPrint。3-3-9）。
 
 7. **プロジェクトファイル（新規・開く・保存。Ver.1.15・ユーザー依頼）**
    * 上部バーの右側に、つながった3つのボタン「**新規｜開く｜保存**」（ファイル操作のまとまり。線の絵のアイコン付き）→「↶ 元に戻す」→「使い方」。旧「⟲ 全リセット」は「新規」に置き換えた。
@@ -483,8 +486,10 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
    * 実測（開発用 PC・headless の SwiftShader）：サンプル 27ha で約3〜4秒（頂点 約27万・1.0m 間隔）。
 
 9. **横断・土量（Ver.1.36〜・ユーザーと3段階で進める）**
-   * 段階：① 計算の核と CSV（**Ver.1.36 で完了**）→ ② 専用画面（横断図の SVG・任意の測点の追加・土積曲線〔マスカーブ〕・集計・釣り合わせ参考。**Ver.1.37 で完了**）→ ③ A4 の印刷・PDF と仕上げ（縮尺 1/100〔標準〕・1/200〔一覧向き〕の選択式。ユーザーの確認後。印刷のボタンは③で置く〔動かないボタンは置かない〕）。
-   * ユーザーの決定：評価表の想定切土高は横断の計算に統一（3-2-2）／土量の変化率（締固め）C は設定に入れ初期値 0.90・ⓘ 付き／**縦断計画（路床高）の個別編集は対象外**。②の専用画面の集計・縦断の近くに ⓘ で「本機能は地形に沿って自動計算した仮の計画高から概算土量を算出しています。土量バランスを調整したい場合は、地図上で経由点を山側・谷側へ動かして再探索してください（縦断計画の個別編集には対応していません）」の趣旨を置く（①では CSV の「縦断計画」の行と小窓の ⓘ に同じ趣旨）。
+   * 段階：① 計算の核と CSV（**Ver.1.36 で完了**）→ ② 専用画面（横断図の SVG・任意の測点の追加・土積曲線〔マスカーブ〕・集計・釣り合わせ参考。**Ver.1.37 で完了**）→ ③ A4 の印刷・PDF と仕上げ（縮尺 1/100〔標準〕・1/200〔一覧向き〕の選択式・位置図。**Ver.1.38 で完了**）。**段階①〜③はすべて完了。**
+   * ユーザーの決定：評価表の想定切土高は横断の計算に統一（3-2-2）／土量の変化率（締固め）C は設定に入れ初期値 0.90・ⓘ 付き／**縦断計画（路床高）の個別編集は対象外**。その旨を ⓘ（小窓の注記・横断図・土量の画面の注意）と CSV の「縦断計画」の行（app の EW_PLAN）・印刷の注記に置く。
+     * 文面（Ver.1.38 でユーザーの指摘により訂正）：「本システムでは、常に地盤の表面付近に道の中心線を置く仮の計画高（…約15mで均した路面高）を使うため、急斜面では盛土が多めに出る性質があります（路線を動かしても、この性質は変わりません）。土量バランスを確かめたいときは「釣り合わせ参考」（路面を少し下げた場合）の数値を目安にしてください（個別の路床高の編集には対応していません）」。
+     * Ver.1.37 までの「経由点を山側・谷側へ動かして再探索してください」は誤り（路面高は地盤を路線に沿って均した高さなので、路線を動かしても中心はほぼ地盤の高さのまま。土量の釣り合いを調整する手段にならない）。段階①の相談でユーザーが示した文例をそのまま採ったもので、確かめずに使った開発側の見落とし。**文例でも、アプリの計算に照らして正しいかを確かめてから使う。**
    * **横断**（engine の xsSide・crossSection。定数 XS）：路面は幅員どおりで、路面高の目安（profile.road＝地盤を路線に沿って約15mで2回均した「仮の計画高」）の高さに水平。のり面は切土 1:0.6、盛土 1:1.0（1:1.0 での盛土高が XS.FILL_H＝2m を超えれば 1:1.2）。路面の端の地盤との差が XS.FLAT（5cm）未満ならのり面なし。すり付く所を XS.STEP（0.2m）刻みで探して刻みの間は直線で補い、XS.REACH（12m）以内に届かなければそこで止める（reach＝false。CSV の備考で「構造物を検討」）。断面積は中心から左右へ 0.1m 刻みの台形（切盛の境は交点で分ける）。重心の横の位置 cutC・fillC も出す。地盤は Worker が持つ DEM（0.5m のまま。双一次補間）。
    * **測点**（engine の earthwork）：No.（XS.PITCH＝20m ごと）・終点・推定カーブの BC・MC・EC・スイッチバック（sbDist）・沢筋の横断（drainPlan の洗い越しの位置）・重複の境・任意（r.extra。段階②で手で足す測点）。推定カーブと沢筋の横断は、XS.MERGE（1m）以内にほかの測点があれば寄せる（寄せたらカーブの bc・mc・ec もその距離に合わせる）。名前は No.k／No.k+r.r。
    * **推定カーブ**（curvesOf）：線形は格子の探索を滑らかにした折れ線で円曲線を持たないので推定する。スイッチバックで区切った区間ごとに、1m おきの向き（前後 2m の点から）の変化率 κ（前後 3点）が 1/80 m⁻¹ 以上の区間を拾い、同じ向きの区間は 4m 以内の切れ目をつなぐ。交角 IA＜XS.CURVE_IA（26°。内角 154°以上は曲線を設けない・兵庫県 作業道作設留意事項）は除く。BC・MC・EC＝向きの変化が 10%・50%・90% の所、R＝(EC−BC)/(0.8·IA)。dir（左＝1）。サンプルの幹線で、図に重ねて実際の曲がりと合うことを確かめた。
@@ -503,28 +508,40 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
    * **横断図・土量の画面（段階②・Ver.1.37）**：画面下のドックの見出しの右端「横断図・土量 ↗」（#btnXs。showRouteResult が結果のある路線のとき押せるようにする）→ 小窓 #dlgXs（min(1440px, 97vw)×min(940px, 95vh)）。
      * 上の欄（.xs-top）：路線のプルダウン #xsRoute・#xsStats（延長・測点〔踊り場を含む〕・切土・盛土・差引＋判定の札＋ⓘ）・「⬇ CSV」（表示中の路線だけ exportEarthwork）・「✕ 閉じる」／#xsBal（釣り合わせ参考の文 balText＋「≒ 中心を山側へ約 N m 寄せる」〔dz ÷ 地盤の横断の傾きの中央値。5°超のときだけ〕＋ⓘ BAL_NOTE〔なぜ盛土が多めに出るのか／釣り合わせた場合の参考値とは〕）・C（#xsC）・#xsAll（全路線の合計。flex-basis 100% で専用の1行。後から長い文が入っても高さを変えない）／⚠ 注意（縦断計画の個別編集は対象外の ⓘ）。
      * 縦断図・土積曲線（#xsLong。XSView.longChart）：上＝地盤・計画路面・測点の目盛り（種類で色分け、任意＝橙の三角）、下＝累加土量（地山換算。0 の上＝残土側・下＝不足側を塗り分け）と釣り合わせた場合の累加（青緑の点線）。マウスで縦線と吹き出し、クリックで最寄りの本線の測点（xsNearest）。「＋ 測点を追加」（#xsAddMode・aria-pressed。Esc はモードだけやめる）中のクリック、または距離（#xsAddD）＋「追加」で任意の測点。
-     * 下の欄：タブ「選んだ測点」（#xsDetail：横断図 XSView.section＋図の下の欄 #xsSecInfo＋表 #xsTbody。列の幅は表が max-content、残りが横断図）／「断面一覧」（#xsGrid：札 XS_CARD 232×176px 以上を幅いっぱいに並べ〔xsCols〕、見えている行と前後1行だけ描く仮想スクロール。図は XSV.memo に覚える）。← → ↑ ↓ で前後の測点。
+     * 下の欄：タブ「選んだ測点」（#xsDetail：横断図 XSView.section＋図の下の欄 #xsSecInfo＋右の列 .xs-side〔上に位置図 #xsMap、下に表 #xsTbody〕。列の幅は右の列が max-content、残りが横断図）／「断面一覧」（#xsGrid：札 XS_CARD 232×176px 以上を幅いっぱいに並べ〔xsCols〕、見えている行と前後1行だけ描く仮想スクロール。図は XSV.memo に覚える）。← → ↑ ↓ で前後の測点。
      * 任意の測点：路線の **xsExtra**（起点からの距離の配列。0.1m に丸める）。足す・消すは remember() のあと配列を作り直して入れ替える（「元に戻す」の記録が古い配列を持てるように）。プロジェクトの routes[].xsExtra に保存。calcEarthwork が extra として渡す。
      * 計算：開くと表示中の路線だけ sections・C つきで計算（XSV.det）し、全路線の合計は形を付けずに別に計算（XSV.tot）。路線・C を変えたら計算し直す。計算の間に路線・C を変えた・閉じたときは古い結果で描かない（loadXs）。
-     * 大きさ：ResizeObserver（XSV.ro。#xsLong・#xsSec・#xsGrid。1コマに1回。閉じると外す）で描き直す。横断図の SVG は枠の中で absolute（図の大きさで枠を変えない）。1280×800 でもはみ出さない。
+     * **位置図（Ver.1.38）**：#xsMap（右の列の高さの 40%・130〜250px）。XSView.plan の SVG（#xsMapSvg。路線・大きさが変わったときだけ描き直す。XSV.mapKey）と、選んでいる測点の印 XSView.planPin（#xsMapPin。毎回）。左上の見出し #xsMapH に「位置図　等高線 N m」。クリックで、位置に最も近い路線の点 → 最寄りの測点（xsNearest）を選ぶ。
+       * 等高線・沢筋は Worker の planLines（NEEDS_FOCUS）で路線ごとに1回（XSV.plan：路線 id → {res: 求めたときの r.result, base}。r.result が変われば求め直す。openXs で消えた・変わった路線の分を捨てる）。loadXs は描いてから後で求め、届いたら描き直す。
+       * 描く範囲 planBox：路線の外枠＋max(25m, 長辺の15%)。図の縦横比に合わせて広げるので、等高線は縦横比 1.2〜3（PLAN_ASPECT）のどの図でも足りるよう広めに求める（長辺 PLAN_CELLS＝500 格子）。DEM の外は灰色（COL.off）。
+       * 文字は重ならない所にだけ置く（plan の place。終点を先に、No. は図の上で間が空く間隔ごと。計曲線の標高は路線と測点の名前を避ける）。
+     * 大きさ：ResizeObserver（XSV.ro。#xsLong・#xsSec・#xsGrid・#xsMap。1コマに1回。閉じると外す）で描き直す。横断図の SVG は枠の中で absolute（図の大きさで枠を変えない）。1280×800 でもはみ出さない。
      * お知らせ（toast）は、開いている小窓（dialog[open]）があればその中に入れる（小窓の後ろに隠れないように。toastHome が通常の置き場所）。
      * 実測：サンプルの幹線（測点 108）で開くまで約0.07秒、81路線で全路線の合計 約0.14秒・路線の切り替え 約0.03〜0.06秒。
-   * **傾向（ユーザーに報告済み）**：仮の計画高では路面の中心がほぼ地盤の高さになり、盛土ののり面（1割）は切土（6分）より寝ているので、急斜面では盛土が多め（不足）に出る（サンプル 81路線で 切土 約9,900・盛土 約21,200 m³）。CSV の縦断計画の行・小窓の ⓘ・「使い方」に明記。
+   * **印刷・PDF（段階③・Ver.1.38）**：入口は「横断図・土量」の画面の「🖨 印刷・PDF」（#xsPrint。表示中の路線）と「データ出力」の形式 xs-print（すべて／選択中）。どちらも openPrint(路線) → 小窓 #dlgPrint。
+     * 小窓：対象 #prtTarget・準備の状態 #prtState・縮尺 prtScale（100＝標準・200＝一覧向き）とページ数 #prtN100／#prtN200・「🖨 印刷する」#prtGo（準備が済むまで押せない）。openPrint が printPrepare（C が同じなら XSV.det を使い回し、ほかは calcEarthwork の sections つき。位置図の planBase）を待ち、printPlan で両方の縮尺のページ数を出す。準備の間に閉じたら何もしない（XSV.print で見分ける）。閉じたとき returnValue が print なら doPrint。
+     * doPrint：100 ページを超えれば confirm。printHtml の文書を見えない iframe #printFrame の srcdoc に入れ、読み込んだらフォントを待って contentWindow.print()（afterprint で iframe を外す）。#debug のときは window.__navi.printHtml に文書を残す（試験用）。
+     * 寸法：CSS の 1px は印刷で 1/96 インチなので、px で描けば縮尺どおり（PX_MM。1/100 で 1m＝37.8px）。@page { size: A4 portrait; margin: 0 }、ページ .page は 210×297mm・余白 PAGE.m＝10mm、見出し・脚注 30px、中身の幅 PAGE_IW・高さ PAGE_BODY（px）。ページの数を DOM と PDF でそろえる（break-after: page。PDF の出力で一致を確かめた）。
+     * 構成（printHtml）：2路線以上は表紙（全路線の合計と、路線・種類・延長・切土・盛土・差引・判定・その路線の1ページ目。COVER_ROWS＝36 行ごとにページ）→ 路線ごとに1ページ目（集計の表・釣り合わせ参考 balHtml・位置図〔PAGE_IW×400。planLegend の凡例〕・縦断図と土積曲線〔PAGE_IW×230〕・注記 EW_METHOD／EW_PLAN／BAL_NOTE_SHORT と横断図の説明）→ 横断図のページ。どのページにも見出し（題名｜「縮尺 1/N（A4 縦）」｜「n / 全 ページ」）と脚注（PRINT_NOTE＋DISCLAIMER｜版と作成日時）。
+     * 横断図の並べ方（xsPagesOf）：測点の順に、縮尺固定の sectionFrame（k＝1000/縮尺×PX_MM・maxW＝PAGE_IW・maxH）の大きさの札（最小の幅 CELL.minW＝226px。1/200 で3列）を左から詰め、行は左右の中央に、ページの高さを超えれば次のページ。札は上に名前・種類・断面の形、下に「切土 a・盛土 b m²　中心 ±c m」（図の中の面積の文字は area: false で描かない）。
+     * 印刷の横断図の範囲は、のり面の先から 1m・最低でも路面の端から 2m（画面は 1.5m・3m）。紙の幅・高さを超える図は外側・路面の高さを中心にした上下を削り、面と線を clipPath で切る（id は xsview の uid で文書の中で重ならない）。
+     * 実測：サンプルの幹線 1/100 で 17 ページ・1/200 で 8 ページ。全 81 路線 1/100 で 489 ページ・1/200 で 255 ページ（準備・文書づくりとも1秒以内。PDF 18.5 MB）。
+   * **傾向（ユーザーに報告済み）**：仮の計画高では路面の中心がほぼ地盤の高さになり、盛土ののり面（1割）は切土（6分）より寝ているので、急斜面では盛土が多め（不足）に出る（サンプル 81路線で 切土 約9,900・盛土 約21,200 m³）。CSV の縦断計画の行・小窓の ⓘ・印刷の注記・「使い方」に明記（路線を動かしてもこの性質は変わらない。Ver.1.38）。
    * 検証：30°の一様な斜面・幅員 3m・中心が地盤の高さで 切土 0.994・盛土 2.114 m²（式どおり）。路面を 1m 下げた区間を含む 100m の直線で 切土 279.8・盛土 105.7 m³（手計算 279.5・105.5）。
 
 ### 3-4. コードの構成と共通部品（Ver.1.20 の全体点検で整理）
 * 新しい処理を書くときは、まず下の共通部品を使う（同じ計算を別の場所に書き足さない）。
 * **app.js**：
   * 幾何：`polyLen`（折れ線の長さ）・`nearestOnLine`・`densify`（約 step m おきの点）・`bboxOf`（外枠）・`boxesApart`（外枠が離れているか）・`segCross`（線分の交点）・`segCells`／`segIndex`（20m 升目の索引。交差の判定を絞る）
-  * 道とエリア：`allRoadLines`（既設路網＋探索済みの全路線と踊り場）・`baseRoads`（目安ラインの基線）・`guidePieces`（支線（自動）にする目安ラインの区切り）・`areaMsg`／`areasPayload`／`targetsMsg`（Worker に渡すエリアの形）
+  * 道とエリア：`netLines`（既設路網〔読込〕の線）・`allRoadLines`（既設路網＋探索済みの全路線と踊り場）・`baseRoads`（目安ラインの基線）・`guidePieces`（支線（自動）にする目安ラインの区切り）・`areaMsg`／`areasPayload`／`targetsMsg`（Worker に渡すエリアの形）
   * 道から遠い場所：`GAP`（理由）・`LINK_WHY`（つなげずの内訳）・`gapLabel`（札の文字）・`guideSpacing`（目安ラインの間隔）・`renderGapLegend`（凡例の N m）・`coverNote`（ⓘ の説明）・`autoDoneNote`（支線（自動）の作成後の一文）
-  * 出力：`exportRoutes`・`fileTag`（ファイル名の路線の部分）・`routeProps`・`buildExport`・`syncExportFmt`（小窓の欄の切り替え）、横断・土量は `ewRoutes`（数える順の路線）・`calcEarthwork`（Worker の earthwork へ全路線を数える順で渡す。opts.C・sections）・`ewNet`／`ewJudge`（差引と判定）・`balText`（釣り合わせ参考の文）・`exportEarthwork`（CSV）・`compaction`／`setCompaction`（土量の変化率 C）・`csvCell`・`signed`（符号つきの数。丸めて 0 なら符号なし）。横断図・土量の画面は状態 `XSV`・`openXs`／`loadXs`・`buildXsRows`（表と累加）・`renderXs`／`renderXsAll`／`renderXsView`／`renderXsLong`／`renderXsDetail`／`renderXsGrid`／`renderXsTab`・`selectXs`・`xsNearest`・`setXsAdding`・`addXsStation`／`removeXsStation`・`bindXs`
+  * 出力：`exportRoutes`・`fileTag`（ファイル名の路線の部分）・`routeProps`・`buildExport`・`syncExportFmt`（小窓の欄の切り替え）、横断・土量は `ewRoutes`（数える順の路線）・`calcEarthwork`（Worker の earthwork へ全路線を数える順で渡す。opts.C・sections）・`ewNet`／`ewJudge`（差引と判定）・`balText`（釣り合わせ参考の文）・`exportEarthwork`（CSV）・`compaction`／`setCompaction`（土量の変化率 C）・`csvCell`・`signed`（符号つきの数。丸めて 0 なら符号なし）。横断図・土量の画面は状態 `XSV`・`openXs`／`loadXs`・`xsRowsOf`（測点の並びと累加土量。画面と印刷で共通）・`buildXsRows`（表）・`balHtml`（釣り合わせ参考の文。画面と印刷で共通）・`renderXs`／`renderXsAll`／`renderXsView`／`renderXsLong`／`renderXsDetail`／`renderXsGrid`／`renderXsTab`・`selectXs`・`xsNearest`・`setXsAdding`・`addXsStation`／`removeXsStation`・`bindXs`、位置図は `planBox`・`planBase`・`planOpts`・`planLegend`・`renderXsMap`、印刷は `PAGE`／`CELL`／`PX_MM`・`printPrepare`・`xsPagesOf`・`printPlan`・`printHtml`・`PRINT_CSS`・`openPrint`・`doPrint`。上部バーのロゴは `fitBrand`
   * 表示：`infoDot`（補足説明の「ⓘ」）・`clamp`・`roundRect`（角丸。古いブラウザでは四角）・`layerPanelW`（右のパネルが地図にかぶる幅）・`drawTag`（地図の吹き出し）・`escapeHtml`（HTML と KML・GPX の XML の両方に使う）・`timeStamp`（ファイル名の日時）
   * 状態 S のフィールドはすべて S の初期化の所にコメント付きで並べる（後から足すときも同じ）。
 * **view3d.js**：`supported`（WebGL2 の有無）・`SLOPE_TINT`（のり面の色。のり面の形は engine の `XS`・`xsSide` を使う）・`create(host, {onNorth, onClick, onContext, onDrag, onHover})` が返す `setTerrain`・`setTexture`・`setRoads`・`setPins`・`setExaggeration`・`resetView`・`setDrive`・`setDrivePos`・`snapshot`・`dispose`・`maxTexture`（中の `pick`・`pinAt`・`bilerp`〔groundAt／heightAt〕、走行視点の `pathAt`・`heading`・`drivePose`・`placeDrive`・`flyTo`・`setFog`・`azimuth`、路線の `carve`・`slopeGeometry`〔{slope, rim} を返す〕・`roadMask`〔ほかの路線の帯の上か〕）。app の 3D 側は `view3dRange`・`drapeImage`・`roads3D`・`pins3D`／`pinKey`／`pinOf`・`click3D`／`context3D`／`drag3D`／`hover3D`・`renderLegend3D`／`legendText3D`・`open3D`／`close3D`・`sig3D`／`sync3D`／`queue3D`／`apply3D`・`refresh3D`・`save3D`・`profileIndex`（縦断プロファイルの距離→点）・`demStem`（保存ファイル名の頭。プロジェクト保存と共用）・`GRADE_COLORS`（縦断勾配の色。2D と 3D の線で共用）。2D と 3D で共通の点の操作は `mapClick`・`dragPoint`・`removePoint`・`markerAt`／`findSnap`／`routeAt`（mpp＝画面 1px の長さ。2D の hitTest も markerAt）、種類の表示は `kindShown`／`shown`／`setKindShown`／`showKind`。走行視点は `driveRoute`・`startDrive`／`exitDrive`・`setDrivePos`・`togglePlay`／`driveTick`・`renderDrive`（2段目・3段目の表示と「ⓘ 操作」の説明も）／`syncDriveBtn`／`renderPlay`、3D の状態 `V3D`（info＝範囲の説明・step＝地形の間隔も）、3D の切り替えボタンの組（高さの強調・速さ）は `pressSeg`。
-* **xsview.js**（XSView。横断・土量の画面の SVG）：`section`（横断図。縦横同じ縮尺・左が図の左・compact で一覧の小さな図）・`longChart`（縦断図と土積曲線。{svg, x0, x1, length} を返す）・`COL`（色。切土・盛土は 3D の SLOPE_TINT にそろえる）。SVG の文字の色は style で付ける（CSS の .xs-svg text が fill 属性より強いため）。
+* **xsview.js**（XSView。横断・土量の画面と印刷の SVG）：`sectionFrame`（横断図の範囲と縮尺。o.k で縮尺固定・maxW／maxH を超えれば削る）・`section`（横断図。縦横同じ縮尺・左が図の左・compact で一覧の小さな図・area: false で面積の文字なし）・`longChart`（縦断図と土積曲線。{svg, x0, x1, length} を返す）・`plan`（位置図。{svg, tf} を返す）・`planPin`（位置図の上の選んだ測点の印）・`COL`（色。切土・盛土は 3D の SLOPE_TINT にそろえる。位置図の地・沢筋・ほかの路線も）。clipPath の id は `uid` で1つの文書の中で重ならない。SVG の文字の色は style で付ける（CSS の .xs-svg text が fill 属性より強いため）。
 * **profile.js**（ProfileChart）：`setData`・`setHover`（onHover）・`setCursor`（走行視点の現在位置）・`onPick`（グラフのクリック・ドラッグの点の番号。設定されている間だけ）・`_indexAt`（マウスの位置の点の番号）。
-* **engine.js**：横断・土量は `XS`（のり勾配・刻み・測点の間隔・カーブの基準・釣り合わせの範囲 BAL_MAX／BAL_ITER・横断図の地盤の刻み GR_STEP）・`xsSide`（片側ののり面。3D・想定切土高・横断で共用）・`crossSection`（横断の切盛の面積と重心）・`profileAt`／`frameAt`（距離の点と直交の向き）・`cutHeights`（想定切土高）・`curvesOf`（推定カーブ）・`earthwork`（測点・重なり・平均断面法）。ほかに `slopeDist`（斜面に沿った距離。org で境の高さを写す）・`snapToGrade`（ラインを等勾配へ寄せる）・`windowZ`（窓の地盤高）・`steepLength`（物差し①）・`runMax`（最大・最小フィルタ）・`densifyPts`・`distanceTransform`・`boxBlur`・`forCellsNearSeg`・`buildWindow`。`Heap`〜`flowAccumulation` の公開は Node での検証用。
+* **engine.js**：横断・土量は `XS`（のり勾配・刻み・測点の間隔・カーブの基準・釣り合わせの範囲 BAL_MAX／BAL_ITER・横断図の地盤の刻み GR_STEP）・`xsSide`（片側ののり面。3D・想定切土高・横断で共用）・`crossSection`（横断の切盛の面積と重心）・`profileAt`／`frameAt`（距離の点と直交の向き）・`cutHeights`（想定切土高）・`curvesOf`（推定カーブ）・`earthwork`（測点・重なり・平均断面法）・`planLines`（位置図の等高線と沢筋）・`STREAM_FORD`（洗い越しを置く・位置図に描く沢筋の強さ 0.45）。ほかに `slopeDist`（斜面に沿った距離。org で境の高さを写す）・`snapToGrade`（ラインを等勾配へ寄せる）・`windowZ`（窓の地盤高）・`steepLength`（物差し①）・`runMax`（最大・最小フィルタ）・`densifyPts`・`distanceTransform`・`boxBlur`・`forCellsNearSeg`・`buildWindow`。`Heap`〜`flowAccumulation` の公開は Node での検証用。
 * **画面の文言の方針（Ver.1.24・ユーザー依頼）**：常に見える説明は1〜2行の要点だけにし、詳しい説明・理由・数値の根拠は「ⓘ」（マウスを重ねると出る説明。app の infoDot、HTML では `<span class="info-dot inl" title="…">ⓘ</span>`）へ逃がす。「ⓘ」（.info-dot）は、マウスを重ねるとすぐ黒地の吹き出し（.tip。app の bindInfoTips が title を data-tip へ移して出す。標準の title は約1秒遅れるため・Ver.1.29）で説明を出す。小窓の中では小窓の中に置く。ただし、操作の迷いを防ぐ案内（点の置き方・「作り直す」の警告等）、注意事項（免責表記・縦断勾配の色が「通行不可」でないこと・データを外部に送らないこと）は画面に残す。ⓘ にした箇所は アプリ変更メモ.md の Ver.1.24 に一覧。
 * **点検の記録（Ver.1.20〜Ver.1.24）**：使われていない関数・定数・CSS クラス・HTML の id を機械的に洗い出し（0件になるまで）、重複した処理を上の共通部品にまとめた。詳細は アプリ変更メモ.md の Ver.1.20〜Ver.1.24。
 
