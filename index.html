@@ -26,7 +26,7 @@
           <span class="brand-sub">DEM ルート検討ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.34</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.35</span>
       </div>
     </div>
     <div class="top-actions">
@@ -315,7 +315,7 @@
             </div>
             <div class="lp-group">
               <div class="lp-title"><span>エリア</span></div>
-              <div class="layer-row">
+              <div class="layer-row packed lg-areas">
                 <label class="chk"><input type="checkbox" id="lyAvoid" checked> <i class="sw-area sw-avoid"></i>回避エリア</label>
                 <label class="chk"><input type="checkbox" id="lyTarget" checked> <i class="sw-area sw-target"></i>対象エリア</label>
               </div>
@@ -342,11 +342,11 @@
                 <span class="wide lg-gap"><label class="chk lg-chk" title="目安ラインの間隔どおりに道が入れば、どの場所も上下どちらかの道まで斜面に沿って間隔の半分（30mなら15m）以内に収まります。その1.5倍（30mなら約23m）より遠い、木を引き出しにくい所を、理由ごとの色で塗ります。支線（自動）を作った後は、地図の札で理由を示します。表示／非表示は次に開いたときも覚えています"><input type="checkbox" id="lyGap" checked> 道から遠い場所<small class="lg-note">（最寄りの道まで <output id="gapThr">23</output> m 超）</small></label><span class="gap-keys"><i style="--c:rgb(214,51,108)" title="傾斜35°以上が多く、道を通しにくい所">急斜面</i><i style="--c:rgb(25,113,194)" title="沢・谷底に沿う所（渓流沿いは道を避ける所）">沢筋</i><i style="--c:rgb(230,119,0)" title="目安ラインはあるが、支線（自動）をつなげなかった所。札のかっこ内が理由：遠回り／勾配で届かず／交差回避">つなげず</i><i style="--c:rgb(112,72,232)" title="目安ラインが引けなかった所（道の間が狭い・エリアの隅など）">ラインなし</i></span></span>
                 <span class="wide lg-sb"><i class="sb-badge">SB</i><span class="lg-text">スイッチバック<small>止め線付きの短い線＝踊り場（突っ込み）</small></span></span>
               </div>
-              <div class="layer-row lg-drain">
+              <div class="layer-row packed lg-drain">
                 <label class="chk lg-chk" title="指針・仕様書・兵庫県の手引きの排水の考え方から、横断溝・洗い越しを置くとよい位置を路線上に示します（図上の目安）"><input type="checkbox" id="lyDrain" checked> 排水施設（推奨）</label>
                 <span class="dr-ico"><i class="dr-cross"></i>横断溝<i class="dr-ford"></i>洗い越し</span>
               </div>
-              <div class="layer-row lg-drain-soil">
+              <div class="layer-row packed lg-drain-soil">
                 <label class="chk-label" for="selDrainSoil">横断溝の間隔</label>
                 <select id="selDrainSoil" class="mini" title="横断溝の間隔の目安を決める土質。標準：縦断勾配 10%未満 20m・10〜15% 15m・15%以上 10m。侵食されやすい土質（まさ土・火山灰土・粘性土 等）では一段短くします">
                   <option value="normal">標準の土質</option>
@@ -364,7 +364,7 @@
                   <option value="photo">地理院 航空写真</option>
                 </select>
               </div>
-              <p class="note">地図画像だけを取得します（データ・設計内容は送信されません）。</p>
+              <p class="note">地図画像だけを取得します（データ・設計内容は<br>送信されません）。</p>
             </div>
           </div>
         </div>
