@@ -886,11 +886,18 @@ export function create(host, opts = {}) {
     const out = document.createElement('canvas'), g = out.getContext('2d');
     const font = `${Math.round(12 * s)}px ${FONT}`;
     g.font = font;
-    // 画像の幅に収まらない行は折り返す（1文字ずつ測る）
+    // 画像の幅に収まらない行は折り返す。切るのは「・」「、」「。」「：」「）」「　」の後だけ（日時「2026/12/24 1:02」や数値の途中で切らない）。
+    // 区切りのない長い語だけは1文字ずつ
+    const maxW = src.width - pad * 2, fits = (t) => g.measureText(t).width <= maxW;
     const rows = lines.flatMap((t) => {
       const res = [];
       let cur = '';
-      for (const ch of t) { if (cur && g.measureText(cur + ch).width > src.width - pad * 2) { res.push(cur); cur = '　' + ch; } else cur += ch; }
+      for (const tok of t.match(/[^・、。：）　]*[・、。：）　]?/g)) {
+        if (!tok || fits(cur + tok)) { cur += tok; continue; }
+        if (cur.trim()) { res.push(cur); cur = '　'; }   // 次の行は全角1字下げ
+        if (fits(cur + tok)) { cur += tok; continue; }
+        for (const ch of tok) { if (cur.trim() && !fits(cur + ch)) { res.push(cur); cur = '　'; } cur += ch; }
+      }
       return res.concat(cur);
     });
     const band = pad * 2 + lineH * rows.length;
