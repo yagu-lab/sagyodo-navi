@@ -471,61 +471,65 @@
     for (let p = 0; p < m.length; p++) {
       if (!m[p]) continue;
       const q = p * 4;
-      img[q] = 166; img[q + 1] = 97; img[q + 2] = 40; img[q + 3] = 190;   // 茶色（計画路線の黒・青・紫と区別）
+      img[q] = 201; img[q + 1] = 154; img[q + 2] = 104; img[q + 3] = 230;   // 薄い茶色（CSS の --c-cand。読込の濃い茶色・計画路線の黒・青・紫と区別）
     }
     return img;
   }
 
   /* ------------------------------------------------------------------ *
-   * 等高線（マーチングスクエア）
-   *  出力はグリッド左上隅(x0,y0)からの相対座標 [x1,y1,x2,y2,...]（Y は北向き正）
+   * 等値線（マーチングスクエア）：地図の等高線（contours）と、目安ライン・位置図の折れ線（isoPolylines）で共通
    * ------------------------------------------------------------------ */
-  function contours(A, interval, indexEvery) {
-    const { w, h, res, z } = A;
-    const minor = [], major = [];
-    let zmin = Infinity, zmax = -Infinity;
-    for (let p = 0; p < w * h; p++) { const v = z[p]; if (v === v) { if (v < zmin) zmin = v; if (v > zmax) zmax = v; } }
-    if (!(zmax > zmin)) return { minor: new Float32Array(0), major: new Float32Array(0) };
-    const push = (arr, ax, ay, bx, by) => arr.push(ax, ay, bx, by);
-    for (let j = 0; j < h - 1; j++) {
-      for (let i = 0; i < w - 1; i++) {
-        const p = j * w + i;
-        const v0 = z[p], v1 = z[p + 1], v2 = z[p + w + 1], v3 = z[p + w];
+  /**
+   * 格子値 V（NaN は欠測）の等値線 V = k×step を、1マスごとの線分にして emit(k, ax, ay, bx, by) に渡す（格子座標：列・行。格子点が整数）。
+   *  kmin〜kmax の段だけ。1マスの値の幅が jump を超える所（不連続）は引かない。
+   *  鞍点（対角の2隅だけが高いマス）は、center が真ならマスの平均の高さで、偽なら決まった向きでつなぐ
+   */
+  function isoSegments(V, w, h, step, { kmin = -Infinity, kmax = Infinity, jump = Infinity, center = false }, emit) {
+    for (let r = 0; r < h - 1; r++) {
+      for (let c = 0; c < w - 1; c++) {
+        const p = r * w + c;
+        const v0 = V[p], v1 = V[p + 1], v2 = V[p + w + 1], v3 = V[p + w];
         if (v0 !== v0 || v1 !== v1 || v2 !== v2 || v3 !== v3) continue;
         const lo = Math.min(v0, v1, v2, v3), hi = Math.max(v0, v1, v2, v3);
-        // セル中心の座標（相対）: x=(i+0.5)res, y=-(j+0.5)res
-        const X0 = (i + 0.5) * res, Y0 = -(j + 0.5) * res;
-        for (let n = Math.ceil(lo / interval); n * interval < hi; n++) {
-          const lev = n * interval;
-          const arr = n % indexEvery === 0 ? major : minor;
-          const c = (v0 > lev ? 1 : 0) | (v1 > lev ? 2 : 0) | (v2 > lev ? 4 : 0) | (v3 > lev ? 8 : 0);
-          if (c === 0 || c === 15) continue;
-          // 辺上の交点: e0=上(0-1) e1=右(1-2) e2=下(3-2) e3=左(0-3)
-          const e = (k) => {
-            switch (k) {
-              case 0: { const t = (lev - v0) / (v1 - v0); return [X0 + t * res, Y0]; }
-              case 1: { const t = (lev - v1) / (v2 - v1); return [X0 + res, Y0 - t * res]; }
-              case 2: { const t = (lev - v3) / (v2 - v3); return [X0 + t * res, Y0 - res]; }
-              default: { const t = (lev - v0) / (v3 - v0); return [X0, Y0 - t * res]; }
+        if (hi - lo > jump) continue;
+        for (let k = Math.max(kmin, Math.ceil(lo / step)); k * step < hi && k <= kmax; k++) {
+          const lev = k * step;
+          const code = (v0 > lev ? 1 : 0) | (v1 > lev ? 2 : 0) | (v2 > lev ? 4 : 0) | (v3 > lev ? 8 : 0);
+          if (code === 0 || code === 15) continue;
+          // 辺の上の交点：0＝上（v0–v1）・1＝右（v1–v2）・2＝下（v3–v2）・3＝左（v0–v3）
+          const e = (m) => {
+            switch (m) {
+              case 0: return [c + (lev - v0) / (v1 - v0), r];
+              case 1: return [c + 1, r + (lev - v1) / (v2 - v1)];
+              case 2: return [c + (lev - v3) / (v2 - v3), r + 1];
+              default: return [c, r + (lev - v0) / (v3 - v0)];
             }
           };
-          const seg = (a, b) => { const P = e(a), Q = e(b); push(arr, P[0], P[1], Q[0], Q[1]); };
-          switch (c) {
+          const seg = (a, b) => { const P = e(a), Q = e(b); emit(k, P[0], P[1], Q[0], Q[1]); };
+          switch (code) {
             case 1: case 14: seg(3, 0); break;
             case 2: case 13: seg(0, 1); break;
             case 3: case 12: seg(3, 1); break;
             case 4: case 11: seg(1, 2); break;
             case 6: case 9: seg(0, 2); break;
             case 7: case 8: seg(3, 2); break;
-            case 5: case 10: {
-              const center = (v0 + v1 + v2 + v3) / 4 > lev;
-              if ((c === 5) === center) { seg(3, 2); seg(0, 1); } else { seg(3, 0); seg(1, 2); }
+            case 5: case 10:
+              if (center && (code === 5) === ((v0 + v1 + v2 + v3) / 4 > lev)) { seg(3, 2); seg(0, 1); } else { seg(3, 0); seg(1, 2); }
               break;
-            }
           }
         }
       }
     }
+  }
+  /**
+   * 地図の等高線：線分の座標の列 [x1, y1, x2, y2, …]（グリッド左上隅 (x0, y0) からの相対。Y は北向き正。格子点はセルの中心）。
+   *  indexEvery 本ごとを計曲線（major）に
+   */
+  function contours(A, interval, indexEvery) {
+    const { w, h, res, z } = A;
+    const minor = [], major = [];
+    isoSegments(z, w, h, interval, { center: true }, (k, ax, ay, bx, by) =>
+      (k % indexEvery === 0 ? major : minor).push((ax + 0.5) * res, -(ay + 0.5) * res, (bx + 0.5) * res, -(by + 0.5) * res));
     return { minor: new Float32Array(minor), major: new Float32Array(major) };
   }
 
@@ -792,6 +796,15 @@
     blockNearLines(W, lines, keep, crossBlockDist(W.res));
   }
 
+  /** 対象エリアの窓（目安ライン・道から遠い場所で共通）：エリアの角を含む窓 W と、その中の対象エリアのセル inT（DEM のないセルは除く）・その数 nT */
+  function targetWindow(A, targets, P) {
+    const corners = [];
+    for (const a of targets) for (const ring of (a.type === 'polygon' ? a.rings : [a.pts])) for (const p of ring) corners.push(p);
+    const W = buildWindow(A, corners, P), N = W.w * W.h, inT = rasterizeAreas(W, targets);
+    let nT = 0;
+    for (let q = 0; q < N; q++) if (inT[q] && W.z[q] === W.z[q]) nT++; else inT[q] = 0;
+    return { W, inT, nT };
+  }
   function buildWindow(A, pts, P) {
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
     for (const [x, y] of pts) { xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); }
@@ -836,10 +849,11 @@
    */
   function buildPrimitives(res, P) {
     const R = Math.max(2, Math.round(5 / res));
+    const unit = (k) => { const th = k * 2 * Math.PI / ND; return [Math.cos(th), Math.sin(th)]; };   // 方向 k の単位ベクトル
     const prims = [];
     for (let k = 0; k < ND; k++) {
-      const th = k * 2 * Math.PI / ND;
-      const dc = Math.round(R * Math.cos(th)), dr = -Math.round(R * Math.sin(th));
+      const [ux, uy] = unit(k);
+      const dc = Math.round(R * ux), dr = -Math.round(R * uy);
       const len = Math.hypot(dc, dr) * res;
       const n = Math.max(Math.abs(dc), Math.abs(dr));
       const sc = new Int32Array(n), sr = new Int32Array(n);
@@ -851,7 +865,7 @@
     const LG = HAIRPIN_LEG, NA = 12, NL = Math.max(2, Math.round(LG / 2));
     const hair = [];
     for (let k = 0; k < ND; k++) {
-      const th = k * 2 * Math.PI / ND, ux = Math.cos(th), uy = Math.sin(th);
+      const [ux, uy] = unit(k);
       for (let side = 0; side < 2; side++) {
         const sg = side === 0 ? 1 : -1;
         const nx = -uy * sg, ny = ux * sg;
@@ -880,7 +894,7 @@
     };
     const land = [];   // 踊り場（方向ごと）
     for (let k = 0; k < ND; k++) {
-      const th = k * 2 * Math.PI / ND, ux = Math.cos(th), uy = Math.sin(th);
+      const [ux, uy] = unit(k);
       land.push(Object.assign(cellsAlong(ux, uy, Ls), { ux, uy, Ls }));
     }
     for (let k = 0; k < ND; k++) {
@@ -888,7 +902,7 @@
         const sg = side === 0 ? 1 : -1;
         for (const a of SB_ANGLES) {
           const kOut = (k + ND / 2 - sg * a + ND) % ND;
-          const ph = kOut * 2 * Math.PI / ND, vx = Math.cos(ph), vy = Math.sin(ph);
+          const [vx, vy] = unit(kOut);
           const leg = cellsAlong(vx, vy, SB_LEG);
           sb.push({ k, side, a, kOut, leg, dc: leg.sc[leg.n - 1], dr: leg.sr[leg.n - 1], vx, vy });
         }
@@ -934,6 +948,8 @@
     const heap = new Heap(1 << 18);
     const tanMax = Math.tan(P.gradeMax * RAD);
     const pol = POLICY[P.sbMode];
+    /** 切土高の超過の付加（横断勾配 cross の斜面で想定切土高が上限を超える分。前進とスイッチバックの退出区間で共通） */
+    const cutPenalty = (cross) => { const hc = cutHeight(cross, P); return hc > P.cutMax ? pol.cutW * Math.min(40, 2.5 * (hc - P.cutMax) / 0.5) : 0; };
     // 「急斜面・切り返し優先」では、通常の前進を緩いカーブ（1区間 22.5° まで）に限り、急な折り返しは切り返しで行う（踊り場が置けない所だけヘアピン）
     const maxDk = P.sbMode === 'only' ? 1 : Math.max(1, Math.floor((R * res / P.minRadius) / (2 * Math.PI / ND) + 1e-6));
     const gc = goalQ % w, gr = (goalQ / w) | 0, gz = z[goalQ];
@@ -1035,9 +1051,7 @@
         const cross = Math.max(
           Math.abs(-gx[mid] * pr.uy + gy[mid] * pr.ux),
           Math.abs(-gx[q2] * pr.uy + gy[q2] * pr.ux));
-        const hc = cutHeight(cross, P);
-        const cutPen = hc > P.cutMax ? pol.cutW * Math.min(40, 2.5 * (hc - P.cutMax) / 0.5) : 0;
-        let cost = L * (1 + sum / pr.n + gradeCost(t, P) + cutPen);
+        let cost = L * (1 + sum / pr.n + gradeCost(t, P) + cutPenalty(cross));
         if (d !== 0) {
           const ad = d < 0 ? -d : d;
           let tp = TURN_COST[ad] * slopeTurnF;
@@ -1113,9 +1127,7 @@
               }
               if (!ok) continue;
               const cross = Math.abs(-gx[q2] * sp.vy + gy[q2] * sp.vx);
-              const hc = cutHeight(cross, P);
-              const cutPen = hc > P.cutMax ? pol.cutW * Math.min(40, 2.5 * (hc - P.cutMax) / 0.5) : 0;
-              const cost = SB_LEG * (1 + gsum / G.n + gradeCost(t, P) + cutPen) + land.L.Ls * (1 + land.sum + land.dev) + pol.sbCost;
+              const cost = SB_LEG * (1 + gsum / G.n + gradeCost(t, P) + cutPenalty(cross)) + land.L.Ls * (1 + land.sum + land.dev) + pol.sbCost;
               relax(s2, gs + cost, k, type, c2, r2, z2);
               sbUsed = true;
             }
@@ -1267,6 +1279,14 @@
   }
   const ROAD_SMOOTH = 15; // 計画路面高の均し幅 m
 
+  /** 点列の各点の進む向き（rad）：前後 hw 点を結ぶ向き（評価のヘアピンの数え方と、排水施設のカーブの位置で共通） */
+  function headings(xs, ys, hw) {
+    const n = xs.length, out = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const a = Math.max(0, i - hw), b = Math.min(n - 1, i + hw); out[i] = Math.atan2(ys[b] - ys[a], xs[b] - xs[a]); }
+    return out;
+  }
+  /** 向きの列 hd の i → i+1 の変化（rad。−π〜π） */
+  const turnAt = (hd, i) => { let d = hd[i + 1] - hd[i]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
   /**
    * @param switchbacks [{at:[x,y], end, len}]  スイッチバック（鋭角の折り返し）。周辺はカーブの集計から除外する
    * @param dem  想定切土高の横断に使う地盤（読み込んだ DEM。省略すると解析格子 A）
@@ -1290,7 +1310,7 @@
     if (acc - ds[ds.length - 1] > 1e-6) { const e = line[line.length - 1]; xs.push(e[0]); ys.push(e[1]); ds.push(acc); }
     const n = xs.length;
     const elev = new Float32Array(n), grade = new Float32Array(n), gslope = new Float32Array(n);
-    const cut = new Float32Array(n), stream = new Float32Array(n), heading = new Float32Array(n);
+    const cut = new Float32Array(n), stream = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       elev[i] = sampleBilinear(A, A.z, xs[i], ys[i]);
       gslope[i] = sampleNearest(A, A.slope, xs[i], ys[i]);
@@ -1317,14 +1337,10 @@
     // 2) 計画路面高の目安: 地盤高を路線方向に約15m幅で2回移動平均（切盛土による縦断の均し）。
     //    縦断勾配はこの路面高で評価する（前後 約5m・計10m区間の中心差分）。
     const road = boxSmooth(boxSmooth(elev, Math.max(1, Math.round(ROAD_SMOOTH / 2 / step))), Math.max(1, Math.round(ROAD_SMOOTH / 2 / step)));
-    const hw = Math.max(1, Math.round(5 / step));
+    const hw = Math.max(1, Math.round(5 / step)), heading = headings(xs, ys, hw);
     for (let i = 0; i < n; i++) {
-      const a = Math.max(0, i - hw), b = Math.min(n - 1, i + hw);
-      const L = ds[b] - ds[a];
+      const a = Math.max(0, i - hw), b = Math.min(n - 1, i + hw), L = ds[b] - ds[a];
       grade[i] = L > 0 ? Math.atan((road[b] - road[a]) / L) * DEG : 0;
-      const hx = xs[b] - xs[a], hy = ys[b] - ys[a], hl = Math.hypot(hx, hy) || 1;
-      const ux = hx / hl, uy = hy / hl;
-      heading[i] = Math.atan2(uy, ux);
     }
     // 想定切土高（Ver.1.36）：1m ごとの横断で、切土のり面が元の地盤にすり付くまでの高さ（横断・土量と同じ計算 xsSide。地盤は 0.5m の DEM）
     const gz = dem ? (x, y) => sampleBilinear(dem, dem.data, x, y) : (x, y) => sampleBilinear(A, A.z, x, y);
@@ -1355,7 +1371,7 @@
     // 半径 6〜8m のヘアピンは 30m 内でほぼ 180° 曲がる。半径 13m 程度以上の緩い大カーブ（120°前後）は数えない
     let hairpins = 0, steepCurve = 0;
     const win = Math.max(2, Math.round(30 / step)), cw = Math.max(1, Math.round(10 / step));
-    const dh = (i) => { let d = heading[i + 1] - heading[i]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+    const dh = (i) => turnAt(heading, i);
     for (let i = 0; i < n - win - 1;) {
       let s = 0;
       let skip = false;
@@ -1468,14 +1484,27 @@
     return out;
   }
 
+  /**
+   * 昇順の距離の列 ds の中で d をはさむ番号 lo・hi と、その間の割合 t（0〜1。範囲の外は端）。
+   * 縦断プロファイル・縦断面図・3D の走行視点で共通（Ver.1.40 で1つにまとめた）
+   */
+  function bracket(ds, d) {
+    let lo = 0, hi = ds.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ds[m] <= d) lo = m; else hi = m; }
+    return { lo, hi, t: ds[hi] > ds[lo] ? clamp((d - ds[lo]) / (ds[hi] - ds[lo]), 0, 1) : 0 };
+  }
+  /** 距離の列 ds の中で d に最も近い番号 */
+  const nearestIndex = (ds, d) => { const { lo, hi, t } = bracket(ds, d); return t < 0.5 ? lo : hi; };
   /** 縦断プロファイル p（dist, x, y, road）の距離 d の点（線形補間） */
   function profileAt(p, d) {
-    const ds = p.dist, n = ds.length;
-    let lo = 0, hi = n - 1;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ds[m] <= d) lo = m; else hi = m; }
-    const t = ds[hi] > ds[lo] ? clamp((d - ds[lo]) / (ds[hi] - ds[lo]), 0, 1) : 0;
+    const { lo, hi, t } = bracket(p.dist, d);
     return { x: p.x[lo] + (p.x[hi] - p.x[lo]) * t, y: p.y[lo] + (p.y[hi] - p.y[lo]) * t, road: p.road[lo] + (p.road[hi] - p.road[lo]) * t };
   }
+  /** グラフの目盛りの間隔：span を n 個ほど（超えない）に区切る 1・2・5×10^k（縦断面図・横断図の画面で共用） */
+  const niceStep = (span, n) => {
+    const raw = span / Math.max(1, n), p = 10 ** Math.floor(Math.log10(raw || 1)), m = raw / p;
+    return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+  };
   /**
    * 距離 d の点と、路線に直交する左向きの単位ベクトル（nx, ny）。向きは前後 3m の点から求め、
    * 区切り [a, b]（スイッチバックで折り返す所）をまたがない（折り返しの前後の向きを混ぜない）
@@ -1799,11 +1828,7 @@
     if (n < 3) return empty;
     const total = ds[n - 1], step = total / (n - 1) || 1;
     const soil = opts.soil === 'soft' ? 'soft' : 'normal';
-    const at = (d) => {                       // 距離 d に最も近いサンプル番号
-      let lo = 0, hi = n - 1;
-      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ds[m] < d) lo = m; else hi = m; }
-      return d - ds[lo] < ds[hi] - d ? lo : hi;
-    };
+    const at = (d) => nearestIndex(ds, d);    // 距離 d に最も近いサンプル番号
     const fixed = [];                         // [i, type]
     // 山（値が閾値以上の区間ごとの最大の所）を拾い、gap m 以内の山は高い方の1か所にまとめる
     const peaks = (v, thr, gap) => {
@@ -1822,13 +1847,7 @@
     const fords = peaks(p.stream, STREAM_FORD, 15);
     for (const i of fords) fixed.push([i, 'ford']);
     // 2) カーブの上側の入口手前：ヘアピン（30m で 135°以上曲がる区間）とスイッチバック（分岐点の前後 8m）
-    const head = new Float32Array(n);
-    const hw = Math.max(1, Math.round(5 / step));
-    for (let i = 0; i < n; i++) {
-      const a = Math.max(0, i - hw), b = Math.min(n - 1, i + hw);
-      head[i] = Math.atan2(p.y[b] - p.y[a], p.x[b] - p.x[a]);
-    }
-    const dh = (i) => { let d = head[i + 1] - head[i]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+    const head = headings(p.x, p.y, Math.max(1, Math.round(5 / step))), dh = (i) => turnAt(head, i);
     const curves = [];
     const sbIdx = Array.from(p.sbDist || [], (d) => at(d));
     const nearSb = (i) => sbIdx.some((k) => Math.abs(k - i) * step <= 15);
@@ -2082,13 +2101,8 @@
     const targets = opts.targets || [];
     if (!targets.length) return { ok: false, reason: 'noTarget' };
     if (!(opts.roads || []).length) return { ok: false, reason: 'noRoads' };
-    const corners = [];
-    for (const a of targets) for (const ring of (a.type === 'polygon' ? a.rings : [a.pts])) for (const p of ring) corners.push(p);
-    const W = buildWindow(A, corners, P);
+    const { W, inT, nT } = targetWindow(A, targets, P);
     const { w, h, res, z, acc } = W, N = w * h;
-    const inT = rasterizeAreas(W, targets);
-    let nT = 0;
-    for (let q = 0; q < N; q++) if (inT[q] && z[q] === z[q]) nT++; else inT[q] = 0;
     if (!nT) return { ok: false, reason: 'outside' };
     // 道のセル（路面は平らなので、道の中心線から片側3m を道とみなし、中心線からの距離を初期値にする）
     const road = new Uint8Array(N), D = new Float32Array(N).fill(Infinity), cut = new Uint8Array(N);
@@ -2307,13 +2321,8 @@
    */
   function coverage(A, opts) {
     const S = clamp(opts.spacing || 30, 10, 200), P = mergeParams(opts.params);
-    const corners = [];
-    for (const a of opts.targets) for (const ring of (a.type === 'polygon' ? a.rings : [a.pts])) for (const p of ring) corners.push(p);
-    const W = buildWindow(A, corners, P);
+    const { W, inT, nT } = targetWindow(A, opts.targets, P);
     const { w, h, res, z, slope, acc } = W, N = w * h;
-    const inT = rasterizeAreas(W, opts.targets);
-    let nT = 0;
-    for (let q = 0; q < N; q++) if (inT[q] && z[q] === z[q]) nT++; else inT[q] = 0;
     if (!nT) return { far: 0, thr: 0.75 * S, regions: [], mask: null };
     const d = new Float32Array(N).fill(Infinity), seeds = [];
     for (const line of opts.lines || []) {
@@ -2450,38 +2459,7 @@
    */
   function isoPolylines(V, w, h, step, jump, kmin, kmax) {
     const segs = [];
-    for (let r = 0; r < h - 1; r++) {
-      for (let c = 0; c < w - 1; c++) {
-        const p = r * w + c;
-        const v0 = V[p], v1 = V[p + 1], v2 = V[p + w + 1], v3 = V[p + w];
-        if (v0 !== v0 || v1 !== v1 || v2 !== v2 || v3 !== v3) continue;
-        const lo = Math.min(v0, v1, v2, v3), hi = Math.max(v0, v1, v2, v3);
-        if (hi - lo > jump) continue;
-        for (let k = Math.max(kmin, Math.ceil(lo / step)); k * step < hi && k <= kmax; k++) {
-          const lev = k * step;
-          const code = (v0 > lev ? 1 : 0) | (v1 > lev ? 2 : 0) | (v2 > lev ? 4 : 0) | (v3 > lev ? 8 : 0);
-          if (code === 0 || code === 15) continue;
-          const e = (m) => {
-            switch (m) {
-              case 0: return [c + (lev - v0) / (v1 - v0), r];
-              case 1: return [c + 1, r + (lev - v1) / (v2 - v1)];
-              case 2: return [c + (lev - v3) / (v2 - v3), r + 1];
-              default: return [c, r + (lev - v0) / (v3 - v0)];
-            }
-          };
-          const add = (a, b) => segs.push({ k, a: e(a), b: e(b) });
-          switch (code) {
-            case 1: case 14: add(3, 0); break;
-            case 2: case 13: add(0, 1); break;
-            case 3: case 12: add(3, 1); break;
-            case 4: case 11: add(1, 2); break;
-            case 6: case 9: add(0, 2); break;
-            case 7: case 8: add(3, 2); break;
-            case 5: case 10: { add(3, 0); add(1, 2); break; }
-          }
-        }
-      }
-    }
+    isoSegments(V, w, h, step, { kmin, kmax, jump }, (k, ax, ay, bx, by) => segs.push({ k, a: [ax, ay], b: [bx, by] }));
     // 線分をつないで折れ線にする（端点を格子座標で照合）
     const key = (k, p) => `${k}:${Math.round(p[0] * 1000)}:${Math.round(p[1] * 1000)}`;
     const ends = new Map();
@@ -2583,7 +2561,7 @@
     Heap, downsample, smooth121, forEachGradient, flowAccumulation,
     buildAnalysis, fineFactor, MAX_ANALYSIS_CELLS, buildDisplay, buildStreamImage, buildRoadImage, contours, planLines,
     route, evaluate, drainPlan, drainSpacing, DRAIN_TYPE, guideLines, coverage, branchPlan, makeSample, sampleBilinear, sampleNearest,
-    XS, xsSide, crossSection, earthwork,
+    XS, xsSide, crossSection, earthwork, bracket, nearestIndex, profileAt, niceStep,
     DEFAULT_PARAMS, SLOPE_CLASSES,
   };
 })(typeof self !== 'undefined' ? self : globalThis);

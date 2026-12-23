@@ -26,7 +26,8 @@
   --profile-h: 260px;
   --eval-w: 540px;
   --c-main: #1f2328; --c-branch: #1c64d6; --c-auto: #7b3fe4;
-  --c-net: #a66128;   /* 既設路網（読込・推定）の凡例の茶色。地図の線・位置図（xsview の COL.net）、推定の帯（engine）と同じ色 */
+  /* 既設路網（Ver.1.40）：読込＝濃い茶色の線（地図の線・位置図は xsview の COL.net）、推定＝薄い茶色の帯（engine の roadImage と同じ色） */
+  --c-net: #7b4520; --c-cand: #c99a68;
   /* 文字（Ver.1.39）：Windows 10 以降の BIZ UDPゴシック（太めでくっきり）→ Yu Gothic UI → Mac・iPhone・iPad のヒラギノ → 古い Windows のメイリオ。
      地図・縦断面図・3D の canvas の文字と印刷の文書も、この値を読んで使う（app・profile・view3d の FONT） */
   --font: "BIZ UDPGothic", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", sans-serif;
@@ -81,8 +82,9 @@ button, select, input { font: inherit; color: inherit; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn-primary:hover:not(:disabled) { background: #c9690f; border-color: #c9690f; }
-.topbar .btn:not(.btn-primary) { background: rgba(255,255,255,.08); color: #fff; border-color: rgba(255,255,255,.3); }
-.topbar .btn:not(.btn-primary):hover { background: rgba(255,255,255,.18); }
+/* 深緑の帯（上部バー・横断図・土量の小窓の帯）の上のボタン */
+:is(.topbar, .xs-head) .btn:not(.btn-primary) { background: rgba(255,255,255,.08); color: #fff; border-color: rgba(255,255,255,.3); }
+:is(.topbar, .xs-head) .btn:not(.btn-primary):hover { background: rgba(255,255,255,.18); }
 .btn-ghost { background: transparent; }
 .btn-small { padding: 4px 10px; font-size: 12px; }
 .btn-block { width: 100%; padding: 10px; font-size: 14px; }
@@ -387,7 +389,6 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
   :root { --sidebar-w: 290px; --eval-w: 330px; }
   .stat-grid { grid-template-columns: 1fr; }
   .kind-tab .kt-ico { display: none; }   /* 左パネルが狭いときは、件数が3桁でも収まるよう線の記号を省く */
-  .brand-sub, .crs-label { display: none; }
 }
 
 /* ---------- 左パネル：タブ ---------- */
@@ -448,8 +449,8 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 
 /* 凡例の記号 */
 .sw { display: inline-block; width: 16px; height: 4px; border-radius: 2px; vertical-align: middle; flex: none; }
-.sw-network { background: var(--c-net); box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0,0,0,.18); }   /* 既設路網（読込）：茶色の白縁取り（Ver.1.39。黒は幹線と紛らわしいため） */
-.sw-cand { background: var(--c-net); height: 6px; opacity: .8; }
+.sw-network { background: var(--c-net); }   /* 既設路網（読込）：路線の凡例と同じく単色の線（地図では路線と同じ細い白縁取り） */
+.sw-cand { background: var(--c-cand); height: 6px; }
 .sw-water { background: var(--water); height: 6px; opacity: .7; }
 .sw-area { display: inline-block; width: 13px; height: 13px; border-radius: 3px; flex: none; vertical-align: middle; }
 .sw-avoid { background: rgba(214, 51, 108, .35); border: 1.5px dashed #c2255c; }
@@ -637,6 +638,9 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .dialog-sm { max-width: 460px; }
 .dialog-sm p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.6; }
 .dlg-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+/* 「DEMデータを読み込んでください」：保存時の DEM の情報 */
+.pd-table { margin: 4px 0 8px; }
+.pd-table td { word-break: break-all; }
 /* データ出力 */
 .exp-sec { margin: 0 0 12px; }
 .exp-h { font-size: 12px; font-weight: 700; color: var(--ink-2); margin-bottom: 4px; }
@@ -646,9 +650,9 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .exp-c { align-items: center; cursor: default; }
 .exp-c input { width: 4.8em; font-variant-numeric: tabular-nums; }
 
-/* ---------- 「② 探索結果」の種類ごとの見出しのボタン（👁・🗑） ---------- */
+/* ---------- 上部バーの右側の道具（新規｜開く｜保存・元に戻す・使い方） ---------- */
 .top-tools { display: flex; align-items: center; gap: 6px; margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(255,255,255,.18); }
-/* ファイル操作（新規・開く・保存）：つながった3つのボタン */
+/* つながったボタンの組：上部バーの「新規｜開く｜保存」、横断図・土量の小窓の帯の「印刷・PDF｜CSV」 */
 .file-group { display: inline-flex; border: 1px solid rgba(255,255,255,.3); border-radius: 8px; background: rgba(255,255,255,.08); margin-right: 4px; }
 .fg-btn {
   position: relative; display: inline-flex; align-items: center; gap: 5px; padding: 7px 11px; border: 0; background: transparent;
@@ -663,8 +667,6 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .fg-btn svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 /* 保存していない変更があるときの印 */
 .fg-btn.dirty::after { content: ''; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: #ffd43b; box-shadow: 0 0 0 2px var(--forest); }
-.pd-table { margin: 4px 0 8px; }
-.pd-table td { word-break: break-all; }
 .top-tools .btn { padding: 7px 11px; gap: 5px; }
 .top-tools .ico { font-size: 14px; line-height: 1; }
 
@@ -701,14 +703,23 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 
 /* ---------- 横断図・土量（Ver.1.37。横断・土量の段階②）：画面下のドックの「横断図・土量 ↗」から開く大きな小窓 ---------- */
 .btn-xs { flex: none; }
-/* 画面の端から左右 48px・上下 36px 以上あけ、まわりに背景を見せる（Ver.1.39。Ver.1.38 までは 97vw×95vh で窮屈だった） */
-#dlgXs { width: min(1400px, calc(100vw - 96px)); height: min(900px, calc(100vh - 72px)); max-width: none; overflow: hidden; }
+/* 画面の端から左右 48px・上下 36px 以上あけ、まわりに背景を見せる（Ver.1.39。Ver.1.38 までは 97vw×95vh で窮屈だった）。
+   中は本体と同じ組み立て（Ver.1.40）：上に深緑の帯、その下の淡い地（--bg）に白いカード（土量の集計・縦断図と土積曲線・横断図）を余白をとって並べる */
+#dlgXs { width: min(1400px, calc(100vw - 96px)); height: min(900px, calc(100vh - 72px)); max-width: none; overflow: hidden; background: var(--bg); }
 .xs-wrap { height: 100%; display: flex; flex-direction: column; position: relative; }
-.xs-top { flex: none; padding: 10px 16px 6px; border-bottom: 1px solid var(--line); }
-.xs-row { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
-.xs-row h2 { margin: 0; font-size: 17px; }
-#xsRoute { max-width: 260px; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; }
-.xs-stats { display: flex; align-items: baseline; gap: 4px 16px; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
+.xs-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 9px 20px; background: var(--forest); color: #fff; box-shadow: 0 1px 0 rgba(0,0,0,.15); }
+.xs-head h2 { display: flex; align-items: center; gap: 8px; margin: 0 6px 0 0; font-size: 16px; color: #fff; letter-spacing: .03em; white-space: nowrap; }
+.xs-ico { width: 20px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#xsRoute { flex: none; max-width: 260px; font-size: 13px; padding: 5px 6px; border: 1px solid rgba(255,255,255,.3); border-radius: 6px; background: #fff; color: var(--ink); }
+.xs-all { flex: 1; min-width: 0; font-size: 12px; color: #cfe3d7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }   /* 全路線の合計（2路線以上） */
+.xs-head .file-group { margin: 0; }
+/* 帯の下：中身が入りきらない低い画面（1280×800 など）では、この欄ごと縦にスクロールする（横断図のカードは最低 410px を保ち、図を小さくしすぎない） */
+.xs-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 18px; }
+.xs-box { flex: none; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 1px 3px rgba(20, 40, 30, .05); }
+/* 土量の集計：1行目＝延長・測点・切土・盛土・差引と注意、2行目＝釣り合わせ参考と土量の変化率 C */
+.xs-sum { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px; }
+.xs-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; flex-wrap: wrap; }
+.xs-stats { display: flex; align-items: baseline; gap: 4px 18px; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
 .xs-stats b { font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .xs-stats .xs-cut b { color: #8a5420; }
 .xs-stats .xs-fill b { color: #5c4026; }
@@ -716,17 +727,14 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-judge.j-out { background: #fbe6cc; color: #7a4a12; }      /* 残土 */
 .xs-judge.j-short { background: #dcebf6; color: #1d4f7a; }    /* 不足 */
 .xs-judge.j-even { background: var(--forest-3); color: var(--forest); }
-.xs-acts { margin-left: auto; display: flex; gap: 6px; }
-.xs-row2 { margin-top: 6px; font-size: 12.5px; }
-.xs-bal { background: #e7f3f5; border-left: 3px solid #1f7a8c; padding: 3px 10px; border-radius: 4px; color: #134e5a; }
+.xs-warn { margin: 0; font-size: 12px; color: #8a5a00; }
+.xs-bal { font-size: 12.5px; background: #e7f3f5; border-left: 3px solid #1f7a8c; padding: 3px 10px; border-radius: 4px; color: #134e5a; }
 .xs-bal b { font-variant-numeric: tabular-nums; }
-.xs-c { display: flex; align-items: center; gap: 4px; }
+.xs-c { display: flex; align-items: center; gap: 4px; font-size: 12.5px; }
 .xs-c input { width: 4.8em; font-variant-numeric: tabular-nums; }
-.xs-all { flex-basis: 100%; color: var(--muted); font-variant-numeric: tabular-nums; }   /* いつも専用の1行（後から長い合計が入っても高さを変えない） */
-.xs-warn { margin: 5px 0 0; font-size: 12px; color: #8a5a00; }
-.xs-long { flex: none; padding: 4px 16px 0; border-bottom: 1px solid var(--line); }
-.xs-bar { display: flex; align-items: center; gap: 6px 14px; font-size: 12px; flex-wrap: wrap; min-height: 28px; }
-.xs-h { font-weight: 700; color: var(--forest); font-size: 13px; }
+.xs-long { padding: 8px 16px 6px; }
+.xs-bar { display: flex; align-items: center; gap: 6px 14px; font-size: 12px; flex-wrap: wrap; min-height: 30px; }
+.xs-h { font-weight: 700; color: var(--forest); font-size: 13.5px; }
 .xs-leg { display: flex; gap: 10px; color: var(--muted); flex-wrap: wrap; }
 .xs-leg span { display: inline-flex; align-items: center; gap: 4px; }
 .ln-dash { background: repeating-linear-gradient(90deg, #1f7a8c 0 5px, transparent 5px 8px); }
@@ -734,17 +742,19 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-add { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .xs-add input { width: 5.5em; }
 .xs-add .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
-.xs-long-body { position: relative; cursor: pointer; }
+.xs-long-body { position: relative; cursor: pointer; margin-top: 4px; }
 .xs-long-body.adding { cursor: crosshair; }
 .xs-cursor { position: absolute; top: 4px; bottom: 18px; width: 0; border-left: 1px dashed #1f2a24; pointer-events: none; }
 .xs-tipbox { position: absolute; top: 4px; pointer-events: none; background: rgba(31,42,36,.92); color: #fff; font-size: 11.5px; padding: 4px 8px; border-radius: 5px; white-space: nowrap; line-height: 1.5; }
-.xs-main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 16px 10px; }
-.xs-tabs { flex: none; display: flex; align-items: flex-end; gap: 4px; border-bottom: 1px solid var(--line); padding-top: 6px; }
-.xs-tab { border: 1px solid var(--line); border-bottom: none; background: #f4f7f5; color: var(--ink-2); font-size: 12.5px; padding: 5px 14px; border-radius: 7px 7px 0 0; cursor: pointer; margin-bottom: -1px; }
-.xs-tab[aria-selected="true"] { background: #fff; color: var(--forest); font-weight: 700; border-color: var(--line); border-bottom: 1px solid #fff; }
-.xs-hint { margin-left: auto; font-size: 11.5px; color: var(--muted); padding-bottom: 5px; }
-.xs-detail { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(max-content, 1fr); gap: 14px; padding-top: 8px; }
-.xs-secpane { display: flex; flex-direction: column; min-height: 0; }
+/* 横断図のカード：見出しのタブ（本体の左パネルのタブと同じ形）→ 選んだ測点（横断図｜位置図と表）／断面一覧 */
+.xs-main { flex: 1 0 410px; min-height: 0; display: flex; flex-direction: column; padding: 10px 16px 14px; }
+.xs-tabs { flex: none; display: flex; align-items: center; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid #eef1ef; }
+.xs-tab { border: 1px solid var(--line); background: #fff; color: var(--ink-2); font-size: 12.5px; font-weight: 700; padding: 5px 14px; border-radius: 8px; cursor: pointer; }
+.xs-tab:hover { border-color: var(--forest-2); color: var(--forest); }
+.xs-tab[aria-selected="true"] { background: var(--forest); border-color: var(--forest); color: #fff; }
+.xs-hint { margin-left: auto; font-size: 11.5px; color: var(--muted); }
+.xs-detail { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(max-content, 1fr); gap: 20px; padding-top: 12px; }
+.xs-secpane { display: flex; flex-direction: column; min-height: 0; container-type: inline-size; }
 .xs-sechead { flex: none; display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 26px; }
 .xs-sechead b { font-size: 15px; }
 .xs-sechead .xs-tags { color: var(--ink-2); }
@@ -752,17 +762,19 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-legbal { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #1f7a8c; }
 .xs-secsvg { flex: 1; min-height: 120px; position: relative; overflow: hidden; }
 .xs-secsvg > svg { position: absolute; left: 0; top: 0; }   /* 図の大きさで枠の大きさを変えない */
-.xs-secinfo { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 2px 10px; font-size: 12px; padding-top: 4px; border-top: 1px solid #eef1ef; }
+.xs-secinfo { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 1px 12px; font-size: 12px; line-height: 1.45; padding-top: 6px; border-top: 1px solid #eef1ef; }
 .xs-secinfo dt { color: var(--muted); }
 .xs-secinfo dd { margin: 0; font-variant-numeric: tabular-nums; }
 .xs-secinfo .xs-wide { grid-column: 1 / -1; color: var(--muted); }
-.xs-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-.xs-map { position: relative; flex: 0 0 40%; min-height: 130px; max-height: 250px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; cursor: pointer; background: #fbfcfa; }
+/* 横断図の欄が狭いとき（1280px の画面など）は、のり面の2行を1行ずつ使う（途中で折り返さない） */
+@container (max-width: 680px) { .xs-secinfo dt.xs-sl { grid-column: 1; } .xs-secinfo dt.xs-sl + dd { grid-column: 2 / -1; } }
+.xs-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.xs-map { position: relative; flex: 0 0 40%; min-height: 130px; max-height: 250px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: pointer; background: #fbfcfa; }
 .xs-map > div, .xs-map svg { position: absolute; left: 0; top: 0; }   /* 図の大きさで枠の大きさを変えない */
 #xsMapPin { pointer-events: none; }
-.xs-map-h { position: absolute; left: 8px; top: 5px; font-size: 11.5px; font-weight: 700; color: var(--forest); text-shadow: var(--halo); pointer-events: none; }
+.xs-map-h { position: absolute; left: 10px; top: 7px; font-size: 11.5px; font-weight: 700; color: var(--forest); text-shadow: var(--halo); pointer-events: none; }
 .xs-map-h small { margin-left: 4px; font-size: 10.5px; font-weight: 500; color: var(--ink-2); }
-.xs-tablewrap { flex: 1; overflow: auto; scrollbar-gutter: stable; min-height: 0; border: 1px solid var(--line); border-radius: 6px; }
+.xs-tablewrap { flex: 1; overflow: auto; scrollbar-gutter: stable; min-height: 0; border: 1px solid var(--line); border-radius: 8px; }
 .xs-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .xs-table th { position: sticky; top: 0; z-index: 1; background: #f4f7f5; color: var(--ink-2); font-weight: 600; padding: 4px 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
 .xs-table th small { display: block; font-weight: 400; color: var(--muted); }
@@ -779,7 +791,7 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .ty-half { background: #efe6d6; color: #5c4a33; }
 .ty-fill { background: #e5d6c2; color: #4d3520; }
 .ty-none, .ty-skip { background: #eef1ef; color: #6b7570; }
-.xs-grid { flex: 1; min-height: 0; overflow-y: auto; margin-top: 8px; }
+.xs-grid { flex: 1; min-height: 0; overflow-y: auto; margin-top: 12px; }
 .xs-grid-inner { position: relative; }
 .xs-card { position: absolute; height: 176px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 7px; background: #fff; cursor: pointer; overflow: hidden; }
 .xs-card:hover { border-color: #b7c4bd; }
@@ -797,4 +809,6 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-svg .xs-pl { font-size: 10px; font-weight: 600; fill: #3b4741; }  /* 位置図：測点（画面） */
 .xs-svg .xs-ps { font-size: 10.5px; font-weight: 600; fill: #3b4741; } /* 位置図：測点（印刷） */
 .xs-svg .xs-pin { font-size: 11px; font-weight: 700; fill: #fff; }    /* 位置図：選んでいる測点 */
+.xs-svg .xs-nt { font-size: 11px; font-weight: 700; fill: #c92a2a; }  /* 位置図：方位の N（3D の方位記号と同じ） */
+.xs-svg .xs-sb { font-size: 11.5px; font-weight: 700; fill: var(--ink); }  /* 位置図：縮尺（本体の地図の縮尺と同じ） */
 .xs-svg .xs-halo, .xs-svg .xs-area { paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }

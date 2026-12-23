@@ -16,7 +16,7 @@ import * as THREE from '../lib/three.min.js';
 const FOV = 40;
 // 路線の帯と、地形を路面の高さに削る・盛るときの形（Ver.1.31）
 //  のり面の形（切土 6分・盛土 1割、盛土高 2m 超は 1割2分）と、すり付く所の探し方は engine.js の XS・xsSide（横断・土量、評価表の想定切土高と共通。Ver.1.36）
-const { XS, xsSide } = window.SDEngine;
+const { XS, xsSide, bracket } = window.SDEngine;
 const EDGE = 0.4;        // 帯の両側の白い縁取り m（路面の色が地形の模様に紛れないように）
 const LIFT = 0.05;       // 帯を路面からわずかに浮かせる m（地形とのちらつきを防ぐ。描く順の補正と併用）
 const MARK_LIFT = 0.5;   // 記号（SB・洗い越し・点のピン）を路面から浮かせる m
@@ -160,6 +160,14 @@ export function create(host, opts = {}) {
 
   /** 平面直角座標（m）と標高 → 3D の座標 [X, Y, Z] */
   const toLocal = (x, y, z) => [x - M.x0 - M.W / 2, z - M.base, M.y0 - y - M.D / 2];
+  /** 頂点の属性 { 名前: [値の列（配列か Float32Array。Float32Array はそのまま使う）, 1頂点の値の数] } と三角形の番号 idx（なくてもよい）から形を作る。normals：光の当たり方の向きを求める */
+  function geometry(attrs, idx, normals) {
+    const geo = new THREE.BufferGeometry();
+    for (const [name, [a, size]] of Object.entries(attrs)) geo.setAttribute(name, new THREE.BufferAttribute(a instanceof Float32Array ? a : new Float32Array(a), size));
+    if (idx) geo.setIndex(idx);
+    if (normals) geo.computeVertexNormals();
+    return geo;
+  }
   /** 3D の座標 X, Z → 平面直角座標 [x, y] */
   const toPlane = (X, Z) => [X + M.x0 + M.W / 2, M.y0 - Z - M.D / 2];
 
@@ -192,11 +200,7 @@ export function create(host, opts = {}) {
         if (ok(b) && ok(c) && ok(d)) idx.push(b, c, d);
       }
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
-    geo.computeVertexNormals();
+    const geo = geometry({ position: [pos, 3], uv: [uv, 2] }, new THREE.BufferAttribute(new Uint32Array(idx), 1), true);
     clearTerrain();
     carvedKey = '';
     terrain = new THREE.Mesh(geo, material);
@@ -229,10 +233,7 @@ export function create(host, opts = {}) {
       const at = P(a, pos[a * 3 + 1]), bt = P(b, pos[b * 3 + 1]), ab = P(a, -bottom), bb = P(b, -bottom);
       v.push(...at, ...ab, ...bt, ...bt, ...ab, ...bb);
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(v), 3));
-    geo.computeVertexNormals();
-    skirt = new THREE.Mesh(geo, skirtMat);
+    skirt = new THREE.Mesh(geometry({ position: [v, 3] }, null, true), skirtMat);
     group.add(skirt);
   }
   function clearTerrain() {
@@ -448,10 +449,7 @@ export function create(host, opts = {}) {
         }
       }
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
-    return geo;
+    return geometry({ position: [pos, 3], color: [col, 3] });
   }
   /**
    * のり面：帯の外側（縁取りの外）から、切土 1:0.6・盛土 1:1.0（2m 超 1:1.2）で元の地盤に届く所までの面。
@@ -511,16 +509,7 @@ export function create(host, opts = {}) {
         }
       }
     });
-    const slope = new THREE.BufferGeometry();
-    slope.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-    slope.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
-    slope.computeVertexNormals();
-    const rim = new THREE.BufferGeometry();
-    rim.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rp), 3));
-    rim.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ruv), 2));
-    rim.setIndex(ridx);
-    rim.computeVertexNormals();
-    return { slope, rim };
+    return { slope: geometry({ position: [pos, 3], color: [col, 3] }, null, true), rim: geometry({ position: [rp, 3], uv: [ruv, 2] }, ridx, true) };
   }
   /**
    * ほかの路線の帯（幅員＋縁取り）の上にある点か（3D の座標 X, Z。li＝自分の路線の番号）。10m 升目の索引で、近くの区間だけ調べる
@@ -566,13 +555,7 @@ export function create(host, opts = {}) {
         idx.push(L, C, L + 3, C, C + 3, L + 3, C, R, C + 3, R, R + 3, C + 3);
       }
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-    geo.setAttribute('prev', new THREE.BufferAttribute(new Float32Array(prev), 3));
-    geo.setAttribute('next', new THREE.BufferAttribute(new Float32Array(next), 3));
-    geo.setAttribute('side', new THREE.BufferAttribute(new Float32Array(side), 1));
-    geo.setIndex(idx);
-    return geo;
+    return geometry({ position: [pos, 3], prev: [prev, 3], next: [next, 3], side: [side, 1] }, idx);
   }
   /** 路線を横切る短い帯（横断溝・踊り場の止め線）。路面より少し上に置く */
   function stripeGeometry(list) {
@@ -587,10 +570,7 @@ export function create(host, opts = {}) {
       c.set(s.color);
       for (let t = 0; t < 6; t++) col.push(c.r, c.g, c.b);
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
-    return geo;
+    return geometry({ position: [pos, 3], color: [col, 3] });
   }
 
   /* ---------------- マウス操作（Ver.1.32） ---------------- */
@@ -815,10 +795,7 @@ export function create(host, opts = {}) {
   /** 走る路線の距離 s の点（3D の座標 [X, Y（強調前）, Z]。路線の外は端の点） */
   function pathAt(s) {
     const v = drive, d = v.d;
-    s = Math.min(v.len, Math.max(0, s));
-    let lo = 0, hi = d.length - 1;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (d[m] <= s) lo = m; else hi = m; }
-    const t = d[hi] > d[lo] ? (s - d[lo]) / (d[hi] - d[lo]) : 0, L = (A) => A[lo] + (A[hi] - A[lo]) * t;
+    const { lo, hi, t } = bracket(d, Math.min(v.len, Math.max(0, s))), L = (A) => A[lo] + (A[hi] - A[lo]) * t;
     return [L(v.X), L(v.Y), L(v.Z)];
   }
   /**

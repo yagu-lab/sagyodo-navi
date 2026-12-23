@@ -15,7 +15,8 @@ const XSView = (() => {
     road: '#2e7d4f',     // 縦断図の路面
     mass: '#8a5420',     // 土積曲線
     map: '#fbfcfa', off: '#e3e6e3', stream: '#5b9bd5', other: '#98a09b',   // 位置図：DEM の中・外の地、沢筋、ほかの路線
-    net: '#a66128',      // 既設路網（位置図・地図の線。CSS の --c-net、engine の推定の色と同じ茶色）
+    net: '#7b4520',      // 既設路網（読込）の濃い茶色（位置図・地図の線。CSS の --c-net と同じ）
+    north: '#c92a2a',    // 位置図の方位記号の北（3D の方位記号と同じ赤）
   };
   const SLOPE_LW = 34;   // 横断図ののり勾配の文字（1:0.6 等）の幅の目安 px
   const n1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -25,11 +26,7 @@ const XSView = (() => {
   const txt = (x, y, s, o = {}) => `<text x="${px(x)}" y="${px(y)}"${o.anchor ? ` text-anchor="${o.anchor}"` : ''}${o.cls ? ` class="${o.cls}"` : ''}${o.fill ? ` style="fill:${o.fill}"` : ''}>${esc(s)}</text>`;
   const line = (x1, y1, x2, y2, st) => `<line x1="${px(x1)}" y1="${px(y1)}" x2="${px(x2)}" y2="${px(y2)}" ${st}/>`;
   const poly = (pts) => pts.map((p) => `${px(p[0])},${px(p[1])}`).join(' ');
-  /** 目盛りの間隔（span を n 個ほどに区切る 1・2・5×10^k） */
-  const niceStep = (span, n) => {
-    const raw = span / Math.max(1, n), p = 10 ** Math.floor(Math.log10(raw || 1)), m = raw / p;
-    return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
-  };
+  const { niceStep } = SDEngine;   // 目盛りの間隔（縦断面図と共用）
 
   /** 計画の面の高さ（中心から t m。左が正）。路面の端より外はのり面、のり面がすり付いた所より外は null */
   function planZ(s, hw, t) {
@@ -162,20 +159,26 @@ const XSView = (() => {
       if (!compact) out.push(txt(x + (i ? -3 : 3), oy + 11, 'ほかの道', { anchor: i ? 'end' : 'start', cls: 'xs-lb', fill: COL.clip }));
     });
     if (!compact && !s.skip) {
-      // のり勾配と、地盤に届かないのり面
+      // のり勾配と、地盤に届かないのり面（boxes＝のり勾配の文字の枠。面積の文字を重ねない）
+      const boxes = [];
       for (const [side, sg] of [[L, 1], [R, -1]]) {
         if (!side.kind) continue;
         const tm = sg * (hw + side.e / 2), zm = planZ(s, hw, tm);
         // のり勾配の文字は面の外側（切土はのり面の下、盛土はのり面の上。左右は中心から外へ）。図の枠の内側に収め、左の標高の目盛りの数字に重ねない
-        const tx = sg > 0 ? Math.max(X(tm) - 8, ox + SLOPE_LW) : Math.min(X(tm) + 8, ox + (xl + xr) * k - SLOPE_LW);
-        out.push(txt(tx, Y(zm) + (side.kind === 'cut' ? 14 : -6), `1:${n1(side.m)}`, { anchor: sg > 0 ? 'end' : 'start', cls: 'xs-lb xs-halo' }));
+        const tx = sg > 0 ? Math.max(X(tm) - 8, ox + SLOPE_LW) : Math.min(X(tm) + 8, ox + (xl + xr) * k - SLOPE_LW), ty = Y(zm) + (side.kind === 'cut' ? 14 : -6);
+        boxes.push(sg > 0 ? [tx - SLOPE_LW, ty - 11, tx, ty + 3] : [tx, ty - 11, tx + SLOPE_LW, ty + 3]);
+        out.push(txt(tx, ty, `1:${n1(side.m)}`, { anchor: sg > 0 ? 'end' : 'start', cls: 'xs-lb xs-halo' }));
         if (!side.reach) out.push(txt(X(sg * (hw + side.e)), Y(planZ(s, hw, sg * (hw + side.e))) + (side.kind === 'cut' ? -6 : 16), '地盤に届かない', { anchor: 'middle', cls: 'xs-lb', fill: COL.clip }));
       }
-      // 面積（重心の位置に。印刷は図の下に数値を書くので描かない）
+      // 面積（重心の位置に。のり勾配・もう一方の面積の文字に重なるときは上下にずらす。印刷は図の下に数値を書くので描かない）
       for (const [a, c, label] of [[s.cut, s.cutC, '切土'], [s.fill, s.fillC, '盛土']]) {
         if (a < 0.01 || o.area === false) continue;
-        const g = groundZ(s, W, step, c), z = planZ(s, hw, c);
-        out.push(txt(X(c), Y(((z == null ? g : z) + g) / 2) + 4, `${label} ${n2(a)} m²`, { anchor: 'middle', cls: 'xs-area' }));
+        const g = groundZ(s, W, step, c), z = planZ(s, hw, c), text = `${label} ${n2(a)} m²`, x = X(c), y0 = Y(((z == null ? g : z) + g) / 2) + 4;
+        const hwT = (26 + (text.length - 2) * 7.2) / 2, at = (y) => [x - hwT, y - 12, x + hwT, y + 3];
+        const free = (b) => b[1] >= oy && b[3] <= h - 2 && !boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
+        const y = [0, -16, 16, -30, 30].map((d) => y0 + d).find((v) => free(at(v))) ?? y0;
+        boxes.push(at(y));
+        out.push(txt(x, y, text, { anchor: 'middle', cls: 'xs-area' }));
       }
     }
     if (s.skip && !compact) out.push(txt(w / 2, oy + 14, '分岐点・折り返し・既設路網と重なるため数えない', { anchor: 'middle', cls: 'xs-lb', fill: COL.clip }));
@@ -190,7 +193,8 @@ const XSView = (() => {
   function longChart(o) {
     const { w, h, p, st, cum, bal } = o;
     const n = p.dist.length, Lm = p.dist[n - 1] || 1;
-    const pad = { l: 64, r: 14 }, top = [8, Math.round(h * 0.48)], bot = [Math.round(h * 0.48) + 32, h - 22];
+    const pad = { l: 64, r: 14 }, top = [8, Math.round(h * 0.44)], bot = [Math.round(h * 0.44) + 36, h - 22];
+    const ticks = (span) => Math.max(1, Math.floor(span / 20));   // 目盛りの数（文字が重ならないよう、20px に1つまで）
     const X = (d) => pad.l + (w - pad.l - pad.r) * d / Lm;
     const out = [];
     // 上：縦断（地盤・路面）
@@ -198,7 +202,7 @@ const XSView = (() => {
     for (let i = 0; i < n; i++) for (const v of [p.elev[i], p.road[i]]) if (v === v) { e0 = Math.min(e0, v); e1 = Math.max(e1, v); }
     const em = Math.max(1, (e1 - e0) * 0.08); e0 -= em; e1 += em;
     const YE = (z) => top[0] + (top[1] - top[0]) * (e1 - z) / (e1 - e0);
-    const es = niceStep(e1 - e0, 3);
+    const es = niceStep(e1 - e0, Math.min(3, ticks(top[1] - top[0])));
     for (let z = Math.ceil(e0 / es) * es; z <= e1; z += es) {
       if (YE(z) < top[0] + 18) continue;   // 「標高 m」の文字と重ねない
       out.push(line(pad.l, YE(z), w - pad.r, YE(z), `stroke="${COL.grid}"`), txt(pad.l - 6, YE(z) + 4, `${Math.round(z)}`, { anchor: 'end', cls: 'xs-ax' }));
@@ -223,8 +227,8 @@ const XSView = (() => {
     let c0 = Math.min(...vals), c1 = Math.max(...vals);
     const cm = Math.max(5, (c1 - c0) * 0.1); c0 -= cm; c1 += cm;
     const YC = (v) => bot[0] + (bot[1] - bot[0]) * (c1 - v) / (c1 - c0);
-    const cs = niceStep(c1 - c0, 3);
-    for (let v = Math.ceil(c0 / cs) * cs; v <= c1; v += cs) out.push(line(pad.l, YC(v), w - pad.r, YC(v), `stroke="${COL.grid}"`), txt(pad.l - 6, YC(v) + 4, `${Math.round(v).toLocaleString('ja-JP')}`, { anchor: 'end', cls: 'xs-ax' }));
+    const cs = niceStep(c1 - c0, Math.min(3, ticks(bot[1] - bot[0])));
+    for (let v = Math.ceil(c0 / cs) * cs; v <= c1; v += cs) out.push(line(pad.l, YC(v), w - pad.r, YC(v), `stroke="${COL.grid}"`), txt(pad.l - 6, YC(v) + 4, `${(Math.round(v) || 0).toLocaleString('ja-JP')}`, { anchor: 'end', cls: 'xs-ax' }));
     out.push(txt(6, bot[0] - 8, '累加土量（地山 m³）', { cls: 'xs-ax' }));
     const cp = st.map((s, j) => [X(s.d), YC(cum[j])]), z0 = YC(0);
     if (cp.length > 1) {
@@ -274,8 +278,11 @@ const XSView = (() => {
     out.push(stroke(o.nets || [], `stroke="${COL.net}" stroke-width="1.6" stroke-dasharray="5 3"`));
     out.push(stroke(o.others || [], `stroke="${COL.other}" stroke-width="1.2"`));
     out.push(stroke(o.route.lines, `stroke="#fff" stroke-width="${compact ? 5.5 : 6.5}"`), stroke(o.route.lines, `stroke="${o.route.color}" stroke-width="${compact ? 3 : 3.4}"`));
+    // 方位と縮尺の大きさ（g＝枠からの余白。方位＝半径 R の丸、縮尺＝長さ sb m の L字。どちらも本体と同じ形）
+    const g = compact ? 12 : 14, R = compact ? 10 : 12, tick = compact ? 7 : 6;
+    const tgt = (compact ? 90 : 120) / k, p10 = 10 ** Math.floor(Math.log10(tgt)), sb = [1, 2, 5, 10].map((v) => v * p10).filter((v) => v <= tgt).pop() || p10;
     // 文字は重ならない所にだけ置く（taken＝置いた文字の枠。図の端・方位・縮尺の所も空けておく）
-    const fs = compact ? 10 : 10.5, taken = [[w - m - 12, 0, w, m + 32], [0, h - m - 16, m + 110, h]];
+    const fs = compact ? 10 : 10.5, taken = [[w - g - 2 * R - 4, 0, w, g + 2 * R + 18], [0, h - g - tick - 20, g + Math.max(sb * k, 50) + 6, h]];
     const fits = (x0, y0, x1, y1) => x0 >= 2 && x1 <= w - 2 && y0 >= 2 && y1 <= h - 2 && !taken.some((b) => x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]);
     const place = (x, y, text, anchor) => {
       const tw = text.length * fs * 0.62, x0 = anchor === 'start' ? x : anchor === 'end' ? x - tw : x - tw / 2, b = [x0 - 2, y - fs, x0 + tw + 2, y + 3];
@@ -306,10 +313,13 @@ const XSView = (() => {
         }
       }
     }
-    // 方位と縮尺
-    const sb = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000].find((v) => v * k >= (compact ? 50 : 80)) || 2000, bx = m, by = h - m;
-    out.push(`<path d="M${w - m - 7} ${m + 16}l7 -16l7 16l-7 -5z" fill="#3b4741"/>`, txt(w - m, m + 28, 'N', { anchor: 'middle', cls: 'xs-lb xs-halo' }));
-    out.push(`<path d="M${bx} ${by - 5}v5h${px(sb * k)}v-5" fill="none" stroke="#3b4741" stroke-width="1.3"/>`, txt(bx + sb * k + 4, by, `${sb} m`, { cls: 'xs-ax xs-halo' }));
+    // 方位：3D の方位記号と同じ形（白い丸に赤い北・黒い南、上に赤い N）。縮尺：本体の地図と同じ L字（上に「100 m」、下に下辺と右端の縦線。白い縁取り）
+    out.push(`<g transform="translate(${w - g - R} ${g + R + 12})"><circle r="${R}" fill="rgba(255,255,255,.88)" stroke="${COL.plan}" stroke-width="1.2"/>` +
+      `<path d="M0 ${px(-0.78 * R)}L${px(0.3 * R)} 0.5H${px(-0.3 * R)}Z" fill="${COL.north}"/><path d="M0 ${px(0.64 * R)}L${px(0.3 * R)} 0.5H${px(-0.3 * R)}Z" fill="${COL.plan}"/>` +
+      `${txt(0, -R - 3, 'N', { anchor: 'middle', cls: 'xs-nt xs-halo' })}</g>`);
+    const sd = `M${g} ${h - g}H${px(g + sb * k)}V${h - g - tick}`, lw = compact ? 2.5 : 2;
+    out.push(`<path d="${sd}" fill="none" stroke="#fff" stroke-width="${lw + 2.5}" stroke-linecap="square"/><path d="${sd}" fill="none" stroke="${COL.plan}" stroke-width="${lw}" stroke-linecap="square"/>`,
+      txt(g, h - g - tick - 4, sb >= 1000 ? `${sb / 1000} km` : `${sb} m`, { cls: 'xs-sb xs-halo' }));
     return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="xs-svg">${out.join('')}</svg>`, tf };
   }
   /** 位置図の上に重ねる、選んでいる測点の印（tf＝plan の変換。q＝{ x, y, name }） */

@@ -11,12 +11,7 @@
   const BAND = 10; // 地盤傾斜帯の高さ
   const FONT = getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || 'sans-serif';   // 文字の書体（CSS の --font）
 
-  function niceStep(range, target) {
-    const raw = range / Math.max(1, target);
-    const p = Math.pow(10, Math.floor(Math.log10(raw)));
-    const f = raw / p;
-    return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
-  }
+  const { niceStep } = G.SDEngine;   // 目盛りの間隔（横断図の画面と共用）
 
   class ProfileChart {
     constructor(canvas) {
@@ -69,10 +64,7 @@
       if (clamp) x = Math.min(pw, Math.max(0, x));
       else if (x < 0 || x > pw) return -1;
       const d = this.p.dist, D = d[d.length - 1];
-      const target = x / pw * D;
-      let lo = 0, hi = d.length - 1;
-      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (d[m] < target) lo = m; else hi = m; }
-      return target - d[lo] < d[hi] - target ? lo : hi;
+      return G.SDEngine.nearestIndex(d, x / pw * D);
     }
     render() {
       const { canvas, ctx } = this;
@@ -97,14 +89,14 @@
       // 格子と目盛
       ctx.font = `11px ${FONT}`;
       ctx.fillStyle = COLORS.axis; ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1;
-      const zs = niceStep(zmax - zmin, 5);
+      const zs = niceStep(zmax - zmin, 7);   // 4〜7 本ほど
       ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
       for (let z = Math.ceil(zmin / zs) * zs; z <= zmax; z += zs) {
         const y = Math.round(Y(z)) + 0.5;
         ctx.beginPath(); ctx.moveTo(M.l, y); ctx.lineTo(M.l + pw, y); ctx.stroke();
         ctx.fillText(z.toFixed(zs < 1 ? 1 : 0), M.l - 6, y);
       }
-      const ds = niceStep(D, Math.max(4, pw / 90));
+      const ds = niceStep(D, Math.max(5, pw / 65));   // 文字の間が 65px 以上
       ctx.textAlign = 'center'; ctx.textBaseline = 'top';
       for (let d = 0; d <= D + 1e-6; d += ds) {
         const x = Math.round(X(d)) + 0.5;
@@ -168,12 +160,7 @@
       }
       // 排水施設の推奨位置（横断溝＝路面を横切る青い短線、洗い越し＝青いひし形）
       const drains = this.drains ? this.drains.points : [];
-      const roadAt = (d) => {
-        let lo = 0, hi = n - 1;
-        while (hi - lo > 1) { const m = (lo + hi) >> 1; if (p.dist[m] < d) lo = m; else hi = m; }
-        const t = (d - p.dist[lo]) / ((p.dist[hi] - p.dist[lo]) || 1);
-        return p.road[lo] + (p.road[hi] - p.road[lo]) * t;
-      };
+      const roadAt = (d) => G.SDEngine.profileAt(p, d).road;
       for (const q of drains) {
         const x = X(q.d), y = Y(roadAt(q.d));
         ctx.beginPath();

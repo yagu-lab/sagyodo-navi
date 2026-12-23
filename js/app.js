@@ -194,12 +194,8 @@
   }
   function areaBBox(a) {
     if (a.bbox) return a.bbox;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    const pad = a.type === 'brush' ? a.r : 0;
-    for (const ring of a.type === 'polygon' ? a.rings : [a.pts]) for (const [x, y] of ring) {
-      x0 = Math.min(x0, x - pad); x1 = Math.max(x1, x + pad); y0 = Math.min(y0, y - pad); y1 = Math.max(y1, y + pad);
-    }
-    return (a.bbox = [x0, y0, x1, y1]);
+    const [x0, y0, x1, y1] = bboxOf(a.type === 'polygon' ? a.rings : [a.pts]), pad = a.type === 'brush' ? a.r : 0;
+    return (a.bbox = [x0 - pad, y0 - pad, x1 + pad, y1 + pad]);
   }
   /*
    * 対象エリアの 1m 解析：広いDEM（全体の解析が 1m より粗い）では、対象エリアとそのまわり（約300m）を
@@ -307,8 +303,7 @@
     if (T.length === 1) area = areaSize(T[0]);
     else if (T.length > 1) {
       // 重なりを二重に数えないよう、格子点（最大約40万点）で数える
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const a of T) { const b = areaBBox(a); x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]); }
+      const [x0, y0, x1, y1] = bboxOf(T.map((a) => { const b = areaBBox(a); return [[b[0], b[1]], [b[2], b[3]]]; }));
       const step = Math.max(0.5, Math.sqrt((x1 - x0) * (y1 - y0) / 4e5));
       let n = 0;
       for (let y = y0 + step / 2; y < y1; y += step) for (let x = x0 + step / 2; x < x1; x += step) if (T.some((a) => pointInArea(a, x, y))) n++;
@@ -448,7 +443,7 @@
     if (!S.networks.length || !$('lyNetwork').checked || opac('opNetwork') <= 0) return;
     ctx.globalAlpha = opac('opNetwork');
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const [w, col] of [[6, 'rgba(255,255,255,.9)'], [3, XSView.COL.net]]) {   // 茶色の白縁取り（Ver.1.39。黒は幹線と紛らわしいため）
+    for (const [w, col] of [[6, 'rgba(255,255,255,.95)'], [3, XSView.COL.net]]) {   // 濃い茶色（黒は幹線と紛らわしいため）。路線と同じく線の幅＋3px の白い縁取り
       ctx.lineWidth = w; ctx.strokeStyle = col;
       for (const net of S.networks) for (const l of net.lines) { pathOf(ctx, v, l.pts); ctx.stroke(); }
     }
@@ -467,15 +462,16 @@
     oc.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
     oc.lineCap = 'round'; oc.lineJoin = 'round';
     oc.clearRect(0, 0, v.w, v.h);
+    const strokeAll = (extra) => { for (const a of brushes) { brushPath(oc, v, a); oc.lineWidth = 2 * a.r * v.scale + extra; oc.stroke(); } };
     oc.strokeStyle = st.stroke;
-    for (const a of brushes) { brushPath(oc, v, a); oc.lineWidth = 2 * a.r * v.scale + 3; oc.stroke(); }
+    strokeAll(3);
     oc.globalCompositeOperation = 'destination-out';
-    for (const a of brushes) { brushPath(oc, v, a); oc.lineWidth = 2 * a.r * v.scale; oc.stroke(); }
+    strokeAll(0);
     oc.globalCompositeOperation = 'source-over';
     ctx.drawImage(off, 0, 0, v.w, v.h);
     oc.clearRect(0, 0, v.w, v.h);
     oc.strokeStyle = st.solid;
-    for (const a of brushes) { brushPath(oc, v, a); oc.lineWidth = 2 * a.r * v.scale; oc.stroke(); }
+    strokeAll(0);
     ctx.globalAlpha = 0.26;
     ctx.drawImage(off, 0, 0, v.w, v.h);
     ctx.globalAlpha = 1;
@@ -1003,7 +999,7 @@
     setMode(null);
     if (S.tab === 'design') setKind('main'); else renderRoutePanel();
     await loadContours();
-    toast(`${m.sample === 'real' ? 'サンプルDEM（兵庫県 50cmメッシュDEM の一部）' : m.sample ? 'サンプル地形（架空の山腹）' : 'DEMデータ'}を読み込みました。茶色は地形から推定した既設路網です。` +
+    toast(`${m.sample === 'real' ? 'サンプルDEM（兵庫県 50cmメッシュDEM の一部）' : m.sample ? 'サンプル地形（架空の山腹）' : 'DEMデータ'}を読み込みました。薄い茶色の帯は地形から推定した既設路網です。` +
       msgs.join('') + '準備ができたら「ルート設計に進む」で起点・終点を置きます。');
   }
   /** DEM全体を、右上の「表示・凡例」パネルに隠れないように表示 */
@@ -1716,7 +1712,7 @@
     $('btnClearNetwork').hidden = !S.networks.length;
     const R = S.roads;
     $('roadsInfo').innerHTML = !R ? ''
-      : '<i class="sw sw-cand"></i> ' + (R.count ? `DEMから <b>既設路網（推定）</b>を ${fmt(R.count)} 箇所・約 ${fmt(Math.round(R.length / 10) * 10)} m 検出（茶色）。起点の接続先にも使えます。`
+      : '<i class="sw sw-cand"></i> ' + (R.count ? `DEMから <b>既設路網（推定）</b>を ${fmt(R.count)} 箇所・約 ${fmt(Math.round(R.length / 10) * 10)} m 検出（薄い茶色の帯）。起点の接続先にも使えます。`
         : 'DEMから既設路網（推定）は検出されませんでした。');
     setBadge('badgeNetwork', [S.networks.length ? `読込 ${S.networks.length}` : '', R && R.count ? `推定 ${R.count}` : ''].filter(Boolean).join('・'), S.networks.length > 0);
     // エリア
@@ -2479,11 +2475,7 @@
     $('v3dCredit').hidden = !rows.length;
   }
   /** 縦断プロファイル p の距離 d に最も近い点の番号 */
-  function profileIndex(p, d) {
-    let lo = 0, hi = p.dist.length - 1;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (p.dist[m] < d) lo = m; else hi = m; }
-    return d - p.dist[lo] < p.dist[hi] - d ? lo : hi;
-  }
+  const profileIndex = (p, d) => E.nearestIndex(p.dist, d);
   /**
    * 3D の路線（view3d の setRoads へ渡す形）。2D と同じ表示のきまり：種類の見え消し、線の色は種類の色（「縦断勾配で色分け」のときは勾配の色）、
    * 選択中の路線は光彩（白い縁取り＋種類の色のぼかし）で強調、踊り場は路線の色（選択中は SB の色）＋止め線＋SB 記号、
@@ -3052,15 +3044,18 @@
     renderXsAll();
     renderXsView();
   }
-  /** 全路線の合計（2路線以上のとき） */
+  /** 全路線の合計（2路線以上のとき。深緑の帯の中。狭くて切れたときはマウスを重ねると全文） */
   function renderXsAll() {
     const list = ewRoutes();
-    if (list.length < 2) { $('xsAll').textContent = ''; return; }
-    if (list.some((r) => !XSV.tot.has(r.id))) { $('xsAll').textContent = `全 ${list.length} 路線の合計を計算中…`; return; }
-    let c = 0, f = 0;
-    for (const r of list) { const t = XSV.tot.get(r.id); c += t.cut; f += t.fill; }
-    const v = ewNet(c, f, compaction());
-    $('xsAll').textContent = `全 ${list.length} 路線の合計：切土 ${fmt(c)}・盛土 ${fmt(f)}・差引 ${signed(v, 0)} m³（${ewJudge(v)}）`;
+    let text = '';
+    if (list.length > 1 && list.some((r) => !XSV.tot.has(r.id))) text = `全 ${list.length} 路線の合計を計算中…`;
+    else if (list.length > 1) {
+      let c = 0, f = 0;
+      for (const r of list) { const t = XSV.tot.get(r.id); c += t.cut; f += t.fill; }
+      const v = ewNet(c, f, compaction());
+      text = `全 ${list.length} 路線の合計：切土 ${fmt(c)}・盛土 ${fmt(f)}・差引 ${signed(v, 0)} m³（${ewJudge(v)}）`;
+    }
+    $('xsAll').textContent = $('xsAll').title = text;
   }
   /** 大きさで変わる所（縦断図・横断図・断面一覧）を描き直す */
   function renderXsView() {
@@ -3070,7 +3065,7 @@
   }
   function renderXsLong() {
     const r = routeById(XSV.rid), { e } = xsDet(), box = $('xsLong');
-    const w = box.clientWidth, h = Math.round(clamp($('dlgXs').clientHeight * 0.24, 160, 220));
+    const w = box.clientWidth, h = Math.round(clamp($('dlgXs').clientHeight * 0.21, 160, 200));
     const main = XSV.rows.filter((x) => !x.spur);
     const out = XSView.longChart({ w, h, p: r.result.profile, st: main.map((x) => x.s), cum: main.map((x) => x.cum), bal: e.balance && e.balance.reach ? main.map((x) => x.bal) : null, sel: XSV.rows[XSV.sel] ? XSV.rows[XSV.sel].at : null });
     $('xsLongSvg').innerHTML = out.svg;
@@ -3097,7 +3092,7 @@
       ['区間の土量', s.vCut || s.vFill ? `切土 ${fmt(s.vCut, 1)}・盛土 ${fmt(s.vFill, 1)} m³（前の測点から${s.corr ? '・急な曲線で修正' : ''}）` : '—'], ['累加土量', `${signed(x.cum)} m³（地山）`],
       ['左ののり面', side(s.L)], ['右ののり面', side(s.R)],
     ];
-    $('xsSecInfo').innerHTML = kv.map(([k, v]) => (k ? `<dt>${k}</dt><dd>${v}</dd>` : `<dd class="xs-wide">${v}</dd>`)).join('');
+    $('xsSecInfo').innerHTML = kv.map(([k, v]) => (k ? `<dt${/のり面$/.test(k) ? ' class="xs-sl"' : ''}>${k}</dt><dd>${v}</dd>` : `<dd class="xs-wide">${v}</dd>`)).join('');
     box.innerHTML = XSView.section(s, Object.assign({ w: box.clientWidth, h: box.clientHeight }, o));   // 下の欄を入れてから、残りの大きさで描く
     const tb = $('xsTbody');
     tb.querySelectorAll('tr.sel').forEach((tr) => tr.classList.remove('sel'));
@@ -3433,6 +3428,7 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
 .ty-cut { background: #f6dcb8; } .ty-half { background: #f8ead6; } .ty-fill { background: #e6d6c2; } .ty-skip { color: #7a847f; }
 .xs-svg .xs-ax { font-size: 10px; fill: #5f6a64; } .xs-svg .xs-lb { font-size: 10.5px; fill: #3b4741; } .xs-svg .xs-area { font-size: 11.5px; font-weight: 700; fill: #3b2a14; }
 .xs-svg .xs-cz { font-size: 9px; fill: #8a6f4a; } .xs-svg .xs-ps { font-size: 10px; font-weight: 600; fill: #3b4741; }
+.xs-svg .xs-nt { font-size: 10.5px; font-weight: 700; fill: #c92a2a; } .xs-svg .xs-sb { font-size: 10.5px; font-weight: 700; fill: #1f2a24; }
 .xs-svg .xs-halo, .xs-svg .xs-area { paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }`;
   /** 印刷の小窓を開く（routes：印刷する路線）。開いてから計算し、縮尺ごとのページ数を出す */
   async function openPrint(list) {
@@ -3780,9 +3776,9 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
     tip.className = 'tip';
     tip.hidden = true;
     tip.setAttribute('role', 'tooltip');
-    const hide = () => { tip.hidden = true; };
+    const hide = () => { tip.hidden = true; }, dotOf = (e) => e.target.closest && e.target.closest('.info-dot');
     document.addEventListener('pointerover', (e) => {
-      const d = e.target.closest && e.target.closest('.info-dot');
+      const d = dotOf(e);
       if (!d) return;
       if (d.title) { d.dataset.tip = d.title; d.removeAttribute('title'); }   // 後から title を書き換えた場合も、ここで取り込む
       if (!d.dataset.tip) return;
@@ -3794,7 +3790,7 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
       tip.style.top = `${r.bottom + 6 + h <= innerHeight - 8 ? r.bottom + 6 : Math.max(8, r.top - 6 - h)}px`;
     });
     document.addEventListener('pointerout', (e) => {
-      const d = e.target.closest && e.target.closest('.info-dot');
+      const d = dotOf(e);
       if (d && !d.contains(e.relatedTarget)) hide();
     });
     for (const ev of ['pointerdown', 'scroll', 'keydown']) document.addEventListener(ev, hide, true);
