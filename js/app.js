@@ -2290,6 +2290,8 @@
   const DISCLAIMER = '本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと';
   /** 出力する路線（探索済みのもの）。scope: 'all' | 'sel' */
   const exportRoutes = (scope) => (scope === 'sel' ? [selRoute()] : S.routes).filter((r) => r && r.result);
+  /** 出力ファイル名の路線の部分（選択中の路線だけなら路線名、すべてなら routes） */
+  const fileTag = (scope, routes) => (scope === 'sel' ? routes[0].name.replace(/[\\/:*?"<>|（）() ]/g, '') : 'routes');
   /** 路線の属性（GeoJSON の properties・KML の ExtendedData・GPX の desc 共通） */
   function routeProps(r) {
     const s = r.result.stats, d = drainsOf(r), r1 = (v) => Math.round(v * 10) / 10;
@@ -2774,20 +2776,122 @@
     // 緯度経度への変換には座標系が要る
     for (const v of ['geojson-wgs', 'kml', 'gpx']) document.querySelector(`input[name="expFmt"][value="${v}"]`).disabled = !S.epsg;
     $('expNoCrs').hidden = !!S.epsg;
-    if (!S.epsg) document.querySelector('input[name="expFmt"][value="geojson-plane"]').checked = true;
+    if (!S.epsg && document.querySelector('input[name="expFmt"]:checked').disabled) document.querySelector('input[name="expFmt"][value="geojson-plane"]').checked = true;
+    syncExportFmt();
     $('dlgExport').returnValue = '';
     $('dlgExport').showModal();
+  }
+  /** 形式に合わせて小窓の欄を切り替える（横断・土量の CSV は、踊り場・排水施設の代わりに土量の変化率） */
+  function syncExportFmt() {
+    const xs = document.querySelector('input[name="expFmt"]:checked').value === 'xs-csv';
+    $('expWith').hidden = $('expAttr').hidden = xs;
+    $('expXs').hidden = !xs;
   }
   function doExport() {
     const scope = document.querySelector('input[name="expScope"]:checked').value;
     const fmtKey = document.querySelector('input[name="expFmt"]:checked').value;
     const routes = exportRoutes(scope);
     if (!routes.length) return;
+    if (fmtKey === 'xs-csv') { exportEarthwork(routes, scope); return; }
     const out = buildExport(fmtKey, routes, { sb: $('expSb').checked, drain: $('expDrain').checked });
-    const tag = scope === 'sel' ? routes[0].name.replace(/[\\/:*?"<>|（）() ]/g, '') : 'routes';
+    const tag = fileTag(scope, routes);
     const suffix = fmtKey === 'geojson-plane' ? `_EPSG${S.epsg || 'unknown'}` : fmtKey === 'geojson-wgs' ? '_WGS84' : '';
     download(out.text, `sagyodo-navi_${tag}${suffix}_${timeStamp()}.${out.ext}`, out.mime);
     toast(`${routes.length} 路線を ${out.ext.toUpperCase()} で出力しました。${DISCLAIMER}。`);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 横断・土量（Ver.1.36。段階①：計算の核と CSV）
+   *  計算は Worker（engine の earthwork）。測点（20m ごと・終点・推定カーブ・スイッチバック・沢筋の横断・重複の境）の横断から平均断面法。
+   *  重なり（分岐点・折り返し・既設路網）を二重に数えないよう、全路線を数える順（幹線 → 支線 → 支線（自動）、各種類の中は一覧の順）で渡す
+   * ------------------------------------------------------------------ */
+  const COMPACT_KEY = 'sagyodo-navi.compaction';   // 土量の変化率（締固め）C。使う人の設定としてブラウザに保存し、プロジェクトにも入れる
+  const NET_WIDTH = 3;   // 既設路網（読込）の路面の幅とみなす m（その上を二重に数えない）
+  const compaction = () => clamp(Number($('expC').value) || 0.9, 0.5, 1.5);
+  const EW_METHOD = `測点（${E.XS.PITCH}m ごと・終点・推定カーブの BC・MC・EC・スイッチバック・沢筋の横断・重複の境）の横断から、平均断面法で土量を計算。` +
+    `路面は幅員どおりで、仮の計画高（地盤の高さを路線に沿って約15mで均した路面高）の高さに水平。のり面は切土 6分・盛土 1割（盛土高 ${E.XS.FILL_H}m 超は 1割2分）で、元の地盤にすり付く所まで（路面の端から ${E.XS.REACH}m まで）。` +
+    `地盤は読み込んだ DEM（0.5m などのまま）。急な曲線（交角 ${E.XS.CORR_IA}°以上・半径 ${E.XS.CORR_R}m 未満）は、断面の重心が通る長さで土量を修正。` +
+    `分岐点の付け根・スイッチバックの折り返し・既設路網（幅 ${NET_WIDTH}m とみなす）と重なる所は二重に数えない。推定カーブは線形の曲がり具合から推定（交角 ${E.XS.CURVE_IA}°未満〔内角 ${180 - E.XS.CURVE_IA}°以上〕は曲線としない）。` +
+    `断面の形は、路面の両端ののり面の種類（両端とも切土＝全切土、両端とも盛土＝全盛土、切土と盛土＝半切半盛）。`;
+  const EW_PLAN = 'この土量は、地形に沿って自動で求めた仮の計画高による概算です。路面の中心がほぼ地盤の高さになるため、急斜面では盛土が多め（不足）に出やすくなります。土量の釣り合いを変えたいときは、地図で経由点を山側・谷側へ動かして探索し直してください（縦断計画〔路床高〕を1か所ずつ編集する機能はありません）。';
+  /** 横断・土量を Worker で計算する（routes＝計算する路線。重なりは全路線と既設路網で判定する） */
+  function calcEarthwork(routes) {
+    const order = KINDS.flatMap((k) => S.routes.filter((r) => r.kind === k && r.result));
+    return call('earthwork', {
+      routes: order.map((r) => ({ key: r.id, width: r.result.stats.width, profile: r.result.profile, sbs: r.result.switchbacks || [] })),
+      nets: S.networks.flatMap((n) => n.lines.map((l) => l.pts)),
+      opts: { keys: routes.map((r) => r.id), netWidth: NET_WIDTH },
+    });
+  }
+  const csvCell = (v) => { const t = v == null ? '' : String(v); return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  /** 横断・土量の CSV（Excel で開けるよう、文字コードの印 BOM と CRLF の改行） */
+  async function exportEarthwork(routes, scope) {
+    let res;
+    try { res = await calcEarthwork(routes); } catch (e) { toast('横断・土量を計算できませんでした（' + e.message + '）。', true); return; }
+    const C = compaction(), byKey = new Map(res.map((x) => [x.key, x]));
+    const f2 = (v) => (v == null || v !== v ? '' : v.toFixed(2)), f1 = (v) => (v == null || v !== v ? '' : v.toFixed(1));
+    const net = (c, f) => c - f / C, judge = (v) => (v > 0.05 ? '残土' : v < -0.05 ? '不足' : '釣り合い');
+    const SIDE = { cut: '切土', fill: '盛土' }, LR = { L: '左', R: '右' };
+    const rows = [
+      ['作業道NAVI 横断・土量（概算）'],
+      ['作成', `作業道NAVI ${$('brandVer').textContent} で作成（${new Date().toLocaleString('ja-JP')}）`],
+      ['DEM', S.meta.name], ['座標系', S.epsg ? CRS.BY_EPSG[S.epsg].label : '座標系不明'], ['土量の変化率（締固め）C', C.toFixed(2)],
+      ['計算の方法', EW_METHOD],
+      ['差引・累加土量', '差引（地山換算）＝ 切土量 − 盛土量 ÷ C。正＝残土、負＝不足。累加土量は、起点から同じ換算で足し上げた値（土積曲線）。'],
+      ['縦断計画', EW_PLAN],
+      ['注意', `本横断・土量は、DEMと図上の線形から求めた概算であり、現地測量（縦断・横断測量）に基づく設計や積算の数量に代わるものではありません。${DISCLAIMER}。`],
+      [],
+      ['［路線別の集計］'],
+      ['路線', '種類', '延長(m)', '幅員(m)', '測点数', '切土量(m3)', '盛土量(m3)', '差引・地山換算(m3)', '残土／不足', '推定カーブ', 'スイッチバック'],
+    ];
+    let tl = 0, tc = 0, tf = 0;
+    for (const r of routes) {
+      const e = byKey.get(r.id), v = net(e.cut, e.fill);
+      tl += e.length; tc += e.cut; tf += e.fill;
+      rows.push([r.name, KIND[r.kind].label, f1(e.length), f1(r.result.stats.width), e.stations.length, f1(e.cut), f1(e.fill), f1(v), judge(v), e.curves.length, e.spurs.length]);
+    }
+    if (routes.length > 1) rows.push(['合計', '', f1(tl), '', '', f1(tc), f1(tf), f1(net(tc, tf)), judge(net(tc, tf))]);
+    rows.push([], ['［推定カーブ］'], ['路線', '曲線', '向き', 'BC(m)', 'MC(m)', 'EC(m)', '交角IA(°)', '半径R(m)', '土量の修正']);
+    for (const r of routes) byKey.get(r.id).curves.forEach((c, k) => rows.push([r.name, `曲線${k + 1}`, c.dir > 0 ? '左' : '右', f2(c.bc), f2(c.mc), f2(c.ec), f1(c.ia), f1(c.r), c.corr ? 'する（急な曲線）' : '']));
+    rows.push([], ['［測点ごとの横断と土量］'], ['路線', '測点', '種類', '追加距離(m)', '区間距離(m)', 'X(m)', 'Y(m)', '地盤高(m)', '計画路面高(m)', '中心の切盛高(m)',
+      '切土断面積(m2)', '盛土断面積(m2)', '断面の形', '区間の切土量(m3)', '区間の盛土量(m3)', '累計切土量(m3)', '累計盛土量(m3)', '累加土量・地山換算(m3)',
+      '左のり面', '左のり面の幅(m)', '左のり面の高さ(m)', '右のり面', '右のり面の幅(m)', '右のり面の高さ(m)', '備考']);
+    for (const r of routes) {
+      const e = byKey.get(r.id);
+      let cc = 0, cf = 0, prev = null;
+      const row = (s, kind, addD) => {
+        cc += s.vCut; cf += s.vFill;
+        const note = [];
+        if (s.skip) note.push('分岐点・折り返し・既設路網と重なるため数えない');
+        if (s.corr) note.push('急な曲線のため、前の測点からの土量を重心の通る長さで修正');
+        const side = (k) => {
+          const x = s[k];
+          if (!x || s.skip) return ['', '', ''];
+          if (x.clip) note.push(`${LR[k]}はほかの道の路面に当たる所まで数えた`);
+          else if (x.kind && !x.reach) note.push(`${LR[k]}ののり面が路面の端から ${E.XS.REACH} m 以内で地盤に届かない（構造物を検討）`);
+          return [x.kind ? SIDE[x.kind] : 'なし', x.kind ? f2(x.e) : '', x.kind ? f2(x.h) : ''];
+        };
+        const out = [r.name, s.name, kind, addD, prev == null ? '' : f2(s.d - prev), f2(s.x), f2(s.y), f2(s.ground), f2(s.road), f2(s.center),
+          f2(s.cut), f2(s.fill), s.type, f1(s.vCut), f1(s.vFill), f1(cc), f1(cf), f1(net(cc, cf)), ...side('L'), ...side('R')];
+        out.push(note.join('。'));
+        prev = s.d;
+        return out;
+      };
+      for (const s of e.stations) {
+        rows.push(row(s, s.tags.map((t) => (/^No\.\d+$/.test(t) ? '定点' : t)).join('・'), f2(s.d)));
+        const sp = e.spurs.find((x) => s.tags.includes(`SB${x.no}`));
+        if (!sp) continue;
+        const back = prev;
+        prev = null;
+        for (const t of sp.stations) rows.push(row(t, '踊り場', ''));
+        prev = back;
+      }
+    }
+    const text = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+    const tag = fileTag(scope, routes);
+    download(text, `sagyodo-navi_${tag}_横断土量_${timeStamp()}.csv`, 'text/csv');
+    const v = net(tc, tf);
+    toast(`${routes.length} 路線の横断・土量を CSV で出力しました（切土 ${fmt(tc)} m³・盛土 ${fmt(tf)} m³・差引 ${v >= 0 ? '+' : ''}${fmt(v)} m³〔${judge(v)}〕）。図上の概算です。`);
   }
 
   /* ------------------------------------------------------------------ *
@@ -2820,7 +2924,7 @@
       epsg: S.epsg,
       params: S.paramsSet ? JSON.parse(S.paramsSet) : readParams(),   // 路線を探索した探索条件
       guideUi: { spacing: +$('guideS').value },
-      display: { drainSoil: drainSoil() },
+      display: { drainSoil: drainSoil(), compaction: compaction() },
       networks: S.networks,
       areas: S.areas,
       guides: S.guides,
@@ -2905,6 +3009,7 @@
     if (P.params) { writeParams(Object.assign(readParams(), P.params)); saveParams(); }
     S.paramsSet = JSON.stringify(readParams());
     if (P.display && P.display.drainSoil) $('selDrainSoil').value = P.display.drainSoil === 'soft' ? 'soft' : 'normal';
+    if (P.display && P.display.compaction) $('expC').value = clamp(+P.display.compaction || 0.9, 0.5, 1.5).toFixed(2);
     if (P.guideUi && P.guideUi.spacing) { $('guideS').value = P.guideUi.spacing; $('guideSVal').textContent = `${$('guideS').value} m`; }
     resetRoutes();
     S.networks = Array.isArray(P.networks) ? P.networks : [];
@@ -2948,7 +3053,7 @@
     if (S.busy) return;
     if (!confirm('新しいプロジェクトを始めますか？\n読み込んだDEM・既設路網・エリア・路線・目安ライン・探索条件がすべて消え、起動直後の状態に戻ります（元に戻せません）。' +
       (projDirty && hasWork() ? '\n※ 保存していない変更があります。残すときは「キャンセル」を押して、先に「保存」してください。' : ''))) return;
-    try { localStorage.removeItem(PARAM_KEY); localStorage.removeItem(DRAIN_SOIL_KEY); } catch (e) { /* 無視 */ }
+    try { for (const k of [PARAM_KEY, DRAIN_SOIL_KEY, COMPACT_KEY]) localStorage.removeItem(k); } catch (e) { /* 無視 */ }
     leaving = true;
     location.reload();
   }
@@ -3008,7 +3113,7 @@
       ['スイッチバック', s.switchbacks ? `${s.switchbacks} 箇所` + tag('warn', '踊り場の地盤を確認') : '0 箇所'],
       ['急勾配とカーブの重なり', `${fmt(s.steepCurve)} m` + (s.steepCurve >= MIN_LEN ? tag('warn', '拡幅・減速') : tag('ok', 'なし'))],
     ];
-    const note = `縦断勾配は地盤高を路線に沿って約15mで均した「路面高の目安」から算出。想定切土高は幅員 ${fmt(s.width, 1)} m・片切片盛・切土のり勾配6分での概算。路面と地盤の差は最大 ${fmt(s.maxDev, 2)} m。探索格子 ${fmt(res.gridRes, 1)} m。探索方針：${MODE_LABEL[s.sbMode] || '標準（自動切替）'}。`;
+    const note = `縦断勾配は地盤高を路線に沿って約15mで均した「路面高の目安」から算出。想定切土高は、1m ごとの横断で、幅員 ${fmt(s.width, 1)} m の路面（路面高の目安の高さで水平）から切土のり面（6分）が元の地盤にすり付くまでの高さ（地盤は読み込んだ DEM。横断・土量と同じ計算）。路面と地盤の差は最大 ${fmt(s.maxDev, 2)} m。探索格子 ${fmt(res.gridRes, 1)} m。探索方針：${MODE_LABEL[s.sbMode] || '標準（自動切替）'}。`;
     box.innerHTML =
       `<div class="result-head"><span class="big">${fmt(s.length)} m</span><span class="muted small">延長（斜距離 ${fmt(s.length3D)} m${s.sbSpur ? `・別に踊り場 ${fmt(s.sbSpur)} m` : ''}）</span>` +
       `<span class="info-dot" title="${escapeHtml(COLOR_NOTE)}">ⓘ 色の意味</span><span class="info-dot sub" title="${escapeHtml(note)}">ⓘ 算出方法</span></div>` +
@@ -3262,6 +3367,13 @@
     $('routeGroups').onmouseleave = () => setHover(null, false);
     $('btnDeselect').onclick = deselect;
     $('btnExport').onclick = openExport;
+    document.querySelectorAll('input[name="expFmt"]').forEach((el) => { el.onchange = syncExportFmt; });
+    // 土量の変化率（締固め）C：ブラウザに保存（「新規」で初期値 0.90 に戻る）
+    try { const v = localStorage.getItem(COMPACT_KEY); if (v) $('expC').value = clamp(+v || 0.9, 0.5, 1.5).toFixed(2); } catch (e) { /* 保存不可 */ }
+    $('expC').onchange = () => {
+      $('expC').value = compaction().toFixed(2);
+      try { localStorage.setItem(COMPACT_KEY, $('expC').value); } catch (e) { /* 保存不可 */ }
+    };
     $('dlgExport').addEventListener('close', () => { if ($('dlgExport').returnValue === 'export') doExport(); });
     $('btnClear').onclick = () => {
       if (S.busy || !S.routes.length) return;

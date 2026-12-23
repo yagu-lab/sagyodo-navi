@@ -15,9 +15,8 @@ import * as THREE from '../lib/three.min.js';
 
 const FOV = 40;
 // 路線の帯と、地形を路面の高さに削る・盛るときの形（Ver.1.31）
-//  のり面の勾配は指針 第2-4・仕様書 第6条：切土 6分（1:0.6）、盛土 1割（1:1.0）・盛土高 2m 超は 1割2分（1:1.2）
-const CUT_SLOPE = 0.6, FILL_SLOPE = 1.0, FILL_SLOPE_HIGH = 1.2, FILL_HIGH = 2;
-const REACH = 12;        // 路面の端からのり面を作る最大の水平距離 m（それより遠い地形は変えない）
+//  のり面の形（切土 6分・盛土 1割、盛土高 2m 超は 1割2分）と、すり付く所の探し方は engine.js の XS・xsSide（横断・土量、評価表の想定切土高と共通。Ver.1.36）
+const { XS, xsSide } = window.SDEngine;
 const EDGE = 0.4;        // 帯の両側の白い縁取り m（路面の色が地形の模様に紛れないように）
 const LIFT = 0.05;       // 帯を路面からわずかに浮かせる m（地形とのちらつきを防ぐ。描く順の補正と併用）
 const MARK_LIFT = 0.5;   // 記号（SB・洗い越し・点のピン）を路面から浮かせる m
@@ -361,8 +360,6 @@ export function create(host, opts = {}) {
       s.scale.set(t.w * unit, t.h * unit, 1);
     }
   }
-  /** のり面の高さ：路面の端から水平に e m 離れた所（路面高 r、元の地盤高 g） */
-  const slopeZ = (r, g, e) => (g > r ? Math.min(g, r + e / CUT_SLOPE) : Math.max(g, r - e / (r - g > FILL_HIGH ? FILL_SLOPE_HIGH : FILL_SLOPE)));
   /**
    * 格子の値の双一次補間（3D の座標 X, Z。範囲外・データなしは NaN）。arr[p×k＋o] を使う：
    * 元の地盤高＝groundAt（ground）、今の地形（路線で削った後）の高さ＝heightAt（地形の頂点の y）
@@ -394,7 +391,7 @@ export function create(host, opts = {}) {
     if (lines.length) {
       const best = new Float32Array(N).fill(Infinity), zr = new Float32Array(N), foot = new Float32Array(N);
       for (const l of lines) {
-        const t0 = l.width / 2 + EDGE, R = t0 + step + REACH;
+        const t0 = l.width / 2 + EDGE, R = t0 + step + XS.REACH;
         const q = l.pts.map(([x, y, z]) => toLocal(x, y, z));
         for (let k = 0; k < q.length - 1; k++) {
           const [ax, ay, az] = q[k], [bx, by, bz] = q[k + 1], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
@@ -416,7 +413,7 @@ export function create(host, opts = {}) {
         const g = ground[p];
         if (best[p] === Infinity || g !== g) continue;
         const e = best[p] - foot[p];
-        pa[p * 3 + 1] = Math.min(g, zr[p] + (e < near ? Math.max(0, e - step) : e - lip) / CUT_SLOPE);
+        pa[p * 3 + 1] = Math.min(g, zr[p] + (e < near ? Math.max(0, e - step) : e - lip) / XS.CUT);
       }
     }
     geo.attributes.position.needsUpdate = true;
@@ -457,8 +454,9 @@ export function create(host, opts = {}) {
   }
   /**
    * のり面：帯の外側（縁取りの外）から、切土 1:0.6・盛土 1:1.0（2m 超 1:1.2）で元の地盤に届く所までの面。
-   * 点ごとに左右の横断を 0.2m 刻みで調べ（地形の格子より細かい）、のり面の幅を路線に沿った前後 3点の中央値にする（地形の細かな凸凹でぎざぎざにしない）。
-   * 急斜面で REACH 以内に地盤へ届かない盛土は、のり面をそこで止める（構造物が要る所）。
+   * 点ごとに左右の横断を engine の xsSide（0.2m 刻み。横断・土量と同じ）で、3D の地形（格子）に当てて調べる（のり面の上端が画面の地形にぴったり合うように）。
+   * のり面の幅は路線に沿った前後 3点の中央値にする（地形の細かな凸凹でぎざぎざにしない）。
+   * 急斜面で XS.REACH 以内に地盤へ届かない盛土は、のり面をそこで止める（構造物が要る所）。
    * 切土＝淡い茶、盛土＝濃い茶。のり面のない所は幅 0。
    * rim：切土ののり面の上端から、裾から格子 3つ分の所までの縁。元の地盤（届かない所は 1:0.6 の面）に沿わせ、地形と同じ模様で描く。
    *  carve が裾の近くで下げた地形（低い切土では上端より外に出る）を覆い、のり面の上端が地形にすり付いて見えるようにする（Ver.1.34）。
@@ -474,26 +472,18 @@ export function create(host, opts = {}) {
       const t0 = l.width / 2 + EDGE;
       const nrm = normals(q);
       for (const side of [1, -1]) {
-        // のり面の幅（切土は正、盛土は負）
-        const w = q.map((c, k) => {
-          const nx = nrm[k][0] * side, nz = nrm[k][1] * side, r = c[1];
-          let sign = 0, e = 0;
-          for (; e <= REACH; e += 0.2) {
-            const g = groundAt(c[0] + nx * (t0 + e), c[2] + nz * (t0 + e));
-            if (g !== g) break;
-            if (!sign) { if (Math.abs(g - r) < 0.05) break; sign = g > r ? 1 : -1; }
-            if (Math.abs(slopeZ(r, g, e) - g) < 0.01) break;
-          }
-          return sign * e;
-        });
+        // のり面（xsSide の結果。幅 e と勾配 m）
+        const sl = q.map((c, k) => xsSide((t) => groundAt(c[0] + nrm[k][0] * side * t, c[2] + nrm[k][1] * side * t), c[1], t0));
+        const w = sl.map((x) => (x.kind === 'cut' ? x.e : x.kind === 'fill' ? -x.e : 0));   // 切土は正、盛土は負
         const at = (k, e) => [q[k][0] + nrm[k][0] * side * (t0 + e), q[k][2] + nrm[k][1] * side * (t0 + e)];   // 路面の端から e m の所 [X, Z]
-        const P = (k, e) => {   // のり面上の点
+        const P = (k, e, cut) => {   // のり面上の点（路面の端から e m。地盤を越えない）
           const [X, Z] = at(k, e), g = groundAt(X, Z), r = q[k][1];
-          return [X, g === g ? slopeZ(r, g, e) : r, Z];
+          if (g !== g) return [X, r, Z];
+          return [X, cut ? Math.min(g, r + e / XS.CUT) : Math.max(g, r - e / (sl[k].kind === 'fill' ? sl[k].m : XS.FILL)), Z];
         };
         const rows = w.map((_, k) => {
           const e = w.slice(Math.max(0, k - 3), k + 4).sort((a, b) => a - b);
-          const m = e[e.length >> 1], top = Math.abs(m), lo = P(k, 0), hi = P(k, top);   // lo＝裾（路面の端）、hi＝上端（盛土は下端）
+          const m = e[e.length >> 1], top = Math.abs(m), lo = P(k, 0, m >= 0), hi = P(k, top, m >= 0);   // lo＝裾（路面の端）、hi＝上端（盛土は下端）
           return { lo, hi, top, c: m >= 0 ? cut : fill, on: top > 0.05 && !onRoad(lo[0], lo[2], li) && !onRoad(hi[0], hi[2], li),
             rim: m > 0.05 && top < E && !onRoad(hi[0], hi[2], li) && !onRoad(...at(k, E), li) };
         });
@@ -509,7 +499,7 @@ export function create(host, opts = {}) {
         rows.forEach((row, k) => {
           const r = q[k][1];
           for (let j = 0; j <= J; j++) {
-            const e = row.top + (Math.max(row.top, E) - row.top) * j / J, [X, Z] = at(k, e), g = groundAt(X, Z), y = r + e / CUT_SLOPE;
+            const e = row.top + (Math.max(row.top, E) - row.top) * j / J, [X, Z] = at(k, e), g = groundAt(X, Z), y = r + e / XS.CUT;
             rp.push(X, g === g ? Math.min(g, y) : y, Z);
             ruv.push((X + M.W / 2) / M.W, 1 - (Z + M.D / 2) / M.D);
           }

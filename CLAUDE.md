@@ -116,7 +116,7 @@
   * 表示場所：DEM 未読込の地図中央の案内カード（表＋注記。カード最大幅 860px。1470×920 でスクロールなしに収める）、「使い方」の「DEMの広さと解析の細かさ・使える機能」（同じ表＋注記。**HTML は案内カードの1か所だけに書き、app が起動時に「使い方」の #helpSize へ写す**。「使い方」の幅は 860px）、「DEMデータを開く」ボタンの title と DEMデータ欄の「ⓘ 広さと解析の細かさ」（文章の要約。ⓘ はクリックで「使い方」の表を開く）。
   * 300MB（app の DEM_BIG_MB）を超えるファイルは読み込む前に confirm。
   * **全体の解析**：解析格子 MAX_ANALYSIS_CELLS＝400万。格子の倍率は整数で上げるので、0.5m のDEMなら約400ha（2km四方）まで 1m、約900ha まで 1.5m、約1,600ha まで 2m。読込 MAX_DEM_CELLS＝6,400万（0.5m で約4km四方＝1,600ha）を超えると 1m に間引き、全体の解析は 3m（約3,600ha まで）。
-  * **対象エリアの 1m 解析（Ver.1.17・案A）**：全体の解析が 1m（fineFactor）より粗いときは、Worker が DEM を持ち続け（DEM）、対象エリアの外枠＋まわり FOCUS_MARGIN（300m。400万セルに収まらなければ 250→100m に狭める）を 1m で解析し直す（focus → AD）。
+  * **対象エリアの 1m 解析（Ver.1.17・案A）**：全体の解析が 1m（fineFactor）より粗いときは、Worker が持つ DEM（Ver.1.36 からは横断・土量のため常に持つ）から、対象エリアの外枠＋まわり FOCUS_MARGIN（300m。400万セルに収まらなければ 250→100m に狭める）を 1m で解析し直す（focus → AD）。
     * 範囲の外から流れ込む水は、縁のうち内側へ下る所に全体の集水面積を初めの値として与える（engine の inflowSeed）。
     * 路線の探索・評価・目安ライン・分岐点の計画・地図の問い合わせは、点がすべて AD の範囲（縁から5m内側）にあれば AD、そうでなければ全体 AN を使う（worker の pick）。app の call は、これらの処理の前に ensureFocus で対象エリアの変化を確かめ、変わっていれば解析し直す（同時に呼ばれても1回）。
     * 沢筋・水みちの表示は、AD の範囲だけ 1m の結果に差し替えて描く（drawStream）。
@@ -156,6 +156,7 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
      * 傾斜 25°〜35°未満: 中〜急傾斜（幅員 3.0m または 2.5m）。
      * **傾斜 35°以上**: 原則回避（作設困難・丸太組工等の構造物が必要、幅員 2.5m限定）。コスト関数では **35°以上のセルに極めて高いペナルティ** を設定して迂回させ、やむを得ず通過する場合は通過距離が最短になるよう制御する。
    * **切土高の目安**: 切土高は原則 **1.5m程度以内**（高い切土が連続しないこと）。幅員と地盤傾斜から簡易的に想定切土高を算出し、1.5mを超える傾斜地にはペナルティを課す。
+     * 探索のペナルティは従来の簡易式（engine の cutHeight：路面の中心が地盤の高さにある一様な斜面とみなす）。**評価表・縦断面図・走行視点の「想定切土高」は Ver.1.36 から横断で求める**（engine の cutHeights：1m ごとに xsSide で、路面高の目安の高さの水平な路面から切土のり面 6分が 0.5m の DEM にすり付くまでの高さ。横断・土量と同じ計算。3-3-9）。急斜面の小さな凹凸と路面の高さを反映するので、旧式より大きめ（サンプル 81路線で最大値の中央 1.8→2.2m、1.5m 超の延長 2,252→2,608m）。
 
 3. **曲線半径・ヘアピンカーブの制御（指針 第2-4, 第2-5 / 仕様書 第6条4）**
    * 林業機械（9〜13tクラス・6〜8tクラス等）や2tトラックが安全に旋回できるよう、探索時に進行方向ベクトルを保持し、急激な折れ曲がり（ヘアピンカーブの過度な連続や最小回転半径未満の急ターン）を制限する。
@@ -418,17 +419,18 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
    * **実装（Ver.1.14）**：「② 探索結果」の「⬇ データ出力」→ 小窓で、対象（すべて／選択中の路線）・形式（GeoJSON 平面直角〔crs に EPSG を記録〕／GeoJSON WGS84／KML／GPX）・一緒に出すもの（スイッチバックの踊り場の線、排水施設の推奨位置の点）を選ぶ。座標系が不明なら緯度経度の形式は選べない。
      * 路線は縦断プロファイルを約2m おきに間引いた点列（地盤高を z・GPX の ele に）。属性は routeProps（name・kind・length・avgGrade・maxGrade・sbCount・sbSpurLength・drainCross・drainFord・note〔注意書き〕等）。KML は種類ごとの色とフォルダ分け、GPX は路線＝トラック・印＝ウェイポイント。
      * 注意書きはすべての形式のファイル（全体の説明と各路線）と出力後のお知らせに入れる。
+   * **横断・土量（CSV）（Ver.1.36）**：同じ小窓の形式の5つ目。選ぶと「一緒に出力するもの」と属性の説明（#expWith・#expAttr）を隠し、「土量の計算」欄（#expXs：土量の変化率 C ＋注記）を出す（app の syncExportFmt）。中身は 3-3-9。
 
 7. **プロジェクトファイル（新規・開く・保存。Ver.1.15・ユーザー依頼）**
    * 上部バーの右側に、つながった3つのボタン「**新規｜開く｜保存**」（ファイル操作のまとまり。線の絵のアイコン付き）→「↶ 元に戻す」→「使い方」。旧「⟲ 全リセット」は「新規」に置き換えた。
    * **保存**（Ctrl+S / ⌘S）：作業一式を JSON（.json、format: 'sagyodo-navi-project'、version: 1）に書き出す。Chrome・Edge は showSaveFilePicker（保存先を選ぶ）、ほかはダウンロード。初期のファイル名は「（DEM名）_作業道NAVI_年月日_時分.json」。
-     * 中身：dem（名前・sample・範囲 x0/y0/x1/y1・res・w/h・epsg）、epsg、params（路線を探索した探索条件）、guideUi（間隔。Ver.1.18 までの刻み方 base は読み飛ばす）、display（土質）、networks、areas、guides（目安ライン一式）、routes（id・kind・name・parent・pts・guide〔回廊〕・gid・result の line／switchbacks／gridRes・partial・fail の reason）。
+     * 中身：dem（名前・sample・範囲 x0/y0/x1/y1・res・w/h・epsg）、epsg、params（路線を探索した探索条件）、guideUi（間隔。Ver.1.18 までの刻み方 base は読み飛ばす）、display（土質 drainSoil・土量の変化率 compaction〔Ver.1.36〕）、networks、areas、guides（目安ライン一式）、routes（id・kind・name・parent・pts・guide〔回廊〕・gid・result の line／switchbacks／gridRes・partial・fail の reason）。
      * 小数は 2 桁（座標は cm）に丸めてファイルを小さくする（サンプルの支線（自動）70本で約 240KB）。
      * **DEM は含めない**（容量が大きいため）。
    * **開く**（地図へのドラッグでも可）：今の作業があれば置き換えの確認。DEM の範囲が保存時と一致すれば（格子2つ分・1m の誤差まで）そのまま開く。サンプルで作ったものはサンプルを自動で読む。それ以外は小窓「DEMデータを読み込んでください」で保存時の DEM の情報を示し、「📂 DEMデータを選ぶ」で読み込んでから開く。範囲が違えば確認する。
      * 路線は**探索し直さず**、保存した線形を Worker の evaluate で評価し直して戻す（保存時と同じ形。アプリの版が上がっても形が変わらない）。目安ラインは路線を戻してから戻す（基線の道がないと消されるため）。「元に戻す」の履歴は空から始める。
    * **保存していない変更の印**：remember（元に戻すの記録）が呼ばれる操作で「保存」の右上に黄色の丸。保存・開くで消える。変更があるままページを閉じようとするとブラウザの確認（beforeunload）。
-   * **新規**：確認のあと、探索条件・土質の保存値を消して再読み込み（保存していない変更があればその旨も確認文に出す）。
+   * **新規**：確認のあと、探索条件・土質・土量の変化率の保存値を消して再読み込み（保存していない変更があればその旨も確認文に出す）。
 
 8. **3D表示（Ver.1.30〜・B方式：2D はそのまま、別の 3D 画面を設ける。ユーザーと決定）**
    * 段階：① 地形（Ver.1.30）→ ② 路線の帯・のり面・踊り場・排水施設（Ver.1.31。Ver.1.32 で 3D での点の配置を追加）→ ③ 縦断面図と連動した走行視点（Ver.1.33）→ ④ 仕上げ（Ver.1.34：画面の配置の整理・のり面の上端の外の溝の解消・コード全体の点検）。**段階①〜④はすべて完了。**
@@ -449,7 +451,7 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
    * **路線**（Ver.1.31・段階②。app の roads3D → view3d の setRoads）：
      * 帯：縦断プロファイルの点（x, y, 路面高 road）を、幅員 stats.width の帯に（両側に EDGE＝0.4m の白い縁取り）。色は 2D と同じきまり（種類の色／lyGrade のときだけ gradeColor）。shown に従う（選択中も隠れる）。
      * 選択中の路線の光彩（Ver.1.32。spec.glow → view3d の glowMat・glowGeometry）：帯の外に画面上で GLOW_PX（10px）の幅、うち GLOW_WHITE（3.5px）は白、外は種類の色（不透明度 0.4）。頂点シェーダで、点ごとに前後の点から画面上の向きを求め、帯の半幅を画面の px に直した値＋GLOW_PX だけ左右へ広げる（近づいても帯に隠れない）。奥行きだけ GLOW_LIFT（4m）手前へ寄せ（画面上の位置は変わらない）、のり面には隠れず手前の山には隠れる。不透明の組で地形・のり面（renderOrder 0）→ 光彩（1。CustomBlending で色だけ混ぜ、奥行きは書かない）→ 帯（2）→ 横断溝（3）の順に描く。帯の縁の色を変える案（Ver.1.32 の途中）は、全体を見渡すと 1px 未満で見分けられなかった。
-     * のり面（slopeGeometry）：帯の外から、切土 1:0.6・盛土 1:1.0（盛土高 2m 超 1:1.2。指針 第2-4・仕様書 第6条の値）で元の地盤に届く所までの面。横断を 0.2m 刻みで調べ、幅は前後 3点の中央値。向きは前後 3点から（normals。探索の格子の階段状の折れで振れないように）。REACH（12m）以内に届かなければそこで止める。色 SLOPE_TINT（切土 #e2a85c・盛土 #9a6f3c。凡例と共用）。
+     * のり面（slopeGeometry）：帯の外から、切土 1:0.6・盛土 1:1.0（盛土高 2m 超 1:1.2。指針 第2-4・仕様書 第6条の値）で元の地盤に届く所までの面。横断は engine の xsSide（0.2m 刻み。横断・土量・想定切土高と共通。Ver.1.36）を 3D の地形（groundAt）に当てて調べ（のり面の上端が画面の地形に合うように）、幅は前後 3点の中央値。向きは前後 3点から（normals。探索の格子の階段状の折れで振れないように）。REACH（12m）以内に届かなければそこで止める。色 SLOPE_TINT（切土 #e2a85c・盛土 #9a6f3c。凡例と共用）。
      * 地形（carve。Ver.1.34 で改定）：切土の所だけ、帯・のり面より下に下げる。のり面の裾（帯＋縁取りの端）からの距離 e の頂点を、e＜格子1つ分は路面高以下、e＜1.5×格子は格子1つ分外へずらした 1:0.6 の面以下、その外は 0.05×格子だけずらした 1:0.6 の面以下にする（裾をまたぐ三角形だけがのり面を突き抜けるので、ずらすのは裾の近くだけ）。盛土の所は元の地形のまま（のり面が上に載る）。
        * Ver.1.33 までは、のり面全体を格子1つ分外へずらした面以下に下げていたため、のり面の上端の外に深さ 最大 格子/0.6（1m 格子で約1.7m）の溝ができ、黒っぽい帯に見えていた（ユーザー報告）。
        * 縁（slopeGeometry の rim）：低い切土で、下げた地形の三角形がのり面の上端より外に出る所は、上端から裾より格子3つ分の所まで、元の地盤（届かない所は 1:0.6 の面）に沿う細い面（0.5m 刻み）を、地形と同じ模様（rimMat が material.map を共用）・のり面と同じ polygonOffset で重ねる。
@@ -480,17 +482,36 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
    * **画像の保存**（view3d の snapshot）：3D の絵＋左下の北の方位記号＋下の白い帯（題名・範囲・高さの強調・日時／凡例の1行〔legendText3D。路線があるとき。切土・盛土ののり面だけ〕／⚠ 注意書き〔DISCLAIMER〕／出典〔サンプル・背景地図〕。画像の幅で折り返す）。ファイル名「（demStem）_3D_（timeStamp）.png」。
    * 実測（開発用 PC・headless の SwiftShader）：サンプル 27ha で約3〜4秒（頂点 約27万・1.0m 間隔）。
 
+9. **横断・土量（Ver.1.36〜・ユーザーと3段階で進める）**
+   * 段階：① 計算の核と CSV（**Ver.1.36 で完了**）→ ② 専用画面（横断図の SVG・任意の測点の追加・土積曲線〔マスカーブ〕・集計）→ ③ A4 の印刷・PDF（縮尺 1/100〔標準〕・1/200〔一覧向き〕の選択式）。②③はユーザーの確認後。
+   * ユーザーの決定：評価表の想定切土高は横断の計算に統一（3-2-2）／土量の変化率（締固め）C は設定に入れ初期値 0.90・ⓘ 付き／**縦断計画（路床高）の個別編集は対象外**。②の専用画面の集計・縦断の近くに ⓘ で「本機能は地形に沿って自動計算した仮の計画高から概算土量を算出しています。土量バランスを調整したい場合は、地図上で経由点を山側・谷側へ動かして再探索してください（縦断計画の個別編集には対応していません）」の趣旨を置く（①では CSV の「縦断計画」の行と小窓の ⓘ に同じ趣旨）。
+   * **横断**（engine の xsSide・crossSection。定数 XS）：路面は幅員どおりで、路面高の目安（profile.road＝地盤を路線に沿って約15mで2回均した「仮の計画高」）の高さに水平。のり面は切土 1:0.6、盛土 1:1.0（1:1.0 での盛土高が XS.FILL_H＝2m を超えれば 1:1.2）。路面の端の地盤との差が XS.FLAT（5cm）未満ならのり面なし。すり付く所を XS.STEP（0.2m）刻みで探して刻みの間は直線で補い、XS.REACH（12m）以内に届かなければそこで止める（reach＝false。CSV の備考で「構造物を検討」）。断面積は中心から左右へ 0.1m 刻みの台形（切盛の境は交点で分ける）。重心の横の位置 cutC・fillC も出す。地盤は Worker が持つ DEM（0.5m のまま。双一次補間）。
+   * **測点**（engine の earthwork）：No.（XS.PITCH＝20m ごと）・終点・推定カーブの BC・MC・EC・スイッチバック（sbDist）・沢筋の横断（drainPlan の洗い越しの位置）・重複の境・任意（r.extra。段階②で手で足す測点）。推定カーブと沢筋の横断は、XS.MERGE（1m）以内にほかの測点があれば寄せる（寄せたらカーブの bc・mc・ec もその距離に合わせる）。名前は No.k／No.k+r.r。
+   * **推定カーブ**（curvesOf）：線形は格子の探索を滑らかにした折れ線で円曲線を持たないので推定する。スイッチバックで区切った区間ごとに、1m おきの向き（前後 2m の点から）の変化率 κ（前後 3点）が 1/80 m⁻¹ 以上の区間を拾い、同じ向きの区間は 4m 以内の切れ目をつなぐ。交角 IA＜XS.CURVE_IA（26°。内角 154°以上は曲線を設けない・兵庫県 作業道作設留意事項）は除く。BC・MC・EC＝向きの変化が 10%・50%・90% の所、R＝(EC−BC)/(0.8·IA)。dir（左＝1）。サンプルの幹線で、図に重ねて実際の曲がりと合うことを確かめた。
+   * **土量**：平均断面法。急な曲線（IA ≥ XS.CORR_IA＝90° かつ R ＜ XS.CORR_R＝10m。兵庫県 作業道作設留意事項「曲線部の土量計算」）の中の区間は、断面積に 1 − dir·重心/R（0.3〜1.7）を掛ける（重心が通る長さ）。
+   * **重なり（二重に数えない）**：道を「区切り」（既設路網〔幅 NET_WIDTH＝3m〕→ 路線を KINDS の順〔幹線→支線→支線（自動）、各種類の中は一覧の順〕に、スイッチバックで分けた区間と踊り場）に分けて順位を付け、帯（幅員/2）を 10m 升目に登録。
+     * 横断の中心が先の順位の帯の中なら数えない（skip。分岐点の付け根・折り返しの重なり・既設路網の上）。境目に測点「重複の境」（数える側に置く）。
+     * 横断は、ほかの区切りの帯に当たった所で止める（clip。中心が入っている帯は除く。同じ区切りでも路線に沿って ±12m より離れた所〔ヘアピンの向かいの道など〕はほかの道とみなす）。
+     * スイッチバックの測点では、次の区間の向きの断面（out）も求め、次の区間の土量に使う。踊り場は、分岐点の路面高で水平の行き止まりとして、付け根・重複の境・中央・先端で横断（spurs）。
+   * **断面の形**（kindOf）：路面の両端ののり面の種類（両端とも切土＝全切土、両端とも盛土＝全盛土、切土と盛土＝半切半盛。両端ともなければ、路面の下の切盛が平均 5cm 未満で「なし」、それ以上は多い方）。skip は「重複（数えない）」。
+   * **CSV**（app の exportEarthwork）：BOM＋CRLF（Excel で開ける）。見出し（作成・DEM・座標系・C・計算の方法 EW_METHOD〔XS の値から作る〕・差引の説明・縦断計画 EW_PLAN・注意〔測量に代わるものではない＋DISCLAIMER〕）→［路線別の集計］（2路線以上で合計）→［推定カーブ］（向き・BC・MC・EC・IA・R・土量の修正）→［測点ごとの横断と土量］（25列。踊り場の行は SB の測点の下）。差引（地山換算）＝切土量 − 盛土量 ÷ C、判定 残土／不足／釣り合い（±0.05 m³）。累加土量も同じ換算。ファイル名 sagyodo-navi_（routes か路線名）_横断土量_（timeStamp）.csv。
+   * C（#expC。0.5〜1.5・初期 0.90）は COMPACT_KEY でブラウザに保存、プロジェクトの display.compaction にも入れる。
+   * 計算は Worker（earthwork）。全路線と既設路網を渡し、opts.keys の路線だけ結果を返す（重なりは全路線で判定）。実測：サンプルの幹線＋支線（自動）80本（約11km）で約0.5秒。
+   * **傾向（ユーザーに報告済み）**：仮の計画高では路面の中心がほぼ地盤の高さになり、盛土ののり面（1割）は切土（6分）より寝ているので、急斜面では盛土が多め（不足）に出る（サンプル 81路線で 切土 約9,900・盛土 約21,200 m³）。CSV の縦断計画の行・小窓の ⓘ・「使い方」に明記。
+   * 検証：30°の一様な斜面・幅員 3m・中心が地盤の高さで 切土 0.994・盛土 2.114 m²（式どおり）。路面を 1m 下げた区間を含む 100m の直線で 切土 279.8・盛土 105.7 m³（手計算 279.5・105.5）。
+
 ### 3-4. コードの構成と共通部品（Ver.1.20 の全体点検で整理）
 * 新しい処理を書くときは、まず下の共通部品を使う（同じ計算を別の場所に書き足さない）。
 * **app.js**：
   * 幾何：`polyLen`（折れ線の長さ）・`nearestOnLine`・`densify`（約 step m おきの点）・`bboxOf`（外枠）・`boxesApart`（外枠が離れているか）・`segCross`（線分の交点）・`segCells`／`segIndex`（20m 升目の索引。交差の判定を絞る）
   * 道とエリア：`allRoadLines`（既設路網＋探索済みの全路線と踊り場）・`baseRoads`（目安ラインの基線）・`guidePieces`（支線（自動）にする目安ラインの区切り）・`areaMsg`／`areasPayload`／`targetsMsg`（Worker に渡すエリアの形）
   * 道から遠い場所：`GAP`（理由）・`LINK_WHY`（つなげずの内訳）・`gapLabel`（札の文字）・`guideSpacing`（目安ラインの間隔）・`renderGapLegend`（凡例の N m）・`coverNote`（ⓘ の説明）・`autoDoneNote`（支線（自動）の作成後の一文）
+  * 出力：`exportRoutes`・`fileTag`（ファイル名の路線の部分）・`routeProps`・`buildExport`・`syncExportFmt`（小窓の欄の切り替え）、横断・土量は `calcEarthwork`（Worker の earthwork へ全路線を数える順で渡す）・`exportEarthwork`（CSV）・`compaction`（土量の変化率 C）・`csvCell`
   * 表示：`infoDot`（補足説明の「ⓘ」）・`clamp`・`roundRect`（角丸。古いブラウザでは四角）・`layerPanelW`（右のパネルが地図にかぶる幅）・`drawTag`（地図の吹き出し）・`escapeHtml`（HTML と KML・GPX の XML の両方に使う）・`timeStamp`（ファイル名の日時）
   * 状態 S のフィールドはすべて S の初期化の所にコメント付きで並べる（後から足すときも同じ）。
-* **view3d.js**：`supported`（WebGL2 の有無）・`SLOPE_TINT`（のり面の色）・`create(host, {onNorth, onClick, onContext, onDrag, onHover})` が返す `setTerrain`・`setTexture`・`setRoads`・`setPins`・`setExaggeration`・`resetView`・`setDrive`・`setDrivePos`・`snapshot`・`dispose`・`maxTexture`（中の `pick`・`pinAt`・`bilerp`〔groundAt／heightAt〕、走行視点の `pathAt`・`heading`・`drivePose`・`placeDrive`・`flyTo`・`setFog`・`azimuth`、路線の `carve`・`slopeGeometry`〔{slope, rim} を返す〕・`roadMask`〔ほかの路線の帯の上か〕）。app の 3D 側は `view3dRange`・`drapeImage`・`roads3D`・`pins3D`／`pinKey`／`pinOf`・`click3D`／`context3D`／`drag3D`／`hover3D`・`renderLegend3D`／`legendText3D`・`open3D`／`close3D`・`sig3D`／`sync3D`／`queue3D`／`apply3D`・`refresh3D`・`save3D`・`profileIndex`（縦断プロファイルの距離→点）・`demStem`（保存ファイル名の頭。プロジェクト保存と共用）・`GRADE_COLORS`（縦断勾配の色。2D と 3D の線で共用）。2D と 3D で共通の点の操作は `mapClick`・`dragPoint`・`removePoint`・`markerAt`／`findSnap`／`routeAt`（mpp＝画面 1px の長さ。2D の hitTest も markerAt）、種類の表示は `kindShown`／`shown`／`setKindShown`／`showKind`。走行視点は `driveRoute`・`startDrive`／`exitDrive`・`setDrivePos`・`togglePlay`／`driveTick`・`renderDrive`（2段目・3段目の表示と「ⓘ 操作」の説明も）／`syncDriveBtn`／`renderPlay`、3D の状態 `V3D`（info＝範囲の説明・step＝地形の間隔も）、3D の切り替えボタンの組（高さの強調・速さ）は `pressSeg`。
+* **view3d.js**：`supported`（WebGL2 の有無）・`SLOPE_TINT`（のり面の色。のり面の形は engine の `XS`・`xsSide` を使う）・`create(host, {onNorth, onClick, onContext, onDrag, onHover})` が返す `setTerrain`・`setTexture`・`setRoads`・`setPins`・`setExaggeration`・`resetView`・`setDrive`・`setDrivePos`・`snapshot`・`dispose`・`maxTexture`（中の `pick`・`pinAt`・`bilerp`〔groundAt／heightAt〕、走行視点の `pathAt`・`heading`・`drivePose`・`placeDrive`・`flyTo`・`setFog`・`azimuth`、路線の `carve`・`slopeGeometry`〔{slope, rim} を返す〕・`roadMask`〔ほかの路線の帯の上か〕）。app の 3D 側は `view3dRange`・`drapeImage`・`roads3D`・`pins3D`／`pinKey`／`pinOf`・`click3D`／`context3D`／`drag3D`／`hover3D`・`renderLegend3D`／`legendText3D`・`open3D`／`close3D`・`sig3D`／`sync3D`／`queue3D`／`apply3D`・`refresh3D`・`save3D`・`profileIndex`（縦断プロファイルの距離→点）・`demStem`（保存ファイル名の頭。プロジェクト保存と共用）・`GRADE_COLORS`（縦断勾配の色。2D と 3D の線で共用）。2D と 3D で共通の点の操作は `mapClick`・`dragPoint`・`removePoint`・`markerAt`／`findSnap`／`routeAt`（mpp＝画面 1px の長さ。2D の hitTest も markerAt）、種類の表示は `kindShown`／`shown`／`setKindShown`／`showKind`。走行視点は `driveRoute`・`startDrive`／`exitDrive`・`setDrivePos`・`togglePlay`／`driveTick`・`renderDrive`（2段目・3段目の表示と「ⓘ 操作」の説明も）／`syncDriveBtn`／`renderPlay`、3D の状態 `V3D`（info＝範囲の説明・step＝地形の間隔も）、3D の切り替えボタンの組（高さの強調・速さ）は `pressSeg`。
 * **profile.js**（ProfileChart）：`setData`・`setHover`（onHover）・`setCursor`（走行視点の現在位置）・`onPick`（グラフのクリック・ドラッグの点の番号。設定されている間だけ）・`_indexAt`（マウスの位置の点の番号）。
-* **engine.js**：`slopeDist`（斜面に沿った距離。org で境の高さを写す）・`snapToGrade`（ラインを等勾配へ寄せる）・`windowZ`（窓の地盤高）・`steepLength`（物差し①）・`runMax`（最大・最小フィルタ）・`densifyPts`・`distanceTransform`・`boxBlur`・`forCellsNearSeg`・`buildWindow`。`Heap`〜`flowAccumulation` の公開は Node での検証用。
+* **engine.js**：横断・土量は `XS`（のり勾配・刻み・測点の間隔・カーブの基準）・`xsSide`（片側ののり面。3D・想定切土高・横断で共用）・`crossSection`（横断の切盛の面積と重心）・`profileAt`／`frameAt`（距離の点と直交の向き）・`cutHeights`（想定切土高）・`curvesOf`（推定カーブ）・`earthwork`（測点・重なり・平均断面法）。ほかに `slopeDist`（斜面に沿った距離。org で境の高さを写す）・`snapToGrade`（ラインを等勾配へ寄せる）・`windowZ`（窓の地盤高）・`steepLength`（物差し①）・`runMax`（最大・最小フィルタ）・`densifyPts`・`distanceTransform`・`boxBlur`・`forCellsNearSeg`・`buildWindow`。`Heap`〜`flowAccumulation` の公開は Node での検証用。
 * **画面の文言の方針（Ver.1.24・ユーザー依頼）**：常に見える説明は1〜2行の要点だけにし、詳しい説明・理由・数値の根拠は「ⓘ」（マウスを重ねると出る説明。app の infoDot、HTML では `<span class="info-dot inl" title="…">ⓘ</span>`）へ逃がす。「ⓘ」（.info-dot）は、マウスを重ねるとすぐ黒地の吹き出し（.tip。app の bindInfoTips が title を data-tip へ移して出す。標準の title は約1秒遅れるため・Ver.1.29）で説明を出す。小窓の中では小窓の中に置く。ただし、操作の迷いを防ぐ案内（点の置き方・「作り直す」の警告等）、注意事項（免責表記・縦断勾配の色が「通行不可」でないこと・データを外部に送らないこと）は画面に残す。ⓘ にした箇所は アプリ変更メモ.md の Ver.1.24 に一覧。
 * **点検の記録（Ver.1.20〜Ver.1.24）**：使われていない関数・定数・CSS クラス・HTML の id を機械的に洗い出し（0件になるまで）、重複した処理を上の共通部品にまとめた。詳細は アプリ変更メモ.md の Ver.1.20〜Ver.1.24。
 

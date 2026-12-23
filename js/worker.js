@@ -8,7 +8,7 @@ importScripts('../lib/geotiff.js', '../lib/proj4.js', 'crs.js', 'engine.js');
 
 const MAX_DEM_CELLS = 64e6; // これを超える場合は読込時に間引く（約 256MB）
 let AN = null;    // 解析グリッド（DEM 全体。広いDEMでは 1m より粗い）
-let DEM = null;   // 読み込んだDEM（全体の解析が 1m より粗いときだけ、対象エリアの解析し直しのために持つ）
+let DEM = null;   // 読み込んだDEM（横断・土量と想定切土高の地盤〔0.5m のまま〕。広いDEMでは対象エリアの解析し直しにも使う）
 let AD = null;    // 対象エリアとそのまわりを 1m で解析し直したグリッド（なければ null）
 const FOCUS_MARGIN = [300, 250, 200, 150, 100];   // 対象エリアのまわりに含める幅 m（広すぎるときは狭める）
 
@@ -74,8 +74,8 @@ const handlers = {
     need();
     AD = null;
     const boxes = msg.boxes || [];
-    if (!DEM || !boxes.length) return { value: null };
     const r = DEM.res, f = SDEngine.fineFactor(r);
+    if (AN.factor <= f || !boxes.length) return { value: null };   // 全体がもう 1m で解析されている
     let X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
     for (const [a, b, c, d] of boxes) { X0 = Math.min(X0, a); Y0 = Math.min(Y0, b); X1 = Math.max(X1, c); Y1 = Math.max(Y1, d); }
     let win = null, margin = 0;
@@ -143,12 +143,17 @@ const handlers = {
   /** 保存した路線の線形を評価し直す（プロジェクトを開くとき。探索はしないので保存時の形のまま） */
   evaluate(msg) {
     need();
-    const ev = SDEngine.evaluate(pick(msg.line), msg.line, msg.params, msg.switchbacks || []);
+    const ev = SDEngine.evaluate(pick(msg.line), msg.line, msg.params, msg.switchbacks || [], DEM);
     return { value: ev, transfer: Object.values(ev.profile).map((a) => a.buffer) };
+  },
+  /** 横断・土量（Ver.1.36）：路線（数える順）・既設路網・計算する路線の key → 測点ごとの横断と土量 */
+  earthwork(msg) {
+    need();
+    return { value: SDEngine.earthwork(DEM, msg.routes, msg.nets, msg.opts) };
   },
   route(msg, progress) {
     need();
-    const r = SDEngine.route(pick(msg.points), msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid, corridor: msg.corridor });
+    const r = SDEngine.route(pick(msg.points), msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid, corridor: msg.corridor, dem: DEM });
     const transfer = r.profile ? Object.values(r.profile).map((a) => a.buffer) : [];
     return { value: r, transfer };
   },
@@ -174,8 +179,7 @@ self.onmessage = async (e) => {
 function prepare(dem, progress) {
   AN = SDEngine.buildAnalysis(dem, progress);
   AD = null;
-  // 全体の解析が 1m より粗いときだけ、DEM を持っておく（対象エリアを 1m で解析し直すため）
-  DEM = AN.factor > SDEngine.fineFactor(dem.res) ? dem : null;
+  DEM = dem;   // 横断・土量は 0.5m のまま使う（Ver.1.36。Float32 で、400ha の 0.5m DEM なら約 64MB）
   progress('陰影起伏図・傾斜区分図を作成中…', 0.75);
   const D = SDEngine.buildDisplay(dem);
   const streamImg = SDEngine.buildStreamImage(AN);
