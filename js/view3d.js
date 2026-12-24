@@ -297,14 +297,14 @@ export function create(host, opts = {}) {
     render();
   }
   /**
-   * 点のピン（Ver.1.32）。list：[{key, x, y, z（路面高。分からなければ null）, color, label, small, stroke}]（app の markerList と同じ色・文字）。
-   * 同じ印のピンは使い回して位置だけ直す（ドラッグ中に何度も呼ばれるため）
+   * 点のピン（Ver.1.32）。list：[{key, x, y, z（路面高。分からなければ null）, color, label}]（app の markerList と同じ色・文字。
+   * Ver.1.42 から選んでいる路線の点だけ）。同じ印のピンは使い回して位置だけ直す（ドラッグ中に何度も呼ばれるため）
    */
   function setPins(list) {
     const old = new Map(pins.children.map((s) => [s.userData.key, s]));
     pins.remove(...pins.children);
     for (const q of list) {
-      const tk = [q.color, q.label, q.small, q.stroke].join('|');
+      const tk = q.color + '|' + q.label;
       if (!pinTex.has(tk)) pinTex.set(tk, pinTexture(q));
       let s = old.get(q.key);
       if (s && s.material.map !== pinTex.get(tk)) { s.material.dispose(); s = null; }
@@ -962,7 +962,7 @@ function markTexture(type) {
  * userData：画面上の大きさ w・h、丸の半径 r、先端から丸の中心までの高さ cy（px）
  */
 function pinTexture(q) {
-  const r = q.small ? 7.5 : 11, lw = q.small ? 2 : 2.5, tip = q.small ? 6 : 8, k = 4;
+  const r = 11, lw = 2.5, tip = 8, k = 4;
   const w = Math.ceil(2 * r + lw + 6), cy = r + lw / 2 + 3, h = Math.ceil(cy + r + tip), cx = w / 2;
   const c = document.createElement('canvas'), g = c.getContext('2d');
   c.width = w * k; c.height = h * k;
@@ -973,8 +973,8 @@ function pinTexture(q) {
   g.arc(cx, cy, r, Math.PI / 2 + a, Math.PI / 2 - a + Math.PI * 2);
   g.closePath();
   g.fillStyle = q.color; g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 3; g.fill();
-  g.shadowBlur = 0; g.lineWidth = lw; g.strokeStyle = q.stroke; g.stroke();
-  g.font = `bold ${q.small ? 9 : 11}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.shadowBlur = 0; g.lineWidth = lw; g.strokeStyle = '#fff'; g.stroke();
+  g.font = `bold 11px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = '#fff'; g.fillText(q.label, cx, cy + 0.5);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;

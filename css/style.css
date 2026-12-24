@@ -42,6 +42,9 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 body { display: flex; flex-direction: column; font-size: 14px; line-height: 1.5; word-break: auto-phrase; line-break: strict; text-wrap: pretty; }
 h1, h2, h3, .panel-title, .acc-title, .result-msg b { text-wrap: balance; }
 button, select, input { font: inherit; color: inherit; }
+/* 数値の入力欄（Ver.1.42）：数字の幅をそろえ、幅は桁数（--d）から決める。Windows では数字の右に上下の矢印（約15〜20px）の
+   場所が常に取られ、数字も幅広に描かれるため、余白・枠・矢印の分（38px）を足して、数字の右端が切れないようにする */
+input[type=number] { --d: 5; width: calc(var(--d) * 1ch + 38px); font-variant-numeric: tabular-nums; }
 
 /* ---------- 上部バー ---------- */
 .topbar {
@@ -145,8 +148,7 @@ button, select, input { font: inherit; color: inherit; }
 
 /* 探索条件 */
 .param-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 10px; align-items: center; font-size: 12.5px; }
-.param-grid select, .param-grid input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12.5px; }
-.param-grid input[type=number] { width: 64px; }
+.param-grid select, .param-grid input { padding: 4px 4px 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12.5px; }   /* 右は詰める：Windows の幅広の文字でも、選んだ項目の文字・数字の右端が切れないように（Ver.1.42） */
 .param-grid > label { white-space: nowrap; }
 .param-grid > select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 
@@ -279,6 +281,7 @@ button, select, input { font: inherit; color: inherit; }
   /* 右上の「表示・凡例」パネルと重ならないよう、その幅（--lp-space：app.js が監視して設定）を除いた範囲の中央へ */
   padding: 12px calc(16px + var(--lp-space, 0px)) 12px 16px; transition: padding .15s ease;
   overflow-y: auto;   /* 画面の縦が低いときは、案内のカードをスクロールで見られるように */
+  container-type: inline-size;   /* 地図の幅で表を詰める（下の @container） */
 }
 .empty-card { background: #fff; border-radius: 16px; padding: 14px 20px 10px; max-width: 860px; box-sizing: border-box; text-align: center; box-shadow: var(--shadow); }
 .empty-card h3 { margin: 2px 0 6px; color: var(--forest); }
@@ -286,7 +289,7 @@ button, select, input { font: inherit; color: inherit; }
 .ico-mtn { width: 20px; height: 15px; display: block; }   /* 山のアイコン（#icoMtn） */
 .ico-mtn.empty-icon { display: inline-block; width: 34px; height: 26px; margin-right: 8px; vertical-align: -5px; }
 /* DEMの大きさの目安（読み込む前に目に入る、地図中央の案内の中） */
-.dem-size { text-align: left; background: var(--forest-3); border-radius: 10px; padding: 8px 10px 2px; margin: 4px 0 10px; }
+.dem-size { text-align: left; background: var(--forest-3); border-radius: 10px; padding: 8px 10px 2px; margin: 4px 0 8px; }
 .dem-size .ds-h { font-size: 12px; font-weight: 700; color: var(--forest); margin-bottom: 4px; }
 .size-table { width: 100%; border-collapse: collapse; font-size: 11px; line-height: 1.4; background: #fff; margin: 4px 0 6px; }
 .size-table th, .size-table td { border: 1px solid #c9d6cd; padding: 3px 4px; text-align: left; vertical-align: middle; color: var(--ink); }
@@ -306,9 +309,17 @@ button, select, input { font: inherit; color: inherit; }
 .size-table .st-ng { color: var(--ng); background: #fdf1f5; }
 .size-notes { margin: 4px 0 6px; padding-left: 1.3em; font-size: 11px; line-height: 1.55; color: var(--ink-2); }
 .size-notes li { list-style: '※ '; margin: 2px 0; }
+/* 地図が狭い（1280px 幅の画面など）ときは、カード・表の余白と文字を詰めて、横にはみ出さないようにする（Windows の幅広の文字でも。Ver.1.42） */
+@container (max-width: 640px) {
+  .empty-card { padding-left: 12px; padding-right: 12px; }
+  .dem-size { padding-left: 6px; padding-right: 6px; }
+  .size-table { font-size: 10.5px; }
+  .size-table th, .size-table td, .size-table thead .st-k { padding: 2px; }
+  .size-table .st-ok, .size-table .st-ng { font-size: 12.5px; }
+}
 .help-size { margin-top: 6px; padding-bottom: 6px; }
 /* 開き方の案内（Ver.1.39）：ドラッグ＆ドロップの枠と、上部バーのボタンを指し示す［…］（同じボタンを2組並べない） */
-.empty-drop { border: 2px dashed #a9c8b6; border-radius: 12px; background: #f6faf7; padding: 9px 14px 10px; margin: 8px 0 10px; }
+.empty-drop { border: 2px dashed #a9c8b6; border-radius: 12px; background: #f6faf7; padding: 9px 14px 10px; margin: 6px 0 8px; }
 .ed-main { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14.5px; font-weight: 700; color: var(--forest); }
 .ed-ico { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ed-sub { margin-top: 6px; font-size: 13px; line-height: 1.9; color: var(--ink-2); }
@@ -329,6 +340,9 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 @keyframes spin { to { transform: rotate(360deg); } }
 .progress { height: 5px; background: var(--forest-3); border-radius: 99px; margin-top: 10px; overflow: hidden; }
 .progress > div { height: 100%; width: 0; background: var(--forest-2); transition: width .2s; }
+.busy-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.busy-sub:empty { display: none; }
+.busy-stop { margin-top: 12px; min-width: 96px; }
 /* お知らせ：画面全体の左右の中央（Ver.1.27）。縦は地図の上端から 14px（上部バーの下）。長い文は幅 60vw で折り返し、左右は常に中央 */
 .toast { position: fixed; left: 50%; top: calc(var(--topbar-h) + 14px); transform: translateX(-50%); width: max-content; max-width: min(60vw, 760px); box-sizing: border-box; background: var(--ink); color: #fff; padding: 9px 16px; border-radius: 8px; font-size: 13px; box-shadow: var(--shadow); z-index: 6; line-height: 1.5; }
 .toast.error { background: #a51140; }
@@ -648,7 +662,6 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .exp-opt small { flex-basis: 100%; padding-left: 22px; color: var(--muted); font-size: 11.5px; }
 .exp-opt:has(input:disabled) { opacity: .45; cursor: default; }
 .exp-c { align-items: center; cursor: default; }
-.exp-c input { width: 4.8em; font-variant-numeric: tabular-nums; }
 
 /* ---------- 上部バーの右側の道具（新規｜開く｜保存・元に戻す・使い方） ---------- */
 .top-tools { display: flex; align-items: center; gap: 6px; margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(255,255,255,.18); }
@@ -731,7 +744,6 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-bal { font-size: 12.5px; background: #e7f3f5; border-left: 3px solid #1f7a8c; padding: 3px 10px; border-radius: 4px; color: #134e5a; }
 .xs-bal b { font-variant-numeric: tabular-nums; }
 .xs-c { display: flex; align-items: center; gap: 4px; font-size: 12.5px; }
-.xs-c input { width: 4.8em; font-variant-numeric: tabular-nums; }
 .xs-long { padding: 8px 16px 6px; }
 .xs-bar { display: flex; align-items: center; gap: 6px 14px; font-size: 12px; flex-wrap: wrap; min-height: 30px; }
 .xs-h { font-weight: 700; color: var(--forest); font-size: 13.5px; }
@@ -740,7 +752,7 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .ln-dash { background: repeating-linear-gradient(90deg, #1f7a8c 0 5px, transparent 5px 8px); }
 .xs-tri { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid #f08c00; display: inline-block; }
 .xs-add { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-.xs-add input { width: 5.5em; }
+.xs-add input { --d: 7; }   /* 起点からの距離（1234.5 m まで） */
 .xs-add .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .xs-long-body { position: relative; cursor: pointer; margin-top: 4px; }
 .xs-long-body.adding { cursor: crosshair; }

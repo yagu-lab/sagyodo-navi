@@ -9,6 +9,7 @@
   const COLORS = { ground: '#9aa59f', ok: '#2e9d5b', warn: '#f08c00', ng: '#d6336c', water: 'rgba(28,110,232,.18)', sb: '#343a40', drain: '#1971c2', grid: '#e6ebe8', axis: '#4c5a52', cursor: '#e8590c' };
   const M = { l: 56, r: 18, t: 14, b: 44 };
   const BAND = 10; // 地盤傾斜帯の高さ
+  const LABEL_GAP = 7;   // 標高の数字（11px の文字の上下の中央が線の位置）は、グラフの下端からこれ以上離れた線にだけ書く
   const FONT = getComputedStyle(document.documentElement).getPropertyValue('--font').trim() || 'sans-serif';   // 文字の書体（CSS の --font）
 
   const { niceStep } = G.SDEngine;   // 目盛りの間隔（横断図の画面と共用）
@@ -94,7 +95,8 @@
       for (let z = Math.ceil(zmin / zs) * zs; z <= zmax; z += zs) {
         const y = Math.round(Y(z)) + 0.5;
         ctx.beginPath(); ctx.moveTo(M.l, y); ctx.lineTo(M.l + pw, y); ctx.stroke();
-        ctx.fillText(z.toFixed(zs < 1 ? 1 : 0), M.l - 6, y);
+        // 下端の近くの数字は書かない（すぐ下の「地盤傾斜」の文字と重なるため。線は引く。Ver.1.42・Windows で見つかった重なり）
+        if (y <= M.t + ph - LABEL_GAP) ctx.fillText(z.toFixed(zs < 1 ? 1 : 0), M.l - 6, y);
       }
       const ds = niceStep(D, Math.max(5, pw / 65));   // 文字の間が 65px 以上
       ctx.textAlign = 'center'; ctx.textBaseline = 'top';

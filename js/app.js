@@ -94,7 +94,7 @@
     contour: null,          // {minor: Path2D, major: Path2D, x0, y0}
     networks: [],           // 既設路網（読込） {id, name, lines:[{pts, name}], length}
     cover: null,            // 道から遠い場所 {sig, far, thr, regions:[{x,y,ha,reason}], planned, img}
-    autoFails: null,        // 支線（自動）にできなかった目安ラインの区切りと理由 {gid, list:[{pts, why}]}（「つなげず」の内訳）
+    autoFails: null,        // 支線（自動）にできなかった目安ラインの区切りと理由 {gid, list:[{pts, why}], stopped（「中止」で打ち切った。Ver.1.42）}（「つなげず」の内訳）
     guides: null,           // 支線の目安ライン {spacing, lines:[{level, z, pts, length}], baseLines, total, areaHa, sig, roadsSig, stamp}
     areas: [],              // エリア {id, cat:'avoid'|'target', type:'polygon', rings, name} | {..., type:'brush', pts, r}
     routes: [],             // 路線 {id, kind:'main'|'branch'|'auto', name, color, parent, pts:{start, vias, goal}, result, partial, fail, xsExtra: 手で足した横断の測点の距離 [m…]}
@@ -279,10 +279,12 @@
   /* ---------- 対象エリアの面積（重なりを除く）と路網密度 ---------- */
   /**
    * 対象エリアを指定しないとき、DEM全域を対象にできる広さの上限（ha）。
-   * 実測（間隔30m・幹線1本）：入り組んだ急斜面 48ha で支線（自動）104本 約4分、一様な山腹 27ha（今のサンプル）で 68本 約10秒。
-   * 時間は広さと地形の難しさで増えるので、難しい地形でも5分程度に収まる 60ha までとする。指定した対象エリアには上限を設けない。
+   * 実測（開発用 PC・間隔30m・幹線1本・一様な山腹）：支線（自動）の作成は 60ha 約1.5分・100ha 約4分・160ha 約12分
+   * （入り組んだ地形では2〜3倍。Ver.1.42 の地図の軽量化の前は 60ha 約2分・100ha 約6分・160ha 約15分・200ha 約20分）。
+   * 広さの2乗に近い割合で延びるので、中止ボタン・進み具合・作る前の目安の分数とあわせて
+   * 160ha までとする（Ver.1.42・ユーザーと決定。Ver.1.41 までは 60ha）。指定した対象エリアには上限を設けない。
    */
-  const DEM_WIDE_MAX_HA = 60;
+  const DEM_WIDE_MAX_HA = 160;
   /** DEM全域を仮の対象エリアとして使っている（対象エリア未指定）か */
   const demWide = () => !!S.meta && !areasOf('target').length;
   const demWideHa = () => (S.meta ? S.meta.validArea / 10000 : 0);
@@ -406,21 +408,30 @@
     if (close) ctx.closePath();
   }
 
+  /** データの物の番号（同じ物なら同じ番号）。描いた時と変わったかを見分ける印に使う（地図の地形の層・3D） */
+  const oids = new WeakMap();
+  let oidN = 0;
+  const oid = (o) => (o ? oids.get(o) || (oids.set(o, ++oidN), oidN) : 0);
   // DEM 由来の表示は「DEMデータ」の濃さ（opDem）を掛ける。路網・エリア・路線には掛けない
-  // 地面に描く層（3D表示では、この層を1枚の絵に描いて地形に貼る）。路線・点・札・描画中の線は、その上に描く
-  const GROUND_LAYERS = [
+  // 地形の層（背景地図・DEM の絵・既設路網（推定））：見え方の印（terrainKey）が変わらない間は、地図は描いた絵を使い回す
+  // （viewer の cacheLayers。Ver.1.42：広い DEM の等高線は描くのに1回 0.5秒以上かかり、路線にマウスを重ねる・支線（自動）を作る間に地図が固まっていた）
+  const TERRAIN_LAYERS = [
     (ctx, v) => tiles.draw(ctx, v),
     (ctx, v) => { if ($('lyShade').checked) drawRaster(ctx, v, S.img.shade, opac('opDem') * opac('opShade') * (tiles.source ? 0.5 : 1), true); },
     (ctx, v) => { if ($('lySlope').checked) drawRaster(ctx, v, S.img.slope, opac('opDem') * opac('opSlope'), false); },
     drawStream,
     drawContours,
     (ctx, v) => { if ($('lyRoads').checked) drawRaster(ctx, v, S.img.roads, opac('opRoads'), false); },
-    drawNetworks,
-    drawAreas,
-    drawGaps,
-    drawGuides,
   ];
+  const terrainKey = () => [tiles.source, tiles.epsg, tiles.version,
+    ...['lyShade', 'lySlope', 'lyStream', 'lyContour', 'lyRoads'].map((id) => +$(id).checked),
+    ...['opDem', 'opShade', 'opSlope', 'opStream', 'opContour', 'opRoads'].map((id) => $(id).value),
+    ...[S.img.shade, S.img.slope, S.img.stream, S.img.streamFine, S.img.roads, S.contour].map(oid)].join(',');
+  // 地面に描く層（3D表示では、この層を1枚の絵に描いて地形に貼る）。路線・点・札・描画中の線は、その上に描く
+  const GROUND_LAYERS = [...TERRAIN_LAYERS, drawNetworks, drawAreas, drawGaps, drawGuides];
   view.layers.push(...GROUND_LAYERS, drawRoutes, drawMarkers, drawGapLabels, drawOverlay, sync3D);   // sync3D：3D表示中は、変わった所を3Dにも写す
+  view.cacheLayers = TERRAIN_LAYERS.length;
+  view.cacheKey = terrainKey;
 
   function drawContours(ctx, v) {
     const c = S.contour;
@@ -1098,9 +1109,12 @@
   function setCrs(epsg, auto) {
     S.epsg = epsg ? +epsg : null;
     tiles.epsg = S.epsg;
-    $('selCrs').value = S.epsg || '';
+    const sel = $('selCrs');
+    sel.value = S.epsg || '';
+    // 狭い画面では座標系の欄だけが縮んで名前の末尾が隠れるので、マウスを重ねると全文が出るようにする（Ver.1.42）
+    sel.title = S.epsg ? sel.selectedOptions[0].textContent : '平面直角座標系の系番号を選んでください';
     const badge = $('crsBadge');
-    $('selCrs').classList.toggle('need', !S.epsg && !!S.meta);
+    sel.classList.toggle('need', !S.epsg && !!S.meta);
     if (!S.meta) badge.hidden = true;
     else if (!S.epsg) { badge.hidden = false; badge.className = 'badge'; badge.textContent = '要選択'; }
     else { badge.hidden = false; badge.className = 'badge ok'; badge.textContent = auto ? '自動認識' : '手動設定'; }
@@ -1339,6 +1353,7 @@
     detour: { label: '遠回り', desc: '道は見つかったが、延長が長すぎる・目安ラインから大きく外れる・ラインの半分以上をなぞれない' },
     reach: { label: '勾配で届かず', desc: '縦断勾配の上限・傾斜35°以上の回避・ほかの道を横切らない などの条件の中で、道が見つからない' },
     cross: { label: '交差回避', desc: 'ほかの路線か自分自身と交差する形しか見つからない' },
+    stop: { label: '中止', desc: '「中止」で作成を打ち切ったため、まだ試していない目安ライン（「作り直す」で最初から作れます）' },
   };
   const gapLabel = (g) => GAP[g.reason].label + (g.why ? `（${LINK_WHY[g.why].label}）` : '');
   let coverTimer = 0, coverSeq = 0;
@@ -1518,13 +1533,13 @@
     }
     return out;
   }
-  /** 目安ライン pts のうち、道（lines）から tol m より離れた（＝まだ道で拾えていない）ひと続きの部分 */
-  function uncoveredRuns(pts, lines, tol, minLen) {
+  /** 道の線と、その外枠を tol だけ広げた箱（uncoveredRuns で、ラインの近くの道だけを調べるため。路線が多いときの計算を減らす） */
+  const roadBoxes = (lines, tol) => lines.map((l) => { const [x0, y0, x1, y1] = bboxOf([l]); return { l, b: [x0 - tol, y0 - tol, x1 + tol, y1 + tol] }; });
+  /** 目安ライン pts のうち、道（near：roadBoxes）から tol m より離れた（＝まだ道で拾えていない）ひと続きの部分 */
+  function uncoveredRuns(pts, near, tol, minLen) {
     const runs = [];
     let cur = [];
     const flush = () => { if (cur.length > 1 && polyLen(cur) >= minLen) runs.push(cur); cur = []; };
-    // 外枠（tol だけ広げる）がラインに掛かる道だけを調べる（路線が多いときの計算を減らす）
-    const near = lines.map((l) => { const [x0, y0, x1, y1] = bboxOf([l]); return { l, b: [x0 - tol, y0 - tol, x1 + tol, y1 + tol] }; });
     for (const p of densify(pts)) {
       const hit = near.some(({ l, b }) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] && (nearestOnLine(l, p[0], p[1]) || { d: Infinity }).d < tol);
       if (hit) flush(); else cur.push(p);
@@ -1545,6 +1560,21 @@
     return off;
   }
   /**
+   * 支線（自動）の作成にかかる時間の目安（秒。Ver.1.42）。1本ごとの探索は、それまでにできた路線をすべて避けて調べるので、
+   * 目安ラインの区間の数 n のほぼ2乗に比例する。開発用 PC の実測（一様な山腹・間隔30m。159区間 91秒・284区間 258秒・
+   * 441区間 712秒）の 0.0035×n² を、ふつうのパソコンを見込んで 1.5倍にする。
+   * 作成中は残り時間を出さない：1区間の時間は分岐しやすさで大きく変わり（初めの低い所は遅い）、作れなかった区間は
+   * 半分に分けて試すので区間の数も増えるため、見積もりが外れやすい。経過時間と、この目安を並べて出す
+   */
+  const autoSeconds = (n) => 0.0035 * 1.5 * n * n;
+  /** 時間（秒）の目安の表記：「1 分以内」「約 N 分」「約 N 時間 M 分」 */
+  function fmtDuration(sec) {
+    const m = Math.ceil(sec / 60);
+    return sec < 60 ? '1 分以内' : m < 60 ? `約 ${m} 分` : `約 ${Math.floor(m / 60)} 時間 ${m % 60} 分`;
+  }
+  /** 経過時間（秒）の表記：「42 秒」「3 分 05 秒」 */
+  const fmtElapsed = (sec) => (sec < 60 ? `${Math.floor(sec)} 秒` : `${Math.floor(sec / 60)} 分 ${String(Math.floor(sec % 60)).padStart(2, '0')} 秒`);
+  /**
    * 目安ラインを支線（自動）にする（「自動で作成」）。低い所のラインから1本ずつ、次の手順で作る。
    *  1. 今ある道（既設路網・幹線・支線・ここまでに作った支線（自動））から分岐点の候補を選ぶ（Worker の branchPlan）。
    *     先に作った支線（自動）の「実際の線形」から分岐できるので、すぐ近くの支線から短く枝を出せる。
@@ -1555,6 +1585,8 @@
    *  4. 最後に、どの道からも 0.4×間隔 より離れた目安ラインの部分（拾い残し）を、同じ手順で埋める（2回まで）。
    *     ここでは、エリアの隅などにできる短めのライン（max(30m, 間隔) 以上）も対象にする。
    * 起点＝分岐点、終点＝ラインの遠い方の端。経由点は置かず、分岐点→近い端→遠い端の「回廊」に沿わせて探索する。
+   * 作る前にかかる時間の目安（autoSeconds）を示し、作成中は進み具合（区間の数）と経過時間を出す。「中止」を押すと、探索中の1本が
+   * 終わった所で止め、それまでに作った支線（自動）は残す（Ver.1.42。まだ試していない区切りは「つなげず（中止）」）。
    */
   async function createGuideRoutes() {
     const G = S.guides;
@@ -1571,13 +1603,14 @@
     const msg = [];
     if (old.length) msg.push(`今ある支線（自動）${old.length} 本を消して、今の目安ラインから作り直します。`);
     if (kids.length) msg.push(`支線（自動）から分かれている支線 ${kids.length} 本は残りますが、分岐元の道がなくなるため、必要なら起点を置き直してください。`);
-    // かかる時間は本数より地形で大きく変わる（実測：サンプル27ha 53本→10秒、入り組んだ急斜面48ha 87本→4分）ので、分数は示さない
-    if (lines.length > 12) msg.push(`目安ライン（沢で区切った ${lines.length} 区間）から作ります。急で入り組んだ地形では数分かかる場合があります。`);
+    const est = fmtDuration(autoSeconds(lines.length));
+    if (lines.length > 12) msg.push(`目安ライン（沢で区切った ${lines.length} 区間）から作ります。\n目安：${est}（地形やパソコンの性能により前後します。入り組んだ地形では2倍以上かかることがあります）。\n作成中は「中止」でいつでも止められ、それまでに作った支線（自動）は残ります。`);
     if (msg.length && !confirm(msg.join('\n') + '\nよろしいですか？（「元に戻す」で取り消せます）')) return;
     remember(old.length ? '支線（自動）の作り直し' : '支線（自動）の作成');
     if (old.length) removeRoutes([...oldIds]);
     showKind('auto');
     const made = [], fails = [];
+    let stopped = false;   // 「中止」が押された（探索中の1本が終わったら止める）
     /**
      * 目安ラインの一部 pts を1本の支線（自動）にする。できたら true。できなければ理由を fails に記録する（「つなげず」の内訳。
      * どれか1案でも道が見つかれば「遠回り」、交差する形しか見つからなければ「交差回避」、それ以外は「勾配で届かず」）
@@ -1590,6 +1623,7 @@
       const [cands] = await call('branchPlan', { lines: [{ pts }], roads, used, k: K, params: readParams() });
       const len = polyLen(pts);
       for (const c of cands) {
+        if (stopped) break;
         const r = newRoute('auto', c.ref);
         r.pts.start = c.start;
         r.pts.goal = c.goal;
@@ -1606,39 +1640,54 @@
         else if (r.fail && r.fail.reason === 'crossing' && why !== 'detour') why = 'cross';
         S.routes = S.routes.filter((x) => x !== r);   // 遠回り・交差・失敗の案は捨てて次の候補へ
       }
-      fails.push({ pts, why });   // 後から試した（短い）区切りの理由が優先される（分岐点の候補がない時も「勾配で届かず」）
+      fails.push({ pts, why: stopped ? 'stop' : why });   // 後から試した（短い）区切りの理由が優先される（分岐点の候補がない時も「勾配で届かず」）
       return false;
     };
+    let tYield = performance.now();
+    /** 長い計算の途中で、地図・ボタンの表示を更新する間を空ける（50ms ごと） */
+    const breathe = async () => { if (performance.now() - tYield > 50) { await new Promise((res) => setTimeout(res, 0)); tYield = performance.now(); } };
     await runBusy('支線（自動）を作成中…', async (progress) => {
-      // 1〜3. 目安ラインを低い順に。だめなら半分に分けて（2段まで）すぐ続けて試す
-      const queue = lines.map((pts) => ({ pts, depth: 0 }));
-      for (let i = 0; i < queue.length; i++) {
-        progress(`支線（自動）を作成中… ${made.length} 本`, i / queue.length * 0.8);
-        const q = queue[i];
-        if (await tryPiece(q.pts, 4)) continue;
-        const d = densify(q.pts), L = polyLen(q.pts);
-        if (q.depth < 2 && L >= 2 * minPiece) {
-          const m = Math.floor(d.length / 2);
-          queue.splice(i + 1, 0, { pts: d.slice(0, m + 1), depth: q.depth + 1 }, { pts: d.slice(m), depth: q.depth + 1 });
+      const status = (head, i, n, ratio) => progress(`${head}… ${fmt(i + 1)} / ${fmt(n)} 区間（できた支線（自動）${fmt(made.length)} 本）`, ratio);
+      // 2行目：経過時間（1秒ごと）と、作る前の目安
+      const t0 = performance.now(), clock = () => progress(null, null, `経過 ${fmtElapsed((performance.now() - t0) / 1000)}（作る前の目安：${est}）`);
+      clock();
+      const timer = setInterval(clock, 1000);
+      try {
+        // 1〜3. 目安ラインを低い順に。だめなら半分に分けて（2段まで）すぐ続けて試す
+        const queue = lines.map((pts) => ({ pts, depth: 0 }));
+        for (let i = 0; i < queue.length; i++) {
+          if (stopped) { for (const q of queue.slice(i)) fails.push({ pts: q.pts, why: 'stop' }); break; }
+          status('支線（自動）を作成中', i, queue.length, i / queue.length * 0.8);
+          const q = queue[i];
+          if (await tryPiece(q.pts, 4)) continue;
+          const d = densify(q.pts), L = polyLen(q.pts);
+          if (q.depth < 2 && L >= 2 * minPiece) {
+            const m = Math.floor(d.length / 2);
+            queue.splice(i + 1, 0, { pts: d.slice(0, m + 1), depth: q.depth + 1 }, { pts: d.slice(m), depth: q.depth + 1 });
+          }
         }
-      }
-      // 4. 拾い残しを埋める：道で拾えていない目安ラインの部分から、近くの道（先に作った支線（自動）を含む）へつなぐ
-      for (let pass = 0; pass < 2; pass++) {
-        const gaps = fillLines.flatMap((pts) => uncoveredRuns(pts, allRoadLines(), tol, minPiece));
-        let n = 0;
-        for (let i = 0; i < gaps.length; i++) {
-          progress(`拾い残したラインをつないでいます… ${made.length} 本`, 0.8 + 0.1 * pass + 0.1 * i / gaps.length);
-          if (await tryPiece(gaps[i], 3)) n++;
+        // 4. 拾い残しを埋める：道で拾えていない目安ラインの部分から、近くの道（先に作った支線（自動）を含む）へつなぐ
+        for (let pass = 0; pass < 2 && !stopped; pass++) {
+          progress('拾い残したラインを探しています…', 0.8 + 0.1 * pass);
+          const near = roadBoxes(allRoadLines(), tol), gaps = [];
+          for (const pts of fillLines) { gaps.push(...uncoveredRuns(pts, near, tol, minPiece)); await breathe(); }
+          let n = 0;
+          for (let i = 0; i < gaps.length; i++) {
+            if (stopped) { for (const g of gaps.slice(i)) fails.push({ pts: g, why: 'stop' }); break; }
+            status(`拾い残したラインをつないでいます（${pass + 1}回目）`, i, gaps.length, 0.8 + 0.1 * pass + 0.1 * i / gaps.length);
+            if (await tryPiece(gaps[i], 3)) n++;
+          }
+          if (!n) break;
         }
-        if (!n) break;
-      }
-    });
-    S.autoFails = { gid: G.stamp, list: fails };
+      } finally { clearInterval(timer); }
+    }, () => { stopped = true; });
+    S.autoFails = { gid: G.stamp, list: fails, stopped };
     renderRoutePanel();
     view.requestRender();
-    if (!made.length) { toast('交差や大きな遠回りのない支線（自動）が見つかりませんでした。', true); return; }
+    if (!made.length) { toast(stopped ? '作成を中止しました（支線（自動）はまだできていませんでした）。' : '交差や大きな遠回りのない支線（自動）が見つかりませんでした。', true); return; }
     selectRoute(made[0].id);
     await refreshCover();
+    if (stopped) { toast(`作成を中止しました。それまでに作った支線（自動）${made.length} 本は残しています（「元に戻す」で作成前に戻せます。「作り直す」で最初から作れます）。`); return; }
     const C = S.cover, n = C ? C.regions.length : 0;
     // 残った所の見方は結果欄（「目安ライン」枠）に常に出すので、お知らせは短く
     toast(`${made.length} 本の支線（自動）を配置しました。` + (n
@@ -1684,11 +1733,14 @@
       html = `<b>${fmt(G.lines.length)}</b> 本・計 <b>${fmt(G.total)} m</b>　整備後の路網密度 約 <b>${fmt((cur + G.total) / A)} m/ha</b>`;
       if (G.nearTotal >= 1) html += `<br><span class="near-text">沢に近い区間 計 ${fmt(G.nearTotal)} m</span><span class="muted">（橙の破線）</span>` +
         infoDot('渓流から 12m 以内を沢に沿って走る区間です（指針の「渓流沿いからは離す」に当たる所）。支線（自動）は渓流沿いを通りにくくして探索します。現地で確かめてください。');
+      // 中止したときは、作成後の一文（✔ …配置しています）の代わりに、途中で止めたことを示す
+      const stopped = autos.length && S.autoFails && S.autoFails.stopped && S.autoFails.gid === G.stamp;
       if (autos.some((r) => r.gid !== G.stamp)) html += '<br><span class="warn-text">今ある支線（自動）は、前の目安ラインから作ったものです。「支線（自動）」タブの「作り直す」で入れ替わります。</span>';
+      else if (stopped) html += '<br><span class="warn-text">支線（自動）の作成を途中で中止しました。残りの目安ラインは、まだ支線（自動）にしていません（「作り直す」で最初から作れます）。</span>';
       if (G.roadsSig !== roadsSig()) html += '<br><span class="warn-text">基線の道が変わりました。「引き直す」で反映されます。</span>';
       if (S.cover) {
         html += `<br>${coverText()}${S.cover.planned && S.cover.regions.length ? '<span class="muted">（道＋目安ラインで測った値）</span>' : ''}`;
-        if (!S.cover.planned) html += `<div class="auto-done">${autoDoneNote(S.cover)}</div>`;
+        if (!S.cover.planned && !stopped) html += `<div class="auto-done">${autoDoneNote(S.cover)}</div>`;
       }
     }
     if (S.meta && !T.length && !tooWide) html += `<br><span class="muted">対象：DEM全域（${fmtArea(S.meta.validArea)}）</span>` +
@@ -1968,7 +2020,9 @@
   function renderPointList() {
     const r = selRoute();
     const items = [];
-    const row = (name, p, kind, idx, xy = `X ${fmt(p[0], 1)} / Y ${fmt(p[1], 1)}`) => `<li><span class="dot dot-${kind}"></span><span class="pname">${name}</span><span class="pcoord" title="${xy}">${xy}</span><button title="削除" data-kind="${kind}" data-idx="${idx}">✕</button></li>`;
+    // 座標は 1m 単位で見せ（0.5m メッシュの計画には十分。Windows の幅広の数字でも欄に収まるように。Ver.1.42）、0.1m まではマウスを重ねた説明に
+    const row = (name, p, kind, idx) => `<li><span class="dot dot-${kind}"></span><span class="pname">${name}</span>` +
+      `<span class="pcoord" title="X ${fmt(p[0], 1)} / Y ${fmt(p[1], 1)}">X ${fmt(p[0])} / Y ${fmt(p[1])}</span><button title="削除" data-kind="${kind}" data-idx="${idx}">✕</button></li>`;
     if (r) {
       if (r.pts.start) items.push(row(r.parent != null ? '分岐点' : '起点', r.pts.start, 'start', 0));
       r.pts.vias.forEach((p, i) => items.push(row(`経由点${i + 1}`, p, 'via', i)));
@@ -2421,14 +2475,14 @@
   }
   /* ------------------------------------------------------------------ *
    * 3D表示（Ver.1.30〜）：js/view3d.js（Three.js）は、初めて「3D」を押したときに読み込む
-   *  地形：Worker の mesh（対象エリア＋周辺100m。なければ DEM全域〔60ha まで〕。頂点は 100万まで）
+   *  地形：Worker の mesh（対象エリア＋周辺100m。なければ DEM全域〔160ha まで〕。頂点は 150万まで）
    *  模様：2D の地面の層（GROUND_LAYERS）を1枚の絵に描いて貼る
    *  路線（Ver.1.31・段階②）：路面の高さ・幅員の帯、切土・盛土ののり面、踊り場、排水施設（roads3D → view3d の setRoads）
    *  点（Ver.1.32）：2D と同じ点のピン（pins3D → setPins）。地形をクリックして点を置く・選ぶ、ピンのドラッグ・右クリック（click3D 等）
    *  2D の状態（路線・選択・表示のきまり・地面の層のデータ・点）が変わると、2D の地図を描くたびに印（sig3D）を比べて描き直す
    * ------------------------------------------------------------------ */
   const VIEW3D_MARGIN = 100;      // 対象エリアのまわりに含める幅 m
-  const VIEW3D_MAX_VERTS = 1e6;   // 地形の頂点の上限（超えるときは間隔を粗くする）
+  const VIEW3D_MAX_VERTS = 1.5e6; // 地形の頂点の上限（超えるときは間隔を粗くする）。対象エリア・DEM全域が約100haまで 1m（100ha の正方形＋周辺100m＝144ha）。Ver.1.42
   const DRAPE_PX = 4096;          // 地形に貼る絵の長辺（画素）
   const DRAPE_FIT = 0.7;          // 3D で全体を見渡したときの地形の大きさ（3D 画面の長辺に対する割合のおよそ）
   const DRAIN_OVER = 0.8;         // 横断溝・踊り場の止め線を、路面の両側へはみ出させる長さ m
@@ -2437,7 +2491,7 @@
   // k：高さの強調（初期 1.0倍）、timer・need：描き直しの予約、sig：描いた時の印、spec：描いた路線、
   // drive：走行視点の状態 {r（路線）, res（その探索結果）, len（延長）, d（起点からの距離）, i（縦断プロファイルの点の番号）, playing, raf, last}、speed：走行の速さの倍率
   const V3D = { ctl: null, mod: null, box: null, info: '', step: 1, k: 1, timer: 0, need: { tex: false, roads: false }, sig: null, spec: null, drive: null, speed: 1 };
-  /** 3D にする範囲 {box:[x0, y0, x1, y1], label}。DEM の内側に収める。DEM全域が広すぎる（60ha 超）ときは null */
+  /** 3D にする範囲 {box:[x0, y0, x1, y1], label}。DEM の内側に収める。DEM全域が広すぎる（DEM_WIDE_MAX_HA 超）ときは null */
   function view3dRange() {
     const m = S.meta, e = m.analysisRes, T = areasOf('target');
     const clip = (b) => [Math.max(b[0], m.x0 + e), Math.max(b[1], m.y1 + e), Math.min(b[2], m.x1 - e), Math.min(b[3], m.y0 - e)];
@@ -2528,14 +2582,19 @@
   }
   /** 画像の保存に書く凡例の1行（画面の凡例と同じく、のり面だけ） */
   const legendText3D = (spec) => (spec && spec.lines.length ? '凡例：淡い茶＝切土のり面・濃い茶＝盛土のり面（切土 6分・盛土 1割の想定）' : null);
-  /** 3D の点のピン（2D の markerList と同じ点・色・文字）。key で元の点に戻す。起点・終点が路線の端にあれば路面の高さに立てる */
+  /**
+   * 3D の点のピン（2D の markerList と同じ点・色・文字）。key で元の点に戻す。起点・終点が路線の端にあれば路面の高さに立てる。
+   * 3D では選んでいる路線の点だけ（Ver.1.42・ユーザー依頼：路線が数百本になると、全路線の起点・終点の丸で地形が隠れるため）。
+   * ほかの路線は、帯をクリックすると選べる（routeAt）
+   */
+  const markers3D = () => markerList().filter((m) => !m.small);
   const pinKey = (m) => `${m.route.id}:${m.kind}:${m.idx}`;
-  const pinOf = (key) => (key && markerList().find((m) => pinKey(m) === key)) || null;
+  const pinOf = (key) => (key && markers3D().find((m) => pinKey(m) === key)) || null;
   function pins3D() {
-    return markerList().map((m) => {
+    return markers3D().map((m) => {
       const p = m.route.result && m.route.result.profile, i = p && m.kind !== 'via' ? (m.kind === 'start' ? 0 : p.x.length - 1) : -1;
       const z = i >= 0 && Math.hypot(p.x[i] - m.p[0], p.y[i] - m.p[1]) < 2 ? p.road[i] : null;
-      return { key: pinKey(m), x: m.p[0], y: m.p[1], z, color: m.color, label: m.label, small: !!m.small, stroke: m.small ? colorOf(m.route) : '#fff' };
+      return { key: pinKey(m), x: m.p[0], y: m.p[1], z, color: m.color, label: m.label };
     });
   }
   /*
@@ -2613,13 +2672,10 @@
     $('view3d').hidden = true;
   }
   // 3D に写す状態の印。tex＝地面の層のデータ（既設路網・エリア・目安ライン・道から遠い場所 等）、roads＝路線と表示のきまり、pins＝点
-  const oids = new WeakMap();
-  let oidN = 0;
-  const oid = (o) => (o ? oids.get(o) || (oids.set(o, ++oidN), oidN) : 0);
   const sig3D = () => ({
     tex: [S.networks.map(oid), S.areas.map(oid), oid(S.guides), oid(S.cover), oid(S.contour), oid(S.img.roads), oid(S.img.streamFine)].join('|'),
     roads: [$('lyGrade').checked, $('lyDrain').checked, drainSoil(), S.sel, ...S.routes.map((r) => (r.result && shown(r) ? oid(r.result) : 0))].join('|'),
-    pins: markerList().map((m) => `${pinKey(m)}@${m.p.join(',')}${m.small ? 's' : ''}${oid(m.route.result)}`).join('|'),
+    pins: markers3D().map((m) => `${pinKey(m)}@${m.p.join(',')}${oid(m.route.result)}`).join('|'),
   });
   /** 模様（tex）・路線（roads）を描き直す（点のピンも合わせて置き直す） */
   function apply3D(tex, roads) {
@@ -3741,16 +3797,31 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
     ['btnOpenNetwork', 'btnOpenAvoid', 'btnOpenTarget', 'btnRemoveDem', 'btnGoDesign', 'btn3d'].forEach((id) => ($(id).disabled = dis));
     renderRoutePanel();
   }
-  async function runBusy(text, fn) {
+  /**
+   * 時間のかかる処理の間、地図に「処理中」の札を出して操作を止める。fn(progress) の progress(文, 割合, 2行目) で札を更新する。
+   * onStop を渡すと札に「中止」ボタンを出す（押すと onStop を呼ぶ。fn は区切りのよい所で止める。Ver.1.42）
+   */
+  async function runBusy(text, fn, onStop) {
     S.busy = true;
-    $('busy').hidden = false; $('busyText').textContent = text; $('busyBar').style.width = '0%';
+    $('busy').hidden = false; $('busyText').textContent = text; $('busyBar').style.width = '0%'; $('busySub').textContent = '';
+    const stop = $('busyStop');
+    stop.hidden = !onStop; stop.disabled = false; stop.textContent = '中止';
+    stop.onclick = onStop && (() => {
+      stop.disabled = true; stop.textContent = '中止しています…';
+      $('busySub').textContent = 'いま探索中の1本が終わったら止めます。';
+      onStop();
+    });
     setControlsDisabled(true);
-    const progress = (t, r) => { if (t) $('busyText').textContent = t; if (r != null) $('busyBar').style.width = `${Math.round(r * 100)}%`; };
+    const progress = (t, r, sub) => {
+      if (t) $('busyText').textContent = t;
+      if (r != null) $('busyBar').style.width = `${Math.round(r * 100)}%`;
+      if (sub != null && !stop.disabled) $('busySub').textContent = sub;
+    };
     try { await fn(progress); }
     catch (e) { console.error(e); toast(e.message || String(e), true); }
     finally {
       S.busy = false;
-      $('busy').hidden = true;
+      $('busy').hidden = true; stop.hidden = true; stop.onclick = null;
       setControlsDisabled(!S.meta);
     }
   }
@@ -4095,5 +4166,5 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
   }
   init();
   // 動作確認用（URL の末尾に #debug を付けたときだけ。通常の利用には影響しない）
-  if (location.hash === '#debug') window.__navi = { S, countCrossings, toScreen: (x, y) => view.toScreen(x, y) };   // 試験用
+  if (location.hash === '#debug') window.__navi = { S, V3D, countCrossings, toScreen: (x, y) => view.toScreen(x, y) };   // 試験用
 })();

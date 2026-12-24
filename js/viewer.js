@@ -6,6 +6,9 @@
 (function (G) {
   'use strict';
 
+  const SETTLE_MS = 150;   // 地図を動かす操作が止まってから、地形の層を描き直すまでの間
+  const SLOW_MS = 40;      // 地形の層を描くのにこれ以上かかったら、動かしている間は前の絵をずらして見せる
+
   class MapView {
     constructor(canvas) {
       this.canvas = canvas;
@@ -22,6 +25,10 @@
       this.onDragHandle = null;   // (handle, x, y, phase)       phase: 'move' | 'end'
       this.onPaint = null;        // (x, y, phase) 設定中は左ドラッグが「塗り」になる  phase: 'start' | 'move' | 'end'
       this.cursorAt = null;       // (sx, sy) => 'move' | 'pointer' | null   マウス位置のカーソル形状
+      this.cacheLayers = 0;       // 先頭からこの数の層（地形の絵）は、見え方が変わらない間は描いた絵を使い回す（Ver.1.42）
+      this.cacheKey = null;       // () => string  その層の見え方を決める状態の印（変わったら描き直す）
+      this._cache = null;         // {canvas, key, cx, cy, scale, w, h, ms}
+      this._moving = 0;           // 地図を動かしている間（止まって SETTLE_MS で描き直すタイマー）
       this._raf = 0;
       this._bindEvents();
       new ResizeObserver(() => this._resize()).observe(canvas);
@@ -31,7 +38,6 @@
     toScreen(x, y) { return [(x - this.cx) * this.scale + this.w / 2, (this.cy - y) * this.scale + this.h / 2]; }
     toWorld(sx, sy) { return [(sx - this.w / 2) / this.scale + this.cx, this.cy - (sy - this.h / 2) / this.scale]; }
 
-    /** 範囲全体を表示。right は右側に重なるパネル等の幅（その分を避けて収める） */
     /** 範囲全体を表示。right：右にかぶるパネルの幅、bottom：下端にかぶる部品（縮尺・出典）の高さ */
     fit(x0, y0, x1, y1, pad = 30, right = 0, bottom = 0) {
       const bw = Math.abs(x1 - x0) || 1, bh = Math.abs(y1 - y0) || 1;
@@ -46,7 +52,7 @@
       this.scale = Math.min(200, Math.max(0.005, this.scale * factor));
       this.cx = wx - (sx - this.w / 2) / this.scale;
       this.cy = wy + (sy - this.h / 2) / this.scale;
-      this._changed();
+      this._moved();
     }
     /** 画面に world→device の変換を設定（パス描画用）。ox,oy はパス座標の原点 */
     setWorldTransform(ctx, ox = 0, oy = 0) {
@@ -58,18 +64,54 @@
       this._raf = requestAnimationFrame(() => { this._raf = 0; this.render(); });
     }
     render() {
-      const { ctx } = this;
+      const { ctx } = this, n = this.cacheKey ? this.cacheLayers : 0;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      for (const layer of this.layers) {
+      if (n) this._drawCached(ctx, n);
+      this._drawLayers(ctx, n ? this.layers.slice(n) : this.layers);
+    }
+    _drawLayers(ctx, layers) {
+      for (const layer of layers) {
         ctx.save();
         ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
         layer(ctx, this);
         ctx.restore();
       }
     }
+    /**
+     * 地形の層を使い回す（Ver.1.42）：等高線のように描くのに時間のかかる層を、見え方（印・位置・縮尺・画面の大きさ）が
+     * 変わらない間は前に描いた絵で済ませる（路線にマウスを重ねる・支線（自動）を作る間などに、地図が固まらないように）。
+     * 地図を動かしている間は、描くのに時間がかかる（SLOW_MS 超）ときだけ前の絵をずらして・拡大縮小して見せ、止まってから描き直す。
+     */
+    _drawCached(ctx, n) {
+      const { canvas } = this, key = `${this.cacheKey()}|${canvas.width}x${canvas.height}`;
+      let C = this._cache;
+      if (C && C.key === key && C.cx === this.cx && C.cy === this.cy && C.scale === this.scale) { ctx.drawImage(C.canvas, 0, 0); return; }
+      if (C && this._moving && C.ms > SLOW_MS && C.w === canvas.width && C.h === canvas.height) {
+        const k = this.scale / C.scale, d = this.dpr;
+        ctx.setTransform(k, 0, 0, k, (this.w / 2 * (1 - k) + (C.cx - this.cx) * this.scale) * d, (this.h / 2 * (1 - k) + (this.cy - C.cy) * this.scale) * d);
+        ctx.drawImage(C.canvas, 0, 0);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        return;
+      }
+      if (!C) C = this._cache = { canvas: document.createElement('canvas') };
+      const c = C.canvas, t = performance.now();
+      if (c.width !== canvas.width || c.height !== canvas.height) { c.width = canvas.width; c.height = canvas.height; }
+      const cc = c.getContext('2d');
+      cc.setTransform(1, 0, 0, 1, 0, 0);
+      cc.clearRect(0, 0, c.width, c.height);
+      this._drawLayers(cc, this.layers.slice(0, n));
+      ctx.drawImage(c, 0, 0);
+      Object.assign(C, { key, cx: this.cx, cy: this.cy, scale: this.scale, w: c.width, h: c.height, ms: performance.now() - t });
+    }
 
     _changed() { this.requestRender(); if (this.onViewChange) this.onViewChange(); }
+    /** 地図を動かした（ドラッグ・ホイール・拡大縮小のボタン）：止まってから地形の層を描き直す */
+    _moved() {
+      clearTimeout(this._moving);
+      this._moving = setTimeout(() => { this._moving = 0; this.requestRender(); }, SETTLE_MS);
+      this._changed();
+    }
     _resize() {
       const r = this.canvas.getBoundingClientRect();
       this.dpr = window.devicePixelRatio || 1;
@@ -110,7 +152,7 @@
             } else {
               this.cx = down.cx - (sx - down.sx) / this.scale;
               this.cy = down.cy + (sy - down.sy) / this.scale;
-              this._changed();
+              this._moved();
             }
           }
         } else {
@@ -169,16 +211,16 @@
       this.view = view;
       this.source = null;  // TILE_SOURCES のキー
       this.epsg = null;
-      this.opacity = 1;
       this.cache = new Map();
       this.onLoad = null;  // タイルが届いたときに呼ぶ（3D表示の地形の模様を描き直すため）
+      this.version = 0;    // 届いたタイルの数（地図の地形の層を使い回すときの印。MapView の cacheKey）
     }
     _img(key, url) {
       let e = this.cache.get(key);
       if (e) { this.cache.delete(key); this.cache.set(key, e); return e; } // LRU 更新
       const img = new Image();
       e = { img, ok: false };
-      img.onload = () => { e.ok = true; this.view.requestRender(); if (this.onLoad) this.onLoad(); };
+      img.onload = () => { e.ok = true; this.version++; this.view.requestRender(); if (this.onLoad) this.onLoad(); };
       img.onerror = () => { e.ok = false; };
       img.referrerPolicy = 'no-referrer';
       img.crossOrigin = 'anonymous';   // 3D表示の地形の模様・画像の保存に使えるように（地理院タイルは CORS を許可している）
@@ -204,7 +246,6 @@
         if ((x1 - x0 + 1) * (y1 - y0 + 1) <= MAX_TILES || z <= src.min) break;
         z--;
       }
-      ctx.globalAlpha = this.opacity;
       const d = view.dpr;
       const P = (tx, ty) => { const [x, y] = G.CRS.fromLonLat(this.epsg, t2lon(tx, z), t2lat(ty, z)); return view.toScreen(x, y); };
       for (let ty = y0; ty <= y1; ty++) {

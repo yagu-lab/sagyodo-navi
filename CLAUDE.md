@@ -94,24 +94,26 @@
   * 内部の距離・面積・勾配・斜面長計算はすべて平面直角座標系のメートル単位で正確に行い、背景地図重ね合わせやKML/GPX出力時は自動でWGS84（EPSG:4326）へ座標変換すること。
 * **対象エリア未指定時は DEM全域（v0.13.0・ユーザー相談1）**:
   * 対象エリアを指定しないときは、DEM の全域（四辺から1m内側の長方形。欠測は除く）を仮の対象エリアとして、目安ライン・支線（自動）・路網密度を計算する（app の effTargets / demWide）。指定すればその範囲だけ（従来どおり、指定範囲の広さに上限はない）。
-  * DEM全域を対象にできるのは **60 ha まで**（DEM_WIDE_MAX_HA）。超えると「ラインを引く」を押せなくし、「このDEMは広範囲（N ha）のため…対象エリアを設定してください」と案内する。
-  * 根拠（実測・サンプル 48ha・間隔30m・幹線1本）：目安ライン 109本 0.7秒、支線（自動）104本 約4分（目安ライン1本あたり約3秒・交差 0）。時間は広さにほぼ比例するので 60ha ≒ 5分を上限とした。支線（自動）の作成前の確認に「目安：約 N 分」を出す。
+  * DEM全域を対象にできるのは **160 ha まで**（DEM_WIDE_MAX_HA。Ver.1.42・ユーザー決定。Ver.1.41 までは 60 ha）。超えると「ラインを引く」を押せなくし、「このDEMは広範囲（N ha）のため…対象エリアを設定してください（DEM全域をそのまま対象にできるのは 160 ha まで）」と案内する。
+  * 根拠（Ver.1.42 の実測・開発用 PC・1,320ha の DEM から切り出した一様な山腹・間隔30m・幹線1本）：支線（自動）の作成 60ha 約1.5分・100ha 約4分・160ha 約12分（入り組んだ地形では2〜3倍）。目安ラインの区間の数 n のほぼ2乗に比例する（0.0035×n² 秒：159区間 91秒・284区間 258秒・441区間 712秒）。160ha にするのと合わせて、作る前の時間の目安・作成中の進み具合と経過時間・「中止」を入れた（3-3-3 の「支線（自動）の作成」）。
+    * v0.13.0〜Ver.1.41 の 60ha の根拠：入り組んだ急斜面 48ha で支線（自動）104本 約4分、60ha ≒ 5分を上限とした（当時は地図の描き直しで遅かった。下の「大量の路線での速さ」）。
   * 「1 地形・エリア」の対象エリア欄、目安ライン枠、「② 探索結果」の路網密度（「DEM全域 N ha の路網密度」）にその旨を表示する。
 * **DEMの大きさの目安と解析の細かさ（Ver.1.16、Ver.1.17 で改定・ユーザーと相談）**:
   * **案内は表で示す（Ver.1.18・ユーザー作成の表と文案をもとに整えた。Ver.1.28 で「使える機能（○×）」を追加・ユーザー作成の整理表をもとに。Ver.1.34 で「3D」の列を追加・ユーザー依頼）**。「図郭」の言葉は使わない（利用者が持つDEMの大きさはさまざまなため・ユーザー指摘）。見出し「0.5mメッシュのDEMを開いたときの解析の細かさと、使える機能」。列は「DEMの広さ｜開くデータ｜〔対象エリアを指定したとき〕解析の細かさ・幹線・支線・目安ライン・支線(自動)・3D｜〔指定しないとき〕同じ6列」の14列：
 
     | DEMの広さ | 開くデータ | 指定したとき：解析の細かさ | 幹・支・目安・自動・3D | 指定しないとき：解析の細かさ | 幹・支・目安・自動・3D |
     |---|---|---|---|---|---|
-    | 約60haまで | 0.5m のまま | 全体が 1m | ○○○○○ | 全体が 1m | ○○○○○ |
-    | 約60〜400ha | 0.5m のまま | 全体が 1m | ○○○○○ | 全体が 1m | ○○××× |
+    | 約160haまで | 0.5m のまま | 全体が 1m | ○○○○○ | 全体が 1m | ○○○○○ |
+    | 約160〜400ha | 0.5m のまま | 全体が 1m | ○○○○○ | 全体が 1m | ○○××× |
     | 約400〜900ha | 0.5m のまま | 対象エリア＋周辺300m が 1m（ほかは 1.5m） | ○○○○○ | 全体が 1.5m | ○○××× |
     | 約900〜1,600ha | 0.5m のまま | 対象エリア＋周辺300m が 1m（ほかは 2m） | ○○○○○ | 全体が 2m | ○○××× |
     | 約1,600〜3,600ha | 1m に間引く | 対象エリア＋周辺300m が 1m（ほかは 3m） | ○○○○○ | 全体が 3m | ○○××× |
 
-    * ×の根拠は DEM_WIDE_MAX_HA（60ha・有効面積で判定）。支線（自動）は目安ラインから作るので同じ条件。3D も対象エリアがなければ DEM全域で 60ha まで（app の view3dRange。対象エリアがあれば外枠＋100m で上限なし・地形の間隔を粗くする）。60ha・解析格子の上限を変えたら表も直す。
+    * ×の根拠は DEM_WIDE_MAX_HA（160ha・有効面積で判定。Ver.1.41 までは 60ha）。支線（自動）は目安ラインから作るので同じ条件。3D も対象エリアがなければ DEM全域で 160ha まで（app の view3dRange。対象エリアがあれば外枠＋100m で上限なし・地形の間隔を粗くする）。160ha・解析格子の上限を変えたら表も直す。
     * 表の幅（Ver.1.34）：1470×920 で案内カードにスクロールを出さないため、セルの余白は 3px 4px（列の見出し .st-k は 3px 2px）、見出しは「支線<br>(自動)」（半角かっこ）。
     * 列の並びは「幹線｜支線｜目安ライン｜支線（自動）」の横並び。ユーザーの表は「目安ライン」の見出しの下に支線・支線（自動）を入れていたが、支線（手動）は目安ラインを使わないので横並びにした（Ver.1.28）。色はユーザーの表どおり（見出し＝淡い緑、幹線＝灰・支線＝青・目安ライン＝黄・支線（自動）＝紫の淡い色、×は赤）。3D（Ver.1.34）は淡い土色（#f6e3cc・文字 #8a5420。のり面の色に合わせた）。
-    * 注記（※・3行）：○×の意味と60haの決まり（「支線（自動）（目安ラインから作る）と 3D表示も同じ条件です」。ⓘ に理由・指定した対象エリアは上限なし・目安ラインは先に道が要る・3D は対象エリア＋周辺100m）／1m 格子の解析（ⓘ に理由：2×2 を平均して高さのむらを均し、道の幅に見合った地形の形をとらえる。1mメッシュはそのまま）と「絞ってください」／範囲が小さいほど速い・メモリ8GB以上推奨。
+    * 注記（※・3行）：○×の意味と160haの決まり（「支線（自動）（目安ラインから作る）と 3D表示も同じ条件です」。ⓘ に理由〔60ha 約1.5分・100ha 約4分・160ha 約12分〕・指定した対象エリアは上限なし・目安ラインは先に道が要る・3D は対象エリア＋周辺100m で地形の間隔は約100haまで 1m）／1m 格子の解析（ⓘ に理由：2×2 を平均して高さのむらを均し、道の幅に見合った地形の形をとらえる。1mメッシュはそのまま）と「絞ってください」／範囲が小さいほど速い・広い範囲の支線（自動）は十数分〜数十分かかることがあり途中で中止できる（ⓘ：作る前に「目安：約 N 分」・中止しても作った分は残る）・メモリ8GB以上推奨（Ver.1.42）。
+    * 狭い地図（1280px 幅の画面など）：案内カード .empty-state に container-type: inline-size。@container (max-width: 640px)（中身の幅で測る）で、カードの左右の余白 12px・表の文字 10.5px・セルの余白 2px に詰める（Windows の幅広の文字でも横スクロールを出さない。Ver.1.42）。
     * 表の値は格子数の上限から計算したもの（下記）。表にないまれな場合：3,600ha 超で指定なし → 4m 以上、6,400ha（8km四方）超 → 読込が 1.5m に間引かれ対象エリアも 1.5m。
   * 表示場所：DEM 未読込の地図中央の案内カード（表＋注記。カード最大幅 860px。1470×920 でスクロールなしに収める。開き方の案内は下の「起動直後の案内カード」）、「使い方」の「DEMの広さと解析の細かさ・使える機能」（同じ表＋注記。**HTML は案内カードの1か所だけに書き、app が起動時に「使い方」の #helpSize へ写す**。「使い方」の幅は 860px）、「DEMデータを開く」ボタンの title と DEMデータ欄の「ⓘ 広さと解析の細かさ」（文章の要約。ⓘ はクリックで「使い方」の表を開く）。
   * **起動直後の案内カードの開き方の案内（Ver.1.39・ユーザー依頼「同じボタンが2組並んでくどい」）**：カードの中のボタン（📂 DEMデータを開く・サンプルで試す）はなくし、上部バーの1組だけにした。代わりに点線の枠（.empty-drop）に「（矢印の絵）GeoTIFF（.tif）を1ファイル、ここへドラッグ＆ドロップ」と「または、画面上の［📂 DEMデータを開く］から選んでください。はじめての方は［サンプルで試す］で操作を体験できます。」（文ごとに折り返す）。
@@ -127,6 +129,11 @@
     * 実測（2図郭を結合・切り出した1,320ha のDEM、サンプルと同じ27haを対象）：解析し直し 0.4秒。対象エリア内の「沢筋・水みち」の面積は 2m 格子 22.6% → 1m 10.9%（広域を 1m で解いた基準 10.9%）、傾斜35°以上 8.7% → 10.2%（基準 10.2%）。同じ起点・終点の幹線は最大縦断勾配 12.3° → 10.6°、切土1.5m超 26m → 10m。2m 格子では沢筋を広く、急傾斜を緩く見積もっていた。
   * 実測（開発用 PC）：422MB・Float64・1,320ha を約5秒。最初にユーザーから受け取った DEM_sample.tif は 1図郭（X 32,000〜36,000 / Y −99,000〜−96,000、4km×3km・1,200ha・Float64・LZW圧縮 145MB、標高 265〜1,011m）。2回目（今の元データ）はユーザーが2図郭を結合して約1図郭に切り出したもの（無圧縮 422MB）。継ぎ目（Y −99,000）に段差・欠測はない。
 * **大量の路線での速さ（v0.13.0）**：路線どうしの交差の集計（一覧の下の警告）は、探索結果ごと・組ごとの結果を覚え（crossMemo）、外枠が重ならない組は飛ばす。自分自身との交差は升目に一度だけ登録して調べる。目安ラインの拾い残し探しも外枠で絞る。これで支線（自動）100本規模でも画面が固まらない（実測：画面の停止 最長 0.003秒）。v0.12 までは1本作るたびに全組を数え直しており、本数の2乗以上で遅くなっていた。
+  * **地形の層の使い回し（Ver.1.42）**：地図を描き直すたびに地形の層（背景地図・陰影・傾斜区分・沢筋・等高線・既設路網〔推定〕）も描いていた。1,320ha の DEM では等高線だけで1回約0.75秒かかり、路線にマウスを重ねる・支線（自動）を1本作るたびに地図が固まっていた。
+    * viewer の MapView：先頭の cacheLayers 個の層を、cacheKey()（見え方の印）・位置・縮尺・画面の大きさが変わらない間は、前に描いた絵（画面外の canvas）で済ませる。地図を動かしている間（_moved。止まって SETTLE_MS＝150ms で描き直す）は、前の描画が SLOW_MS（40ms）を超えたときだけ前の絵をずらして・拡大縮小して見せる。
+    * app：TERRAIN_LAYERS（地形の層）と terrainKey（背景地図の種類・座標系・届いたタイルの数 tiles.version・各層のチェックと濃さ・各層のデータの物の番号 oid）。GROUND_LAYERS＝TERRAIN_LAYERS＋既設路網・エリア・道から遠い場所・目安ライン（これらは毎回描く）。**地形の層の見え方を決める状態を足したら terrainKey にも足す**。
+    * 拾い残し探し（uncoveredRuns）は、道の外枠（roadBoxes）を1回の拾い直しごとに1回だけ作る。
+    * 実測（支線（自動）の作成。前 → 後）：60ha 134秒 → 91秒（50ms 超の停止 155回・最長 0.73秒 → 3回・最長 0.06秒）、100ha 357秒 → 258秒（最長 1.0 → 0.08秒）、160ha 912秒 → 712秒（1秒超の停止 99回 → 0回・最長 0.13秒）。できた路線は前と同じ（60ha は全路線の形が一致。100ha 299本・160ha 473本で本数と道から遠い場所の割合が一致）。
 * **サンプルDEM（「サンプルで試す」・v0.12.0）**:
   * ユーザー提供の兵庫県 50cmメッシュ DEM（`sample/DEM_sample.tif`・Float64・約3.9km×3.4km・422MB。ユーザーが2図郭を結合して切り出したもの。v0.13.1 で差し替え）から、中央付近の一様な山腹 600m×450m（X 37,270〜37,870 / Y −99,294〜−98,844、27ha）を切り出し、Float32・Deflate（浮動小数点予測）で圧縮した `sample/sample_dem.tif`（約1.9MB・第5系 JGD2000）を使う。元ファイルは GitHub の上限（100MB）を超えるため `.gitignore` で送信しない。
     * 選定基準（ユーザー依頼「ジグザグができて、ルートにあまり赤色が出ない場所」）：斜面の向きのそろい・傾斜のむらの少なさ・高低差・35°以上の少なさで点数を付け、谷→尾根の幹線を実際に探索して確かめた。例：起点 X 37,300 / Y −98,880 → 終点 X 37,770 / Y −99,154 でヘアピン7か所のジグザグ、最大縦断勾配 11.2°、14°超 0m。
@@ -341,6 +348,7 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
              * 遠回り（detour）：候補のどれかで道は見つかったが、延長・回廊から外れる長さ・ラインに沿う割合の関門で落ちた
              * 交差回避（cross）：交差する形しか見つからなかった
              * 勾配で届かず（reach）：縦断勾配の上限・35°以上の回避・ほかの道を横切らない などの条件の中で道が見つからない（分岐点の候補がない時も）
+             * 中止（stop。Ver.1.42）：「中止」で作成を打ち切ったため、まだ試していない（S.autoFails.stopped も true）
              * 結果欄の面積にも内訳〔遠回り a・…〕。保存ファイル（autoFails）・「元に戻す」にも含める。目安ラインを引き直すと（gid が変わると）使わない。
          * **ラインなし**：それ以外（道の間が狭い・エリアの隅・短い斜面など）
        * 地図：理由ごとの色（急斜面＝赤紫・沢筋＝青・つなげず＝橙・ラインなし＝紫。半透明）で塗り（路線の下）、その中で道から最も遠い所に札「道から遠い場所：急斜面」等を立てる（路線・点の記号の上。地図の端・左上のズームボタン・右のパネルで切れないよう内側へ寄せる）。「表示・凡例」の「☑ 道から遠い場所（最寄りの道まで 23 m 超）」（1行。Ver.1.38 まではかっこ書きを次の行に。数値は目安ラインの間隔から。引く前はスライダーの値。app の renderGapLegend）＋次の行に色見本4つで表示／非表示。「路網だけ表示」でも隠す。
@@ -361,6 +369,12 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
          3. どの候補もだめなら、長いライン（2×max(30m, 間隔) 以上）は半分に分けてそれぞれ試す（2段まで）。
          4. 最後に、どの道からも 0.4×間隔 より離れた目安ラインの部分（長さ max(30m, 間隔) 以上＝**拾い残し**）を拾い、近くの道（先に作った支線（自動）を含む）から同じ手順で埋める（2回まで）。拾い残しの埋め直しでは、エリアの隅などにできる短めのライン（max(30m, 間隔) 以上）も対象にする（v0.10.0）。
          * 目安ラインは沢で区切った区切り（pieces）ごとに扱う（Ver.1.19）。残った所は「道から遠い場所と理由」で地図に示し、完了のお知らせにも出す（手動の「支線」で補える）。採用されなかった案は一覧に残さない。
+       * **時間の目安・進み具合・中止（Ver.1.42・ユーザー依頼。対象エリアの有無によらず）**：
+         * 確認（区間が 12 を超えるとき）に「目安：約 N 分（地形やパソコンの性能により前後します。入り組んだ地形では2倍以上かかることがあります）」と「作成中は「中止」でいつでも止められ、それまでに作った支線（自動）は残ります」。目安は app の autoSeconds＝0.0035×1.5×n²（n＝区間の数。開発用 PC の実測の 1.5倍）、表記は fmtDuration（「1 分以内」「約 N 分」「約 N 時間 M 分」）。
+         * 作成中の札（runBusy）：1行目「支線（自動）を作成中… i / n 区間（できた支線（自動）N 本）」（拾い残しは「拾い残したラインを探しています…」→「拾い残したラインをつないでいます（k回目）… i / n 区間…」）。2行目 #busySub に1秒ごとの「経過 3 分 05 秒（作る前の目安：約 8 分）」（fmtElapsed）。**残り時間は出さない**（初めの低い所は遅く、作れなかった区間は分けて試すので区間の数が 284→518 のように増え、試した見積もりは「残り 約18分」と出て実際は約1分のように外れた）。
+         * 「中止」（#busyStop。runBusy の第3引数 onStop を渡すと出る）：押すと「中止しています…」（押せない）・2行目「いま探索中の1本が終わったら止めます。」。tryPiece は候補の間で、作成のループは区間の間で止まり、残りの区間を why: 'stop' で fails に入れる。拾い残しの埋め直しはしない。作った路線は残す（「元に戻す」で作成前に戻る）。
+         * 中止の後：お知らせ「作成を中止しました。それまでに作った支線（自動）N 本は残しています（…）」、目安ライン枠に「支線（自動）の作成を途中で中止しました。…（「作り直す」で最初から作れます）」（このとき autoDoneNote の一文は出さない）。道から遠い場所の札「つなげず（中止）」（LINK_WHY.stop）。
+         * 長い計算（拾い残し探し）の途中は breathe で 50ms ごとに一息入れ、経過時間・中止ボタンを動かす。
        * **作り直し（v0.10.1）**：今ある支線（自動）は消してから作る（重ねて作らない）。目安ラインは支線（自動）を基線にしないため、重ねて作ると古い支線（自動）と新しい支線（自動）が並ぶ二重の路網になる（ユーザー指摘）。
          * 支線（自動）があるときボタン名は「🌿 作り直す」。確認「今ある支線（自動）N 本を消して、今の目安ラインから作り直します」（「元に戻す」で取り消せる）。支線（自動）から分かれた手動の支線は残し、起点の置き直しを促す。
          * 目安ラインを引き直したあと、前のラインから作った支線（自動）が残っていれば、結果欄に「『作り直す』で入れ替わります」と案内する（路線ごとに作った目安ラインの印 gid を持つ）。
@@ -450,8 +464,8 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
        * 狭い画面：#view3d に container-type: inline-size。幅 720px 以下（@container）で .v3d-wide（「の強調」「画像を」）を隠し、隙間とボタンの余白を詰める。1280px・1470px で鳥瞰・走行視点とも1段目が折り返さないことを確かめた。
      * 凡例（#v3dLegend。**切土のり面・盛土のり面と ⓘ だけ**。路線の種類・縦断勾配・SB・排水施設は右の「表示・凡例」と重複するので載せない。Ver.1.32・ユーザー依頼）は、Ver.1.34 から左下（北の方位記号の上）に箱なしの白い縁取りの文字（--halo）で2行。ⓘ は切土の行に付け、のり面の想定（すり付く所まで）と、地形の格子（V3D.step）とのり面（横断 20cm 刻み）の細かさの違いで境に小さなすき間・段差が見え得ることを説明する（Ver.1.34・ユーザー質問への回答）。
      * 左下に北の方位記号（縮尺は出さない）、右下に 2D と同じ出典。Esc（点の配置待ち → 走行視点 → 3D の順に取り消す）・DEM の読み直し・削除で閉じる。エリアの描画モードに入ると閉じる（エリアは 2D で描く。setMode）。点の配置モードに入ると走行視点を終える（setMode → exitDrive）。
-   * **範囲**（app の view3dRange）：対象エリアの外枠＋VIEW3D_MARGIN（100m）。対象エリアがなければ DEM全域（DEM_WIDE_MAX_HA＝60ha まで。超えればお知らせ）。DEM の内側に収める。
-   * **地形**：Worker の mesh が、頂点 VIEW3D_MAX_VERTS（100万）以下になる間隔（解析格子の整数倍）で高さを返す（AD〔1m の対象エリア解析〕に収まれば AD、そうでなければ AN。NEEDS_FOCUS に mesh を入れる）。データのない頂点を含む三角形は作らない。外周に土色の側面（skirt）。高さの強調は group.scale.y（注視点とカメラも縦に伸ばす）。
+   * **範囲**（app の view3dRange）：対象エリアの外枠＋VIEW3D_MARGIN（100m）。対象エリアがなければ DEM全域（DEM_WIDE_MAX_HA＝160ha まで。超えればお知らせ）。DEM の内側に収める。
+   * **地形**：Worker の mesh が、頂点 VIEW3D_MAX_VERTS（150万。Ver.1.42 で 100万から。対象エリア 約100ha〔＋周辺100m で 144ha〕まで 1m、それより広いと 2m。実測：1,320ha の DEM の 100ha・160ha の対象エリアで開くまで約4秒）以下になる間隔（解析格子の整数倍）で高さを返す（AD〔1m の対象エリア解析〕に収まれば AD、そうでなければ AN。NEEDS_FOCUS に mesh を入れる）。データのない頂点を含む三角形は作らない。外周に土色の側面（skirt）。高さの強調は group.scale.y（注視点とカメラも縦に伸ばす）。
    * **模様**：2D の地面の層（app の GROUND_LAYERS。背景地図・陰影・傾斜・沢筋・等高線・既設路網〔推定〕・既設路網・エリア・道から遠い場所・目安ライン）を、MapView の変換を借りた仮の view で1枚の canvas（長辺 4096px か GPU の上限）に描いて貼る（app の drapeImage）。
      * 線の太さ・記号は「3D で全体を見渡したときの地形の大きさ」＝3D 画面の長辺×DRAPE_FIT（0.7。500〜1600px）を CSS の大きさとして描く（Ver.1.31。1600px 固定だと見渡したときに線が縮んで薄れた・ユーザー指摘）。仮の view の drape＝true で等高線を太く濃く（drawContours）、tileK＝dpr/2 で背景地図のタイルを細かい段階に（viewer の TileLayer）。2D の見た目は変えない。
      * 「表示・凡例」の操作と背景地図のタイルの到着（TileLayer の onLoad）で refresh3D。地理院タイルは CORS を許可しているので img.crossOrigin='anonymous'（canvas を汚さず画像の保存ができる）。
@@ -469,7 +483,7 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
    * **点の配置（Ver.1.32・ユーザー依頼）**：2D と同じく 3D の地形をクリックして起点・経由点・終点を置く。
      * 地形の位置（view3d の pick）：カーソルの光線を地形の範囲の箱で切り、水平に格子の半分ずつ進めて、地形（削った後の頂点の高さ heightAt。高さの強調を戻して比べる）より下に入った所を二分法で詰める。返す mpp（画面 1px に当たる長さ）は 距離×2tan(FOV/2)/画面の高さ ÷ max(0.4, 光線の下向きの成分)（斜めに見下ろすと奥行き方向に長くなるため）。
      * マウス（host に capture で付ける）：押してから離すまで CLICK_PX（5px）以内＝クリック（左＝onClick、右＝onContext）、超えればドラッグ（OrbitControls の回転・移動）。ピンの上で左を押したときだけ controls.enabled＝false にしてピンを動かす（onDrag。カーソルとピンの先端のずれを保つ）。ボタンを押さずに動かすと、描くたびに1回 onHover（カーソルの形・吹き出し .v3d-tag・吸い付く位置の輪）。
-     * ピン（setPins）：app の markerList と同じ点・色・文字の丸に下向きの先（pinTexture。先端が点の位置、sizeAttenuation false、奥行きで判定）。同じ印（route.id:kind:idx）のピンは使い回す。高さは削った後の地形と路面高（起点・終点が路線の端にあれば profile.road）の高い方。手前の山に隠れたピンは当たり判定から外す（pinAt がカーソルの pick の距離と比べる）。
+     * ピン（setPins）：**選んでいる路線の点だけ**（app の markers3D＝markerList の small でないもの。選んでいないときはピンなし。Ver.1.42・ユーザー依頼：路線が数百本あると全路線の起点・終点の丸で地形が見えなかった。ほかの路線は帯のクリック〔routeAt〕で選ぶ）。markerList と同じ点・色・文字の丸（白い縁・半径 11px の1種類）に下向きの先（pinTexture。先端が点の位置、sizeAttenuation false、奥行きで判定）。同じ印（route.id:kind:idx）のピンは使い回す。高さは削った後の地形と路面高（起点・終点が路線の端にあれば profile.road）の高い方。手前の山に隠れたピンは当たり判定から外す（pinAt がカーソルの pick の距離と比べる）。
      * app 側は 2D と共通の処理：mapClick（クリック）・dragPoint（ドラッグ。吸い付いた位置と吹き出しを返す）・removePoint（右クリック）・findSnap／routeAt（幅は mpp で渡す。2D は 1/view.scale）。3D の入口は click3D・context3D・drag3D・hover3D（ステータス欄の座標・標高も出す）。
    * **走行視点（Ver.1.33・段階③・ユーザー依頼）**：選択中の路線を、運転席の高さから進む向きを見て起点→終点へ走る。
      * 入口：「🚙 走行視点」（#v3dDrive。走れる路線＝app の driveRoute〔選択中・表示中・探索済み〕がなければ押せない。走行中は「↩ 鳥瞰に戻る」。syncDriveBtn を sync3D から呼び、変わった時だけ書き換える）。startDrive が点の配置待ちを取り消し、縦断プロファイル {x, y, z＝road, d＝dist} を view3d の setDrive に渡す。
@@ -545,15 +559,21 @@ DEMから各セルの標高・傾斜・集水地形を解析し、A*探索また
   * 道とエリア：`netLines`（既設路網〔読込〕の線）・`allRoadLines`（既設路網＋探索済みの全路線と踊り場）・`baseRoads`（目安ラインの基線）・`guidePieces`（支線（自動）にする目安ラインの区切り）・`areaMsg`／`areasPayload`／`targetsMsg`（Worker に渡すエリアの形）
   * 道から遠い場所：`GAP`（理由）・`LINK_WHY`（つなげずの内訳）・`gapLabel`（札の文字）・`guideSpacing`（目安ラインの間隔）・`renderGapLegend`（凡例の N m）・`coverNote`（ⓘ の説明）・`autoDoneNote`（支線（自動）の作成後の一文）
   * 出力：`exportRoutes`・`fileTag`（ファイル名の路線の部分）・`routeProps`・`buildExport`・`syncExportFmt`（小窓の欄の切り替え）、横断・土量は `ewRoutes`（数える順の路線）・`calcEarthwork`（Worker の earthwork へ全路線を数える順で渡す。opts.C・sections）・`ewNet`／`ewJudge`（差引と判定）・`balText`（釣り合わせ参考の文）・`exportEarthwork`（CSV）・`compaction`／`setCompaction`（土量の変化率 C）・`csvCell`・`signed`（符号つきの数。丸めて 0 なら符号なし）。横断図・土量の画面は状態 `XSV`・`openXs`／`loadXs`・`xsRowsOf`（測点の並びと累加土量。画面と印刷で共通）・`buildXsRows`（表）・`balHtml`（釣り合わせ参考の文。画面と印刷で共通）・`renderXs`／`renderXsAll`／`renderXsView`／`renderXsLong`／`renderXsDetail`／`renderXsGrid`／`renderXsTab`・`selectXs`・`xsNearest`・`setXsAdding`・`addXsStation`／`removeXsStation`・`bindXs`、位置図は `planBox`・`planBase`・`planOpts`・`planLegend`・`renderXsMap`、印刷は `PAGE`／`CELL`／`PX_MM`・`printPrepare`・`xsPagesOf`・`printPlan`・`printHtml`・`PRINT_CSS`・`openPrint`・`doPrint`。上部バーのロゴは `fitBrand`
-  * 表示：`FONT`（CSS の --font。canvas の文字と印刷の文書に使う）・`radioValue`（ラジオボタンの組の選ばれている値）・`infoDot`（補足説明の「ⓘ」）・`clamp`・`roundRect`（角丸。古いブラウザでは四角）・`layerPanelW`（右のパネルが地図にかぶる幅）・`drawTag`（地図の吹き出し）・`escapeHtml`（HTML と KML・GPX の XML の両方に使う）・`timeStamp`（ファイル名の日時）
+  * 表示：`FONT`（CSS の --font。canvas の文字と印刷の文書に使う）・`radioValue`（ラジオボタンの組の選ばれている値）・`infoDot`（補足説明の「ⓘ」）・`clamp`・`roundRect`（角丸。古いブラウザでは四角）・`layerPanelW`（右のパネルが地図にかぶる幅）・`drawTag`（地図の吹き出し）・`escapeHtml`（HTML と KML・GPX の XML の両方に使う）・`timeStamp`（ファイル名の日時）・`oid`（データの物の番号。描いた時と変わったかの印。地図の terrainKey と 3D の sig3D で共用）
+  * 地図の層：`TERRAIN_LAYERS`（地形の層。viewer が使い回す）・`terrainKey`（その見え方の印）・`GROUND_LAYERS`（3D に貼る地面の層。TERRAIN_LAYERS＋既設路網・エリア・道から遠い場所・目安ライン）
+  * 時間のかかる処理：`runBusy(text, fn, onStop)`（処理中の札。fn(progress) の progress(文, 割合, 2行目)。onStop で「中止」ボタン）。支線（自動）は `autoSeconds`（作る前の時間の目安）・`fmtDuration`／`fmtElapsed`（時間の表記）・`roadBoxes`／`uncoveredRuns`（拾い残し探し）
   * 状態 S のフィールドはすべて S の初期化の所にコメント付きで並べる（後から足すときも同じ）。
-* **view3d.js**：`supported`（WebGL2 の有無）・`SLOPE_TINT`（のり面の色。のり面の形は engine の `XS`・`xsSide` を使う）・`create(host, {onNorth, onClick, onContext, onDrag, onHover})` が返す `setTerrain`・`setTexture`・`setRoads`・`setPins`・`setExaggeration`・`resetView`・`setDrive`・`setDrivePos`・`snapshot`・`dispose`・`maxTexture`（中の `pick`・`pinAt`・`bilerp`〔groundAt／heightAt〕、走行視点の `pathAt`・`heading`・`drivePose`・`placeDrive`・`flyTo`・`setFog`・`azimuth`、路線の `carve`・`slopeGeometry`〔{slope, rim} を返す〕・`roadMask`〔ほかの路線の帯の上か〕、面の形を組み立てる `geometry(attrs, idx, normals)`〔地形・側面・帯・のり面と縁・光彩・横断溝で共用。Ver.1.40〕。走行視点の距離の点は engine の `bracket`）。app の 3D 側は `view3dRange`・`drapeImage`・`roads3D`・`pins3D`／`pinKey`／`pinOf`・`click3D`／`context3D`／`drag3D`／`hover3D`・`renderLegend3D`／`legendText3D`・`open3D`／`close3D`・`sig3D`／`sync3D`／`queue3D`／`apply3D`・`refresh3D`・`save3D`・`profileIndex`（縦断プロファイルの距離→点。engine の nearestIndex）・`demStem`（保存ファイル名の頭。プロジェクト保存と共用）・`GRADE_COLORS`（縦断勾配の色。2D と 3D の線で共用）。2D と 3D で共通の点の操作は `mapClick`・`dragPoint`・`removePoint`・`markerAt`／`findSnap`／`routeAt`（mpp＝画面 1px の長さ。2D の hitTest も markerAt）、種類の表示は `kindShown`／`shown`／`setKindShown`／`showKind`。走行視点は `driveRoute`・`startDrive`／`exitDrive`・`setDrivePos`・`togglePlay`／`driveTick`・`renderDrive`（2段目・3段目の表示と「ⓘ 操作」の説明も）／`syncDriveBtn`／`renderPlay`、3D の状態 `V3D`（info＝範囲の説明・step＝地形の間隔も）、3D の切り替えボタンの組（高さの強調・速さ）は `pressSeg`。
+* **view3d.js**：`supported`（WebGL2 の有無）・`SLOPE_TINT`（のり面の色。のり面の形は engine の `XS`・`xsSide` を使う）・`create(host, {onNorth, onClick, onContext, onDrag, onHover})` が返す `setTerrain`・`setTexture`・`setRoads`・`setPins`・`setExaggeration`・`resetView`・`setDrive`・`setDrivePos`・`snapshot`・`dispose`・`maxTexture`（中の `pick`・`pinAt`・`bilerp`〔groundAt／heightAt〕、走行視点の `pathAt`・`heading`・`drivePose`・`placeDrive`・`flyTo`・`setFog`・`azimuth`、路線の `carve`・`slopeGeometry`〔{slope, rim} を返す〕・`roadMask`〔ほかの路線の帯の上か〕、面の形を組み立てる `geometry(attrs, idx, normals)`〔地形・側面・帯・のり面と縁・光彩・横断溝で共用。Ver.1.40〕。走行視点の距離の点は engine の `bracket`）。app の 3D 側は `view3dRange`・`drapeImage`・`roads3D`・`markers3D`（3D のピンにする点＝選んでいる路線の点）・`pins3D`／`pinKey`／`pinOf`・`click3D`／`context3D`／`drag3D`／`hover3D`・`renderLegend3D`／`legendText3D`・`open3D`／`close3D`・`sig3D`／`sync3D`／`queue3D`／`apply3D`・`refresh3D`・`save3D`・`profileIndex`（縦断プロファイルの距離→点。engine の nearestIndex）・`demStem`（保存ファイル名の頭。プロジェクト保存と共用）・`GRADE_COLORS`（縦断勾配の色。2D と 3D の線で共用）。2D と 3D で共通の点の操作は `mapClick`・`dragPoint`・`removePoint`・`markerAt`／`findSnap`／`routeAt`（mpp＝画面 1px の長さ。2D の hitTest も markerAt）、種類の表示は `kindShown`／`shown`／`setKindShown`／`showKind`。走行視点は `driveRoute`・`startDrive`／`exitDrive`・`setDrivePos`・`togglePlay`／`driveTick`・`renderDrive`（2段目・3段目の表示と「ⓘ 操作」の説明も）／`syncDriveBtn`／`renderPlay`、3D の状態 `V3D`（info＝範囲の説明・step＝地形の間隔も）、3D の切り替えボタンの組（高さの強調・速さ）は `pressSeg`。
 * **xsview.js**（XSView。横断・土量の画面と印刷の SVG）：`sectionFrame`（横断図の範囲と縮尺。o.k で縮尺固定・maxW／maxH を超えれば削る）・`section`（横断図。縦横同じ縮尺・左が図の左・compact で一覧の小さな図・area: false で面積の文字なし）・`longChart`（縦断図と土積曲線。{svg, x0, x1, length} を返す）・`plan`（位置図。{svg, tf} を返す）・`planPin`（位置図の上の選んだ測点の印）・`COL`（色。切土・盛土は 3D の SLOPE_TINT にそろえる。位置図の地・沢筋・ほかの路線・既設路網 net〔地図の既設路網の線も使う〕・方位の北 north も）。目盛りの間隔は engine の `niceStep`。clipPath の id は `uid` で1つの文書の中で重ならない。SVG の文字の色は style で付ける（CSS の .xs-svg text が fill 属性より強いため）。
-* **profile.js**（ProfileChart）：`setData`・`setHover`（onHover）・`setCursor`（走行視点の現在位置）・`onPick`（グラフのクリック・ドラッグの点の番号。設定されている間だけ）・`_indexAt`（マウスの位置の点の番号。engine の `nearestIndex`）。目盛りの間隔は engine の `niceStep`、路面高の補間は `profileAt`。
+* **profile.js**（ProfileChart）：`setData`・`setHover`（onHover）・`setCursor`（走行視点の現在位置）・`onPick`（グラフのクリック・ドラッグの点の番号。設定されている間だけ）・`_indexAt`（マウスの位置の点の番号。engine の `nearestIndex`）。目盛りの間隔は engine の `niceStep`、路面高の補間は `profileAt`。標高の数字は、グラフの下端から LABEL_GAP（7px）以内の線には書かない（すぐ下の「地盤傾斜」の文字と重なるため。線は引く。Ver.1.42・Windows で見つかった重なり）。
+* **viewer.js**（MapView・TileLayer）：MapView の `cacheLayers`／`cacheKey`（先頭の層を使い回す。3-1 の「地形の層の使い回し」）・`_drawCached`・`_moved`（ドラッグ・ホイールで地図を動かした）。TileLayer の `version`（届いたタイルの数。terrainKey に入る）。
 * **engine.js**：横断・土量は `XS`（のり勾配・刻み・測点の間隔・カーブの基準・釣り合わせの範囲 BAL_MAX／BAL_ITER・横断図の地盤の刻み GR_STEP）・`xsSide`（片側ののり面。3D・想定切土高・横断で共用）・`crossSection`（横断の切盛の面積と重心）・`profileAt`／`frameAt`（距離の点と直交の向き）・`bracket`（距離の列の二分探索 {lo, hi, t}）・`nearestIndex`（最寄りの番号）・`niceStep`（グラフの目盛りの間隔 1・2・5×10^k。縦断面図と横断図の画面で共用）・`cutHeights`（想定切土高）・`curvesOf`（推定カーブ）・`earthwork`（測点・重なり・平均断面法）・`planLines`（位置図の等高線と沢筋）・`STREAM_FORD`（洗い越しを置く・位置図に描く沢筋の強さ 0.45）。ほかに `isoSegments`（等高線の線分。地図の contours と isoPolylines〔位置図〕で共用）・`targetWindow`（対象エリアの窓と内外。guideLines と coverage で共用）・`headings`／`turnAt`（路線の向きと曲がりの角。evaluate と drainPlan で共用）・`slopeDist`（斜面に沿った距離。org で境の高さを写す）・`snapToGrade`（ラインを等勾配へ寄せる）・`windowZ`（窓の地盤高）・`steepLength`（物差し①）・`runMax`（最大・最小フィルタ）・`densifyPts`・`distanceTransform`・`boxBlur`・`forCellsNearSeg`・`buildWindow`。`Heap`〜`flowAccumulation` の公開は Node での検証用。
 * **文字の書体（Ver.1.39・ユーザー依頼「Windows で細く薄く見える」）**：CSS の :root の `--font`＝"BIZ UDPGothic", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", sans-serif（Windows 10 以降の太めでくっきりした BIZ UDPゴシック → ない Windows → Mac・iPhone・iPad → 古い Windows）。値はここ1か所だけに書き、canvas の文字（app・profile・view3d の `FONT`＝getComputedStyle で --font を読む）と印刷の文書（PRINT_CSS）もそれを使う。CSS の font 指定は var(--font) か継承（system-ui を個別に書かない）。BIZ UDPゴシックが入っている Mac（この開発用 PC も）でも BIZ UDPゴシックになる。
   * **行の高さは body で 1.5 に固定**（印刷の文書も）：line-height: normal は書体で違い、BIZ UDPゴシックは 1.0 倍（ヒラギノ・メイリオは 1.5 倍）で行が詰まるため。画面はヒラギノの 1.5 倍で作ってきたので、どの書体でも同じ詰まり方になる。
   * 書体を変えるときの点検：画面の各所（起動直後・使い方・DEM 読込後・路線の作成後・3D・走行視点・横断図・土量・データ出力・印刷）で、新旧の書体の文字の行数・切れ（overflow hidden で scrollWidth＞clientWidth）・横スクロールを機械的に比べる（Ver.1.39 は切れ・横スクロール 0。行が増えた「範囲」のかっこ書き・点の座標を直した）。数字の幅が広い書体では、横断図ののり勾配の文字を図の枠の内側に収める（xsview の SLOPE_LW）。
+* **数字の入力欄の幅（Ver.1.42・ユーザー報告「Windows で C の 0.90 の最後の 0 が切れる」）**：CSS の input[type=number] で、幅＝桁数（--d。初期 5）×1ch＋38px（余白・枠・Windows の上下の矢印）、tabular-nums。欄ごとに幅を書かない（桁の多い欄だけ --d を変える。横断図の距離 .xs-add は 7）。
+  * Windows で切れやすい所の点検（Ver.1.42）：1470×920・1280×800 で、数字の欄（矢印 20px を見込む）・プルダウン（選んだ項目の文字＋矢印 22px）・切れる設定の要素（scrollWidth＞clientWidth）・横スクロールを機械的に測る。文字を 5% 広げた条件（letter-spacing 0.05em）でも測る。残るのは、上部バーの座標系の欄（狭い画面で意図どおり縮む。setCrs が title に全文）と、幅広の条件での横断図の中の目盛りの文字だけ。
+  * 「① 探索」の点の座標は 1m 単位（0.1m は title。Ver.1.42。幅広の数字で欄からはみ出していた）。探索条件のプルダウンの右の余白は 4px。
 * **画面の文言の方針（Ver.1.24・ユーザー依頼）**：常に見える説明は1〜2行の要点だけにし、詳しい説明・理由・数値の根拠は「ⓘ」（マウスを重ねると出る説明。app の infoDot、HTML では `<span class="info-dot inl" title="…">ⓘ</span>`）へ逃がす。「ⓘ」（.info-dot）は、マウスを重ねるとすぐ黒地の吹き出し（.tip。app の bindInfoTips が title を data-tip へ移して出す。標準の title は約1秒遅れるため・Ver.1.29）で説明を出す。小窓の中では小窓の中に置く。ただし、操作の迷いを防ぐ案内（点の置き方・「作り直す」の警告等）、注意事項（免責表記・縦断勾配の色が「通行不可」でないこと・データを外部に送らないこと）は画面に残す。ⓘ にした箇所は アプリ変更メモ.md の Ver.1.24 に一覧。
 * **点検の記録（Ver.1.20〜Ver.1.24）**：使われていない関数・定数・CSS クラス・HTML の id を機械的に洗い出し（0件になるまで）、重複した処理を上の共通部品にまとめた。詳細は アプリ変更メモ.md の Ver.1.20〜Ver.1.24。
 

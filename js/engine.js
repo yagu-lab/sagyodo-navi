@@ -2314,7 +2314,8 @@
    *  通っている目安ラインが主に沢接近の区間 ／ link：目安ラインは通っている（支線（自動）を
    *  つなげなかった）／ noguide：目安ラインがない
    * link には内訳 why（Ver.1.21）：通っている「支線（自動）にできなかった区切り」（opts.fails）の理由のうち最も長いもの。
-   *  detour＝道は見つかったが遠回り・ラインに沿わない、reach＝勾配などの条件の中で道が見つからない、cross＝交差する形しかない
+   *  detour＝道は見つかったが遠回り・ラインに沿わない、reach＝勾配などの条件の中で道が見つからない、cross＝交差する形しかない、
+   *  stop＝「中止」で作成を打ち切り、まだ試していない（Ver.1.42）
    * @param opts {targets, lines:[[[x,y],...]] 道, guides:[[[x,y],...]] 目安ライン, nearGuides 沢接近の区間,
    *   fails:[{pts, why}] できなかった区切り, spacing, params}
    * @returns {far 道から遠い場所の割合, thr, regions:[{x,y,ha,reason,why}], mask:{w,h,res,ox,oy,code:Uint8Array}}
@@ -2343,7 +2344,7 @@
     mark(opts.nearGuides, 2);
     mark(opts.guides, 1);
     // 支線（自動）にできなかった目安ラインの区切りと、その理由（つなげずの内訳。app が「自動で作成」のときに記録）
-    const WHY = ['detour', 'reach', 'cross'], failAt = new Uint8Array(N);
+    const WHY = ['detour', 'reach', 'cross', 'stop'], failAt = new Uint8Array(N);   // stop：「中止」でまだ試していない（Ver.1.42）
     for (const f of opts.fails || []) {
       const v = WHY.indexOf(f.why) + 1, line = f.pts;
       if (v) for (let i = 0; i + 1 < line.length; i++) forCellsNearSeg(W, line[i], line[i + 1], Math.max(1.5, res), (q) => { failAt[q] = v; });
@@ -2363,7 +2364,7 @@
       const id = regions.length, cells = [];
       let sp = 0; stack[sp++] = q0; lab[q0] = id;
       let nS = 0, nV = 0, nG = 0, nN = 0;
-      const nW = [0, 0, 0, 0];
+      const nW = new Array(WHY.length + 1).fill(0);
       while (sp) {
         const q = stack[--sp], c = q % w, r = (q / w) | 0;
         cells.push(q);
