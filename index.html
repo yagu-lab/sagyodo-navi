@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>作業道NAVI</title>
-  <meta name="description" content="DEM（数値標高モデル）から森林作業道作設指針に沿った線形案を図上で検討するブラウザアプリ。地形データ・設計内容は外部に送信しません。利用状況の把握のため、開いた日時・機種の種類などを記録します。">
+  <meta name="description" content="DEM（数値標高モデル）から森林作業道作設指針に沿った線形案を図上で検討するブラウザアプリ。地形データ・設計内容は外部に送信しません。">
   <meta name="theme-color" content="#1d4635">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
@@ -34,7 +34,7 @@
           <span class="brand-sub">DEM線形検討支援ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.43</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.44</span>
       </div>
     </div>
     <div class="top-actions">
@@ -467,7 +467,7 @@
                 <li>範囲が小さいほど速く快適です。広い範囲の支線（自動）は十数分〜数十分かかることがあり、途中で中止できます<span class="info-dot inl" title="時間はパソコンの性能と地形で変わり、入り組んだ地形では2倍ほどかかることがあります。作り始める前に「目安：約 N 分」を表示します。中止しても、それまでに作った支線（自動）は残ります。">ⓘ</span>。メモリ8GB以上のパソコンを推奨します。</li>
               </ul>
             </div>
-            <p class="small muted">地形データ・設計内容は、このパソコンの外に送信しません（利用状況だけを記録します）。</p>
+            <p class="small muted">地形データ・設計内容は、このパソコンの外に送信しません。</p>
           </div>
         </div>
         <div id="dropHint" class="drop-hint" hidden>ここにファイルをドロップ</div>
@@ -724,7 +724,7 @@
       <ul>
         <li>地形データ（DEM）・既設路網・エリア・路線などの設計内容は、すべてこのパソコンのブラウザ内で処理し、<b>外部に送信しません</b>。プロジェクトファイルも、このパソコンに保存します。</li>
         <li>背景地図を表示するときだけ、国土地理院から地図の画像を受け取ります。</li>
-        <li>アプリの改善のため、<b>利用状況</b>（開いた日時・機種の種類〔Windows・Mac など〕・ホーム画面のアプリから開いたか・インターネット接続の有無・どのページのリンクから来たか・端末ごとのランダムな番号）を記録します。地形データ・路線・ファイル名・座標・名前などは記録しません。インターネットにつながっていないときは、次につながったときにまとめて送ります。</li>
+        <li>アプリの改善のため、開かれた回数や機種の種類などを匿名で集計しています（お名前や地形データなどは含みません）。</li>
       </ul>
       <h3>サンプルデータについて</h3>
       <p class="help-lead">「サンプルで試す」の地形は、兵庫県の 50cmメッシュ DEM の一部（600m × 450m。ジグザグに登る線形を試しやすい一様な山腹）を切り出し、Float32 形式に変換して使っています。</p>
