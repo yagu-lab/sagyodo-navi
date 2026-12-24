@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>作業道NAVI</title>
-  <meta name="description" content="DEM（数値標高モデル）から森林作業道作設指針に沿った線形案を図上で検討するブラウザアプリ。データは外部に送信されません。">
+  <meta name="description" content="DEM（数値標高モデル）から森林作業道作設指針に沿った線形案を図上で検討するブラウザアプリ。地形データ・設計内容は外部に送信しません。利用状況の把握のため、開いた日時・機種の種類などを記録します。">
   <meta name="theme-color" content="#1d4635">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
@@ -34,7 +34,7 @@
           <span class="brand-sub">DEM線形検討支援ツール</span>
         </div>
         <span class="brand-by">by YAGU-LAB</span>
-        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.42</span>
+        <span class="brand-ver" id="brandVer" title="アプリのバージョン（変更内容は アプリ変更メモ.md）">Ver.1.43</span>
       </div>
     </div>
     <div class="top-actions">
@@ -467,7 +467,7 @@
                 <li>範囲が小さいほど速く快適です。広い範囲の支線（自動）は十数分〜数十分かかることがあり、途中で中止できます<span class="info-dot inl" title="時間はパソコンの性能と地形で変わり、入り組んだ地形では2倍ほどかかることがあります。作り始める前に「目安：約 N 分」を表示します。中止しても、それまでに作った支線（自動）は残ります。">ⓘ</span>。メモリ8GB以上のパソコンを推奨します。</li>
               </ul>
             </div>
-            <p class="small muted">データはこのパソコンのブラウザ内だけで処理され、外部に送信されません。</p>
+            <p class="small muted">地形データ・設計内容は、このパソコンの外に送信しません（利用状況だけを記録します）。</p>
           </div>
         </div>
         <div id="dropHint" class="drop-hint" hidden>ここにファイルをドロップ</div>
@@ -720,6 +720,12 @@
           <div id="helpSize" class="dem-size help-size"></div></li>
         <li><b>作業の保存と続き</b>：画面右上の「<b>保存</b>」（Ctrl+S / ⌘S）で、作業中のデータ一式（座標系・対象エリア・回避エリア・既設路網・幹線・支線・支線（自動）・目安ライン・探索条件・横断図の画面で手で足した測点）をプロジェクトファイル（.json）に保存します。「<b>開く</b>」でそのファイルを選ぶと続きから編集できます（地図にドラッグしても開けます）。DEM は容量が大きいためファイルに含まれません。開くときに同じDEMを選ぶよう案内が出ます（サンプルは自動で読み込みます）。保存していない変更があると「保存」に黄色の印が付きます。「<b>新規</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
       </ul>
+      <h3>データの扱い</h3>
+      <ul>
+        <li>地形データ（DEM）・既設路網・エリア・路線などの設計内容は、すべてこのパソコンのブラウザ内で処理し、<b>外部に送信しません</b>。プロジェクトファイルも、このパソコンに保存します。</li>
+        <li>背景地図を表示するときだけ、国土地理院から地図の画像を受け取ります。</li>
+        <li>アプリの改善のため、<b>利用状況</b>（開いた日時・機種の種類〔Windows・Mac など〕・ホーム画面のアプリから開いたか・インターネット接続の有無・どのページのリンクから来たか・端末ごとのランダムな番号）を記録します。地形データ・路線・ファイル名・座標・名前などは記録しません。インターネットにつながっていないときは、次につながったときにまとめて送ります。</li>
+      </ul>
       <h3>サンプルデータについて</h3>
       <p class="help-lead">「サンプルで試す」の地形は、兵庫県の 50cmメッシュ DEM の一部（600m × 450m。ジグザグに登る線形を試しやすい一様な山腹）を切り出し、Float32 形式に変換して使っています。</p>
       <p class="help-credit">このサンプルは、以下の著作物を改変して利用しています。<br>兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）</p>
@@ -736,5 +742,91 @@
   <script src="js/profile.js"></script>
   <script src="js/xsview.js"></script>
   <script src="js/app.js"></script>
+<!-- 作業道NAVI 利用状況の計測コード（pwa-stats-viewer.html で生成）。地形データ・路線などの中身は送らない -->
+<script>
+(function () {
+  var ENDPOINT = 'https://script.google.com/macros/s/AKfycbzqXWKTLpw8Z_wja7wb3AKht_0cXflfiiAkl6vEisPAlopfE5w3OgP4n7zoGP6bu8mHjQ/exec';
+  var TOKEN = '4h125s6u6d1c5m4d4v1m';
+  var APP = 'sagyodo-navi';
+  // 同じ yagu-lab.github.io で公開しているほかのアプリの記録と混ざらないよう、保存名を分ける
+  var KQ = 'sagyodo-navi.stats.queue', KD = 'sagyodo-navi.stats.id', KOFF = 'sagyodo-navi.stats.off';
+  // 開発中の動作確認（自分のパソコンの中で開いたとき）は記録しない
+  if (!/^https?:$/.test(location.protocol) || /^(localhost|127\.|\[::1\])/.test(location.hostname)) return;
+  var ls;
+  try { ls = window.localStorage; ls.setItem('sagyodo-navi.stats.test', '1'); ls.removeItem('sagyodo-navi.stats.test'); } catch (e) { return; }
+
+  function load() { try { var q = JSON.parse(ls.getItem(KQ) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } }
+  function save(q) { try { ls.setItem(KQ, JSON.stringify(q.slice(-300))); } catch (e) {} }
+  function rid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+  }
+  function osName() {
+    var ua = navigator.userAgent || '';
+    if (navigator.webdriver || /bot|crawl|spider|headless|lighthouse|preview/i.test(ua)) return 'bot';
+    if (/iPhone|iPod/.test(ua)) return 'iPhone';
+    if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
+    if (/Android/.test(ua)) return 'Android';
+    if (/Windows/.test(ua)) return 'Windows';
+    if (/Macintosh/.test(ua)) return 'Mac';
+    if (/CrOS/.test(ua)) return 'ChromeOS';
+    if (/Linux|X11/.test(ua)) return 'Linux';
+    return 'other';
+  }
+
+  // 端末ごとの番号札（このブラウザの中にだけ保存。名前などは入らない）
+  var did = ls.getItem(KD);
+  if (!did) { did = rid(); ls.setItem(KD, did); }
+  var os = osName();
+  var home = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  var ref = '', inner = false;
+  try {
+    if (document.referrer) {
+      var u = new URL(document.referrer);
+      ref = u.origin + u.pathname;
+      var base = location.pathname.replace(/[^\/]*$/, '');
+      inner = u.origin === location.origin && u.pathname.indexOf(base) === 0;
+    }
+  } catch (e) {}
+
+  // 再読み込み（アプリの「新規」ボタンも）は、起動の回数に数えない
+  try { if (performance.getEntriesByType('navigation')[0].type === 'reload') inner = true; } catch (e) {}
+
+  function add(kind) {
+    var q = load();
+    q.push({ e: rid(), t: Date.now(), a: APP, v: kind, d: did, o: os, s: home ? 1 : 0, n: navigator.onLine ? 1 : 0, i: inner ? 1 : 0,
+      r: ref, p: location.origin + location.pathname, u: os === 'other' ? (navigator.userAgent || '').slice(0, 300) : '' });
+    save(q);
+  }
+
+  // ?stats=me で、この端末を数えないようにする（?stats=on で元に戻す）
+  var cmd = '';
+  try { cmd = new URLSearchParams(location.search).get('stats') || ''; } catch (e) {}
+  if (cmd === 'me') { ls.setItem(KOFF, '1'); add('me'); setTimeout(function () { alert('この端末は、利用状況に数えないようにしました。'); }, 300); }
+  else if (cmd === 'on') { ls.removeItem(KOFF); add('notme'); setTimeout(function () { alert('この端末を、また利用状況に数えるようにしました。'); }, 300); }
+  else if (!ls.getItem(KOFF)) add('open');
+
+  // ためておいた記録を送る（電波がないときは、次に開いたときに送る）
+  var busy = false;
+  function flush() {
+    if (busy || navigator.onLine === false) return;
+    var batch = load().slice(0, 50);
+    if (!batch.length) return;
+    busy = true;
+    fetch(ENDPOINT, { method: 'POST', mode: 'no-cors', keepalive: true, headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ k: TOKEN, ev: batch }) })
+      .then(function () {
+        var sent = {};
+        batch.forEach(function (x) { sent[x.e] = 1; });
+        save(load().filter(function (x) { return !sent[x.e]; }));
+        busy = false;
+        if (load().length) flush();
+      })
+      .catch(function () { busy = false; });
+  }
+  flush();
+  window.addEventListener('online', flush);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') flush(); });
+})();
+</script>
 </body>
 </html>
