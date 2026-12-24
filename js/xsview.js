@@ -11,7 +11,7 @@ const XSView = (() => {
     ground: '#6b5a45', plan: '#1f2a24', grid: '#e9eeeb', axis: '#8a948f', text: '#3b4741',
     bal: '#1f7a8c',      // 釣り合わせの参考（路面を下げた高さ）
     clip: '#c2255c',     // ほかの道に当たる所
-    sel: '#f08c00',      // 選んでいる測点
+    sel: '#f08c00', pick: '#1d4635',   // 選んでいる測点（橙）、位置図でクリックすると選ばれる測点（深緑）
     road: '#2e7d4f',     // 縦断図の路面
     mass: '#8a5420',     // 土積曲線
     map: '#fbfcfa', off: '#e3e6e3', stream: '#5b9bd5', other: '#98a09b',   // 位置図：DEM の中・外の地、沢筋、ほかの路線
@@ -170,13 +170,13 @@ const XSView = (() => {
         out.push(txt(tx, ty, `1:${n1(side.m)}`, { anchor: sg > 0 ? 'end' : 'start', cls: 'xs-lb xs-halo' }));
         if (!side.reach) out.push(txt(X(sg * (hw + side.e)), Y(planZ(s, hw, sg * (hw + side.e))) + (side.kind === 'cut' ? -6 : 16), '地盤に届かない', { anchor: 'middle', cls: 'xs-lb', fill: COL.clip }));
       }
-      // 面積（重心の位置に。のり勾配・もう一方の面積の文字に重なるときは上下にずらす。印刷は図の下に数値を書くので描かない）
-      for (const [a, c, label] of [[s.cut, s.cutC, '切土'], [s.fill, s.fillC, '盛土']]) {
+      // 面積（重心の位置に。のり勾配・もう一方の面積の文字に重なるときは、路面の線から離れる側〔切土は上・盛土は下〕を先に、上下へずらす。印刷は図の下に数値を書くので描かない）
+      for (const [a, c, label, up] of [[s.cut, s.cutC, '切土', -1], [s.fill, s.fillC, '盛土', 1]]) {
         if (a < 0.01 || o.area === false) continue;
         const g = groundZ(s, W, step, c), z = planZ(s, hw, c), text = `${label} ${n2(a)} m²`, x = X(c), y0 = Y(((z == null ? g : z) + g) / 2) + 4;
-        const hwT = (26 + (text.length - 2) * 7.2) / 2, at = (y) => [x - hwT, y - 12, x + hwT, y + 3];
+        const hwT = (26 + (text.length - 2) * 7.8) / 2, at = (y) => [x - hwT, y - 12, x + hwT, y + 3];
         const free = (b) => b[1] >= oy && b[3] <= h - 2 && !boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
-        const y = [0, -16, 16, -30, 30].map((d) => y0 + d).find((v) => free(at(v))) ?? y0;
+        const y = [0, 16, -16, 30, -30].map((d) => y0 + d * up).find((v) => free(at(v))) ?? y0;
         boxes.push(at(y));
         out.push(txt(x, y, text, { anchor: 'middle', cls: 'xs-area' }));
       }
@@ -238,9 +238,10 @@ const XSView = (() => {
       out.push(`<polygon points="${area}" fill="rgba(226,168,92,.35)" clip-path="url(#${id}u)"/><polygon points="${area}" fill="rgba(116,169,207,.35)" clip-path="url(#${id}d)"/>`);
     }
     out.push(line(pad.l, z0, w - pad.r, z0, `stroke="${COL.axis}" stroke-width="1"`));
-    out.push(txt(pad.l + 6, YC(c1) + 12, '↑ 残土側', { cls: 'xs-ax xs-halo' }), txt(pad.l + 6, YC(c0) - 4, '↓ 不足側', { cls: 'xs-ax xs-halo' }));
     if (bal) out.push(`<polyline points="${poly(st.map((s, j) => [X(s.d), YC(bal[j])]))}" fill="none" stroke="${COL.bal}" stroke-width="1.5" stroke-dasharray="5 3"/>`);
     out.push(`<polyline points="${poly(cp)}" fill="none" stroke="${COL.mass}" stroke-width="2"/>`);
+    // 0 の線の上下どちらが残土・不足か：線で消されないよう、線の後に白い縁取りで描き、0 の線と「累加土量」の文字を避ける
+    out.push(txt(pad.l + 44, Math.min(YC(c1) + 12, z0 - 5), '↑ 残土側', { cls: 'xs-ax xs-halo' }), txt(pad.l + 44, Math.max(YC(c0) - 4, z0 + 14), '↓ 不足側', { cls: 'xs-ax xs-halo' }));
     // 距離の目盛り
     const ds = niceStep(Lm, Math.max(2, Math.round((w - pad.l - pad.r) / 110)));
     for (let d = 0; d <= Lm + 1e-6; d += ds) out.push(line(X(d), bot[1], X(d), bot[1] + 4, `stroke="${COL.axis}"`), txt(X(d), bot[1] + 16, `${Math.round(d)}`, { anchor: 'middle', cls: 'xs-ax' }));
@@ -259,7 +260,7 @@ const XSView = (() => {
    *            base: engine の planLines の結果（null 可）, nets: 既設路網の折れ線, others: ほかの路線の折れ線, route: { lines: 線と踊り場, color },
    *            st: 測点 [{ x, y, tx, ty: 進む向き, name, no: No. の番号（ほかは null）, end: 終点か }], pitch: No. の間隔 m,
    *            compact: 画面の図（文字・記号を控えめに）, view: 画面で動かした表示 { cx, cy, k }（null＝box の全体。Ver.1.45）,
-   *            keep: 文字を置かない枠 [[x0, y0, x1, y1]]（画面の見出し・ボタンの所） }
+   *            keep: 文字を置かない枠 [[x0, y0, x1, y1]]（画面のボタンの所） }
    * → { svg, tf: 世界座標 → 図の変換 { k, ox, oy, cx, cy } }
    */
   function plan(o) {
@@ -327,14 +328,24 @@ const XSView = (() => {
     const m = compact ? 8 : 14, k = Math.min((w - 2 * m) / Math.max(1, box.x1 - box.x0), (h - 2 * m) / Math.max(1, box.y1 - box.y0));
     return { k, ox: w / 2, oy: h / 2, cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2 };
   }
-  /** 位置図の上に重ねる、選んでいる測点の印（tf＝plan の変換。q＝{ x, y, name }） */
-  function planPin(w, h, tf, q) {
-    const x = tf.ox + (q.x - tf.cx) * tf.k, y = tf.oy - (q.y - tf.cy) * tf.k, tw = q.name.length * 7 + 12;
-    const lx = Math.max(2, Math.min(w - tw - 2, x - tw / 2)), ly = y - 30 < 2 ? y + 12 : y - 30;
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="xs-svg">` +
-      `<circle cx="${px(x)}" cy="${px(y)}" r="9" fill="${COL.sel}" fill-opacity=".25"/><circle cx="${px(x)}" cy="${px(y)}" r="4.5" fill="${COL.sel}" stroke="#fff" stroke-width="1.6"/>` +
-      `<rect x="${px(lx)}" y="${px(ly)}" width="${tw}" height="18" rx="4" fill="${COL.sel}"/>${txt(lx + tw / 2, ly + 13, q.name, { anchor: 'middle', cls: 'xs-pin' })}</svg>`;
+  /**
+   * 位置図の上に重ねる測点の印（tf＝plan の変換。sel・hover＝{ x, y, name } か null）。
+   * sel＝選んでいる測点（橙の丸と札）、hover＝マウスの所でクリックすると選ばれる測点（濃い緑の輪と札。sel の札と重なれば、その上か下へずらす）
+   */
+  function planPins(w, h, tf, sel, hover) {
+    const at = (q) => {
+      const x = tf.ox + (q.x - tf.cx) * tf.k, y = tf.oy - (q.y - tf.cy) * tf.k, tw = q.name.length * 7 + 12;
+      return { x, y, tw, lx: Math.max(2, Math.min(w - tw - 2, x - tw / 2)), ly: y - 30 < 2 ? y + 12 : y - 30, name: q.name };
+    };
+    const tag = (p, color) => `<rect x="${px(p.lx)}" y="${px(p.ly)}" width="${p.tw}" height="18" rx="4" fill="${color}"/>${txt(p.lx + p.tw / 2, p.ly + 13, p.name, { anchor: 'middle', cls: 'xs-pin' })}`;
+    const s = sel && at(sel), q = hover && at(hover), out = [];
+    if (s) out.push(`<circle cx="${px(s.x)}" cy="${px(s.y)}" r="9" fill="${COL.sel}" fill-opacity=".25"/><circle cx="${px(s.x)}" cy="${px(s.y)}" r="4.5" fill="${COL.sel}" stroke="#fff" stroke-width="1.6"/>`, tag(s, COL.sel));
+    if (q) {
+      if (s && Math.abs(q.ly - s.ly) < 20 && q.lx < s.lx + s.tw + 2 && s.lx < q.lx + q.tw + 2) q.ly = s.ly - 20 < 2 ? s.ly + 20 : s.ly - 20;
+      out.push(`<circle cx="${px(q.x)}" cy="${px(q.y)}" r="8" fill="none" stroke="#fff" stroke-width="5"/><circle cx="${px(q.x)}" cy="${px(q.y)}" r="8" fill="none" stroke="${COL.pick}" stroke-width="2.4"/>`, tag(q, COL.pick));
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="xs-svg">${out.join('')}</svg>`;
   }
 
-  return { section, sectionFrame, longChart, plan, planFit, planPin, COL };
+  return { section, sectionFrame, longChart, plan, planFit, planPins, COL };
 })();

@@ -1779,16 +1779,18 @@
   }
 
   /**
-   * 目安ライン枠の「基線」の行（Ver.1.45）。G＝目安ライン（null＝引く前）。引いた後は、対象エリアの斜面長を測り始めた道を種類ごとに数える。
+   * 目安ライン枠の「基線」の行（Ver.1.45、Ver.1.46 で言葉を平易に）。G＝目安ライン（null＝引く前）。引いた後は、ラインの間隔を測るのに使った道を
+   * 種類ごとに数える（引いた道より少ないときだけ、使わなかった本数を ⓘ に添える。基線の道が変わった後は、引いた時の本数と比べられないので添えない）。
    * 「基線」の文字（.base-hl）にマウスを重ねている間は、地図でその道を強調する（bindUi）。探索していない幹線・支線があれば警告する
    */
   function baseText(G) {
     const refs = G && G.base ? G.base : baseRefs(), n = { main: 0, branch: 0, net: 0 };
     for (const b of refs) n[b.k]++;
     const parts = [['幹線', n.main], ['支線', n.branch], ['既設路網', n.net]].filter(([, c]) => c).map(([k, c]) => `${k} ${fmt(c)} 本`);
-    const head = G ? '基線' : '基線にする道';
-    let h = `<span class="base-hl">${head}</span>：${parts.length ? parts.join('・') : 'なし'}` + (G && G.base ? '<span class="muted">（対象エリアに関係する道）</span>' : '') +
-      infoDot(`「${head}」の文字にマウスを重ねると、地図でその道を強調します。支線（自動）は基線にしません。` + (G ? '対象エリアから離れた道は関係しないので数えません。' : '引いた後は、対象エリアに関係する道だけを数えます。'));
+    const head = G ? '基線' : '基線にする道', unused = G && G.base && G.roadsSig === roadsSig() ? baseRefs().length - refs.length : 0;
+    let h = `<span class="base-hl">${head}</span>：${parts.length ? parts.join('・') : 'なし'}` +
+      infoDot(`基線＝目安ラインの間隔を測る、もとになる道です。\n「${head}」の文字にマウスを重ねると、地図でその道を強調します。\n支線（自動）は基線にしません。` +
+        (unused > 0 ? `\n位置の関係で使わなかった道が ${fmt(unused)} 本あります（漏れではありません）。` : ''));
     const un = unsearchedRoutes().length;
     if (un) h += `<br><span class="warn-text">⚠ 探索していない（できなかった）幹線・支線 ${fmt(un)} 本は、基線になっていません</span>`;
     return h;
@@ -2675,8 +2677,8 @@
     const r = hit && routeAt(hit.x, hit.y, hit.mpp);
     return r && r.id !== S.sel ? { cursor: 'pointer', tag: `クリックで選択：${r.name}` } : null;
   }
-  /** 3D の切り替えボタンの組（高さの強調・走行の速さ）で、今の値のボタンを押した状態にする */
-  const pressSeg = (id, k) => $(id).querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.k === k)));
+  /** 切り替えボタンの組（CSS の .seg-btns。3D の高さの強調・走行の速さ、横断図・土量の位置図／測点の表）で、今の値のボタンを押した状態にする */
+  const pressSeg = (id, k) => $(id).querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === String(k))));
   async function open3D() {
     if (!S.meta || S.busy || V3D.ctl) return;
     const r = view3dRange();
@@ -3018,7 +3020,7 @@
   /* ------------------------------------------------------------------ *
    * 横断図・土量の画面（Ver.1.37。横断・土量の段階②）
    *  画面下のドックの「横断図・土量 ↗」から開く大きな小窓。上：路線・土量・釣り合わせの参考・C、中：縦断図と土積曲線（クリックで測点を選ぶ・足す）、
-   *  下：選んだ測点の横断図と測点の表／断面一覧（見えている所だけ描く）。描画は xsview.js（SVG）。
+   *  下：選んだ測点（詳細。左＝測点を選ぶ枠〔位置図／測点の表〕、右＝大きな横断図）／断面一覧（全幅。見えている所だけ描く）。描画は xsview.js（SVG）。
    *  路線を開くたびに、その路線だけ詳しく（横断図の地盤の形・釣り合わせの参考つき）計算し、全路線の合計は形を付けずに計算する
    * ------------------------------------------------------------------ */
   const XSV = {
@@ -3027,7 +3029,8 @@
     tot: new Map(),     // 路線 id → { cut, fill }（全路線の合計）
     rows: [],           // 表の行 [{ s: 測点, spur: 踊り場の番号（0＝本線）, j: 本線の測点の番号, at: 縦断図の距離, cum, bal: 累加土量（ふだん・釣り合わせ） }]
     sel: 0,             // 選んでいる行
-    tab: 'detail',      // 'detail'（選んだ測点）| 'grid'（断面一覧）| 'table'（測点の表。Ver.1.45）
+    tab: 'detail',      // 'detail'（選んだ測点）| 'grid'（断面一覧）
+    nav: 'map',         // 詳細の左の枠：'map'（位置図）| 'table'（測点の表）
     adding: false,      // 「＋ 測点を追加」中（縦断図のクリックで測点を足す）
     chart: null,        // 縦断図の距離⇔横位置 { x0, x1, length }
     memo: new Map(),    // 断面一覧の図（行の番号 → SVG）
@@ -3041,6 +3044,7 @@
     mapSeq: 0,          // 細かい等高線の問い合わせの番号（古い答えを捨てる）
     mapTimer: 0,        // 動かし終わってから細かい等高線を求めるまでの待ち
     mapRaf: 0,          // 動かしている間の描き直し（1コマに1回）
+    mapMouse: null,     // 位置図の上のマウスの位置 { clientX, clientY }（枠の外・ドラッグ中は null）
     print: null,        // 印刷の準備 { routes, data: printPrepare の結果 }
   };
   const XS_CARD = { w: 232, h: 176, gap: 10 };   // 断面一覧の札の大きさ px（w は最小の幅。.xs-card の高さと同じ）
@@ -3061,7 +3065,7 @@
     XSV.rid = (sel && sel.result ? sel : list[0]).id;
     XSV.det.clear(); XSV.tot.clear(); XSV.memo.clear();
     for (const [id, v] of XSV.plan) { const r = routeById(id); if (!r || r.result !== v.res) XSV.plan.delete(id); }   // 消した・形が変わった路線の位置図は捨てる
-    XSV.tab = 'detail'; XSV.rows = []; XSV.sel = 0; XSV.mapView = XSV.mapZoom = null;
+    XSV.tab = 'detail'; XSV.nav = 'map'; XSV.rows = []; XSV.sel = 0; XSV.mapView = XSV.mapZoom = XSV.mapMouse = null;
     setXsAdding(false);
     $('xsRoute').innerHTML = list.map((r) => `<option value="${r.id}">${escapeHtml(r.name)}（${fmt(r.result.stats.length)} m）</option>`).join('');
     $('xsRoute').value = XSV.rid;
@@ -3070,6 +3074,7 @@
     $('xsLongSvg').innerHTML = $('xsSec').innerHTML = $('xsTbody').innerHTML = $('xsSecHead').innerHTML = $('xsSecInfo').innerHTML = $('xsStats').innerHTML = $('xsBal').innerHTML = '';
     renderXsTab();
     $('dlgXs').showModal();
+    $('dlgXs').focus();   // 開いた直後から ← → で測点を送れるように（そのままだと、先頭の路線のプルダウンにフォーカスが入る）
     if (!XSV.ro) { let q = 0; XSV.ro = new ResizeObserver(() => { if (!q) q = requestAnimationFrame(() => { q = 0; renderXsView(); }); }); }
     for (const id of ['xsLong', 'xsSec', 'xsGrid', 'xsMap']) XSV.ro.observe($(id));   // 縦断図・横断図・断面一覧の枠の大きさが変わったら描き直す（1コマに1回。閉じると外す）
     await loadXs();
@@ -3124,9 +3129,9 @@
     XSV.sel = i >= 0 ? i : Math.min(XSV.sel, rows.length - 1);
     $('xsTbody').innerHTML = rows.map((x, i) => {
       const s = x.s, del = s.tags.includes('任意') ? `<button class="xs-x" data-del="${s.d}" title="手で足した測点を削除します">✕</button>` : '';
-      return `<tr data-i="${i}" class="${x.spur ? 'spur' : ''}${s.skip ? ' skip' : ''}"><td>${escapeHtml(s.name)}</td><td>${escapeHtml(x.spur ? '踊り場' : tagText(s))}</td>` +
+      return `<tr data-i="${i}" class="${x.spur ? 'spur' : ''}${s.skip ? ' skip' : ''}"><td>${x.spur ? `└ +${fmt(s.d, 1)}` : escapeHtml(s.name)}</td><td>${escapeHtml(x.spur ? `SB${x.spur} 踊り場` : tagText(s))}</td>` +
         `<td>${x.spur ? '' : fmt(s.d, 1)}</td><td>${s.skip ? '' : signed(s.center, 2)}</td><td>${s.skip ? '' : fmt(s.cut, 2)}</td><td>${s.skip ? '' : fmt(s.fill, 2)}</td>` +
-        `<td><span class="xs-type ${typeCls(s.type)}">${s.type}</span></td><td>${signed(x.cum)}</td><td>${del}</td></tr>`;
+        `<td><span class="xs-type ${typeCls(s.type)}">${s.skip ? '重複' : s.type}</span></td><td>${signed(x.cum)}</td><td>${del}</td></tr>`;
     }).join('');
     $('xsCount').textContent = `（${rows.length}）`;
   }
@@ -3167,7 +3172,7 @@
   function renderXsView() {
     if (!$('dlgXs').open || !xsDet()) return;
     renderXsLong();
-    if (XSV.tab === 'detail') renderXsDetail(); else if (XSV.tab === 'grid') renderXsGrid(); else markXsRow();
+    if (XSV.tab === 'detail') renderXsDetail(); else renderXsGrid();
   }
   function renderXsLong() {
     const r = routeById(XSV.rid), { e } = xsDet(), box = $('xsLong');
@@ -3191,24 +3196,23 @@
       if (!q || !q.kind) return 'なし';
       return `${q.kind === 'cut' ? '切土' : '盛土'} 幅 ${fmt(q.e, 2)} m・高さ ${fmt(q.h, 2)} m（1:${fmt(q.m, 1)}）` + (q.clip ? '・ほかの道まで' : !q.reach ? `・${E.XS.REACH} m 以内で地盤に届かない（構造物を検討）` : '');
     };
-    const kv = s.skip ? [['追加距離', x.spur ? `踊り場 +${fmt(s.d, 1)} m` : `${fmt(s.d, 2)} m`], ['累加土量', `${signed(x.cum)} m³（地山）`], ['', '分岐点・折り返し・既設路網と重なるため、この横断は数えません']] : [
-      ['追加距離', x.spur ? `踊り場 +${fmt(s.d, 1)} m` : `${fmt(s.d, 2)} m`], ['中心の切盛高', `${signed(s.center, 2)} m（${s.center >= 0 ? '切土' : '盛土'}）`],
-      ['地盤高', `${fmt(s.ground, 2)} m`], ['計画路面高', `${fmt(s.road, 2)} m`],
-      ['切土断面積', `${fmt(s.cut, 2)} m²`], ['盛土断面積', `${fmt(s.fill, 2)} m²`],
-      ['区間の土量', s.vCut || s.vFill ? `切土 ${fmt(s.vCut, 1)}・盛土 ${fmt(s.vFill, 1)} m³（前の測点から${s.corr ? '・急な曲線で修正' : ''}）` : '—'], ['累加土量', `${signed(x.cum)} m³（地山）`],
-      ['左ののり面', side(s.L)], ['右ののり面', side(s.R)],
-    ];
-    $('xsSecInfo').innerHTML = kv.map(([k, v]) => (k ? `<dt${/のり面$/.test(k) ? ' class="xs-sl"' : ''}>${k}</dt><dd>${v}</dd>` : `<dd class="xs-wide">${v}</dd>`)).join('');
+    const at = ['追加距離', x.spur ? `踊り場 +${fmt(s.d, 1)} m` : `${fmt(s.d, 2)} m`], cum = ['累加土量', `${signed(x.cum)} m³（地山）`];
+    const pair = ([k, v, rest]) => `<dt>${k}</dt><dd${rest ? ' class="xs-rest"' : ''}>${v}</dd>`;   // rest：行の残りの幅を使う
+    $('xsSecInfo').innerHTML = s.skip ? pair(at) + pair([...cum, true]) + '<div class="xs-sides">分岐点・折り返し・既設路網と重なるため、この横断は数えません</div>' : [
+      at, ['地盤高', `${fmt(s.ground, 2)} m`], ['計画路面高', `${fmt(s.road, 2)} m`],
+      ['中心の切盛高', `${signed(s.center, 2)} m（${s.center >= 0 ? '切土' : '盛土'}）`], ['切土断面積', `${fmt(s.cut, 2)} m²`], ['盛土断面積', `${fmt(s.fill, 2)} m²`],
+      cum, ['区間の土量', s.vCut || s.vFill ? `切土 ${fmt(s.vCut, 1)}・盛土 ${fmt(s.vFill, 1)} m³（前の測点から${s.corr ? '・急な曲線で修正' : ''}）` : '—', true],
+    ].map(pair).join('') + `<div class="xs-sides"><div>${pair(['左ののり面', side(s.L)])}</div><div>${pair(['右ののり面', side(s.R)])}</div></div>`;
     box.innerHTML = XSView.section(s, Object.assign({ w: box.clientWidth, h: box.clientHeight }, o));   // 下の欄を入れてから、残りの大きさで描く
-    followXsMap();
-    renderXsMap();
+    if (XSV.nav === 'map') { followXsMap(); renderXsMap(); } else markXsRow();
   }
-  /** 測点の表（3つ目のタブ）：選んでいる行に印を付けて見える所へ */
+  /** 測点の表：選んでいる行に印を付け、表の中だけをスクロールして見える所へ（上に貼り付く見出しの下に隠れないように） */
   function markXsRow() {
-    const tb = $('xsTbody');
-    tb.querySelectorAll('tr.sel').forEach((tr) => tr.classList.remove('sel'));
-    const tr = tb.querySelector(`tr[data-i="${XSV.sel}"]`);
-    if (tr) { tr.classList.add('sel'); tr.scrollIntoView({ block: 'nearest' }); }
+    const box = $('xsTable'), tr = $('xsTbody').rows[XSV.sel], head = box.querySelector('thead').offsetHeight;
+    $('xsTbody').querySelectorAll('tr.sel').forEach((q) => q.classList.remove('sel'));
+    if (!tr) return;
+    tr.classList.add('sel');
+    box.scrollTop = clamp(box.scrollTop, tr.offsetTop + tr.offsetHeight - box.clientHeight, tr.offsetTop - head);
   }
   /** 断面一覧の列の数と札の幅（幅いっぱいに並べる） */
   const xsCols = () => { const W = $('xsGrid').clientWidth, { w, gap } = XS_CARD, cols = Math.max(1, Math.floor((W + gap) / (w + gap))); return { cols, w: Math.floor((W + gap) / cols) - gap }; };
@@ -3232,7 +3236,7 @@
     }
     inner.innerHTML = html;
   }
-  /* 位置図（「選んだ測点」の右上と、印刷の1ページ目）。等高線・沢筋は Worker の planLines で路線ごとに1回求める */
+  /* 位置図（「選んだ測点」の左の枠と、印刷の1ページ目）。等高線・沢筋は Worker の planLines で路線ごとに1回求める */
   const PLAN_CELLS = 500;       // 位置図の等高線を取り直す格子の数（長辺）
   const PLAN_ASPECT = [1.2, 3]; // 位置図の縦横比（横÷縦）の範囲。等高線はこの範囲のどの図でも足りるよう広めに求める
   /** 位置図に描く範囲：路線の外枠＋まわり（長辺の 15%・最低 25m） */
@@ -3277,31 +3281,50 @@
     return it.join(' ');
   }
   /*
-   * 画面の位置図（Ver.1.45：右の列いっぱい・マウスで動かせる）。ホイール＝カーソルの所を中心に拡大・縮小、ドラッグ＝移動、
-   * 動かさずに離す＝最寄りの測点を選ぶ。「⤢ 全体」で路線の全体に戻る。選んだ測点が枠の外に出たら、そこへ寄せる。
+   * 画面の位置図（Ver.1.45 でマウスで動かせるように）。ホイール＝カーソルの所を中心に拡大・縮小、ドラッグ＝移動。
+   * 路線から XS_MAP.near 以内では指差しカーソルになり、選ばれる測点に輪と名前の札が出て、動かさずに離すとその測点を選ぶ（Ver.1.46。離れた所では選ばない）。
+   * 「⤢ 全体」で路線の全体に戻る。選んだ測点が枠の外に出たら、そこへ寄せる。
    * 拡大・移動のあと XS_MAP.settle 待って、見えている範囲の2倍の等高線を細かく求め直す（XSV.mapZoom）。印刷の位置図は常に全体
    */
-  const XS_MAP = { click: 4, kMax: 6, settle: 300, pad: 28 };   // クリックとみなす動き px・最大の拡大（1m＝6px）・待ち ms・測点を追う枠の余白 px
-  const XS_MAP_NOTE = '北が上です。茶色の線＝等高線（太線は5本ごと）、青＝沢筋、灰色の線＝ほかの路線、茶色の破線＝既設路網、灰色の地＝DEM の範囲外。\n' +
-    'ホイールで拡大・縮小、ドラッグで移動、クリックでいちばん近い測点を選びます。拡大すると、少し待って等高線を細かく描き直します。「⤢ 全体」で路線の全体に戻ります。';
-  const xsMapKeep = (w) => [[0, 0, 200, 26], [w - 118, 0, w - 40, 32]];   // 文字を置かない所：左上の見出し・右上の「⤢ 全体」
+  const XS_MAP = { click: 4, near: 12, kMax: 6, settle: 300, pad: 28 };   // クリックとみなす動き px・測点を選べる路線からの近さ px・最大の拡大（1m＝6px）・待ち ms・測点を追う枠の余白 px
   const xsMapView = (tf, w, h) => ({ x0: tf.cx - w / 2 / tf.k, x1: tf.cx + w / 2 / tf.k, y0: tf.cy - h / 2 / tf.k, y1: tf.cy + h / 2 / tf.k });   // 見えている範囲 m
   const boxIn = (a, b) => a.x0 >= b.x0 && a.x1 <= b.x1 && a.y0 >= b.y0 && a.y1 <= b.y1;
-  /** 画面の位置図（路線・大きさ・表示・等高線が変わったときだけ描き直し、選んでいる測点の印は毎回） */
+  /** 画面の位置図（路線・大きさ・表示・等高線が変わったときだけ描き直し、測点の印は毎回） */
   function renderXsMap() {
     const r = routeById(XSV.rid), box = $('xsMap'), w = box.clientWidth, h = box.clientHeight, pl = XSV.plan.get(r.id), v = XSV.mapView, z = XSV.mapZoom;
     if (!w || !h) return;
     const zoomed = v && z && z.rid === r.id && z.res === r.result && boxIn(xsMapView(v, w, h), z.box) ? z.base : null;
     const base = zoomed || (pl && pl.res === r.result ? pl.base : null), key = `${r.id}:${w}x${h}:${oid(base)}:${v ? `${v.cx},${v.cy},${v.k}` : 'fit'}`;
     if (XSV.mapKey !== key) {
-      const out = XSView.plan(Object.assign(planOpts(r, xsDet().e, base, w, h, true), { view: v, keep: xsMapKeep(w) }));
+      // keep：文字を置かない所（右上の「⤢ 全体」）
+      const out = XSView.plan(Object.assign(planOpts(r, xsDet().e, base, w, h, true), { view: v, keep: [[w - 118, 0, w - 40, 32]] }));
       $('xsMapSvg').innerHTML = out.svg;
-      $('xsMapH').innerHTML = (base ? `位置図 <small>等高線 ${base.interval} m</small>` : '位置図') + infoDot(XS_MAP_NOTE);
+      $('xsMapInt').textContent = base ? `等高線 ${base.interval} m` : '';
       XSV.mapTf = out.tf; XSV.mapKey = key;
     }
-    const x = XSV.rows[XSV.sel];
-    $('xsMapPin').innerHTML = x ? XSView.planPin(w, h, XSV.mapTf, { x: x.s.x, y: x.s.y, name: x.s.name }) : '';
+    renderXsPins();
     $('xsMapFit').disabled = !v;
+  }
+  /** 位置図の測点の印：選んでいる測点（橙の丸と札）と、マウスの所で選ばれる測点（輪と札。カーソルも指差しに） */
+  function renderXsPins() {
+    const map = $('xsMap'), hit = XSV.mapMouse ? xsMapHit(XSV.mapMouse) : -1;
+    const at = (i) => { const x = XSV.rows[i]; return x ? { x: x.s.x, y: x.s.y, name: x.s.name } : null; };
+    map.classList.toggle('pick', hit >= 0);
+    $('xsMapPin').innerHTML = XSView.planPins(map.clientWidth, map.clientHeight, XSV.mapTf, at(XSV.sel), hit === XSV.sel ? null : at(hit));
+  }
+  /** 位置図の上のマウスの所：枠の左上からの px（mx, my）と、平面直角座標（x, y） */
+  function xsMapAt(ev) {
+    const map = $('xsMap'), b = map.getBoundingClientRect(), tf = XSV.mapTf, mx = ev.clientX - b.left - map.clientLeft, my = ev.clientY - b.top - map.clientTop;
+    return { mx, my, x: tf.cx + (mx - tf.ox) / tf.k, y: tf.cy - (my - tf.oy) / tf.k };
+  }
+  /** マウスの所で選ばれる測点の行：路線から XS_MAP.near 以内なら、いちばん近い路線の点の最寄りの測点。離れていれば -1 */
+  function xsMapHit(ev) {
+    const r = routeById(XSV.rid);
+    if (!XSV.mapTf || !r || !r.result) return -1;
+    const { x, y } = xsMapAt(ev), p = r.result.profile;
+    let best = -1, bd = (XS_MAP.near / XSV.mapTf.k) ** 2;
+    for (let i = 0; i < p.dist.length; i++) { const d = (p.x[i] - x) ** 2 + (p.y[i] - y) ** 2; if (d <= bd) { bd = d; best = i; } }
+    return best < 0 ? -1 : xsNearest(p.dist[best]);
   }
   /** 位置図の表示を変える（v＝{ cx, cy, k }、null＝全体）。描き直しは1コマに1回 */
   function setXsMapView(v) {
@@ -3336,34 +3359,25 @@
       renderXsMap();
     } catch (e) { /* 今の等高線のまま */ }
   }
-  /** 位置図の上の点 → 最寄りの測点を選ぶ（いちばん近い路線の点の距離から） */
-  function pickXsMap(ev) {
-    const tf = XSV.mapTf, r = routeById(XSV.rid), map = $('xsMap');
-    if (!tf || !r || !r.result) return;
-    const b = map.getBoundingClientRect(), x = tf.cx + (ev.clientX - b.left - map.clientLeft - tf.ox) / tf.k, y = tf.cy - (ev.clientY - b.top - map.clientTop - tf.oy) / tf.k, p = r.result.profile;
-    let best = 0, bd = Infinity;
-    for (let i = 0; i < p.dist.length; i++) { const d = (p.x[i] - x) ** 2 + (p.y[i] - y) ** 2; if (d < bd) { bd = d; best = i; } }
-    selectXs(xsNearest(p.dist[best]));
-  }
+  /** 全体の切り替え（XSV.tab：選んだ測点／断面一覧）と、詳細の左の枠（XSV.nav：位置図／測点の表）を画面に反映する */
   function renderXsTab() {
     document.querySelectorAll('#dlgXs .xs-tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.xtab === XSV.tab)));
     $('xsDetail').hidden = XSV.tab !== 'detail';
     $('xsGrid').hidden = XSV.tab !== 'grid';
-    $('xsTable').hidden = XSV.tab !== 'table';
+    pressSeg('xsNav', XSV.nav);
+    $('xsMap').hidden = $('xsMapH').hidden = XSV.nav !== 'map';
+    $('xsTable').hidden = $('xsTableH').hidden = XSV.nav !== 'table';
   }
-  function selectXs(i, tab) {
+  /** 測点（行 i）を選ぶ。tab・nav を渡すと、画面も切り替える */
+  function selectXs(i, tab = XSV.tab, nav = XSV.nav) {
     if (!XSV.rows.length) return;
-    XSV.sel = clamp(i, 0, XSV.rows.length - 1);
-    if (tab) { XSV.tab = tab; renderXsTab(); }
-    renderXsLong();
-    if (XSV.tab === 'detail') renderXsDetail();
-    else if (XSV.tab === 'table') markXsRow();
-    else {
-      // 選んだ札が見えるようにスクロールして描き直す
+    Object.assign(XSV, { sel: clamp(i, 0, XSV.rows.length - 1), tab, nav });
+    renderXsTab();
+    if (tab === 'grid') {   // 選んだ札が見えるようにスクロールする
       const box = $('xsGrid'), top = Math.floor(XSV.sel / xsCols().cols) * (XS_CARD.h + XS_CARD.gap);
       if (top < box.scrollTop || top + XS_CARD.h > box.scrollTop + box.clientHeight) box.scrollTop = top - XS_CARD.gap;
-      renderXsGrid();
     }
+    renderXsView();
   }
   function setXsAdding(on) {
     XSV.adding = on;
@@ -3404,7 +3418,7 @@
     dlg.addEventListener('close', () => { setXsAdding(false); $('xsTip').hidden = $('xsCursor').hidden = true; if (XSV.ro) XSV.ro.disconnect(); });
     // Esc：測点を足すモードの間は、モードだけやめる（小窓は閉じない）
     dlg.addEventListener('cancel', (e) => { if (XSV.adding) { e.preventDefault(); setXsAdding(false); } });
-    $('xsRoute').onchange = () => { XSV.rid = +$('xsRoute').value; XSV.sel = 0; XSV.mapView = XSV.mapZoom = null; $('xsGrid').scrollTop = $('xsTable').scrollTop = 0; loadXs(); };
+    $('xsRoute').onchange = () => { XSV.rid = +$('xsRoute').value; XSV.sel = 0; XSV.mapView = XSV.mapZoom = null; $('xsGrid').scrollTop = 0; dlg.focus(); loadXs(); };   // フォーカスを外す：続けて ← → を押したとき、路線ではなく測点が動くように
     $('xsC').onchange = () => { const x = XSV.rows[XSV.sel]; setCompaction($('xsC').value); loadXs(x && !x.spur ? x.s.d : null); };
     $('xsCsv').onclick = () => exportEarthwork([routeById(XSV.rid)], 'sel');
     $('xsPrint').onclick = () => openPrint([routeById(XSV.rid)]);
@@ -3413,7 +3427,8 @@
     const addTyped = () => { const v = parseFloat($('xsAddD').value); if (v === v) addXsStation(v); else toast('起点からの距離（m）を入れてください。', true); };
     $('xsAddBtn').onclick = addTyped;
     $('xsAddD').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addTyped(); } };
-    document.querySelectorAll('#dlgXs .xs-tab').forEach((b) => { b.onclick = () => selectXs(XSV.sel, b.dataset.xtab); });
+    dlg.querySelectorAll('.xs-tab').forEach((b) => { b.onclick = () => selectXs(XSV.sel, b.dataset.xtab); });
+    $('xsNav').querySelectorAll('button').forEach((b) => { b.onclick = () => selectXs(XSV.sel, 'detail', b.dataset.k); });
     // 縦断図：マウスの所の距離・高さ・累加土量を出し、クリックで最寄りの測点を選ぶ（測点を足すモードではその地点に足す）
     const long = $('xsLong');
     long.addEventListener('mousemove', (ev) => {
@@ -3437,52 +3452,55 @@
       const del = ev.target.closest('[data-del]');
       if (del) { removeXsStation(+del.dataset.del); return; }
       const tr = ev.target.closest('tr[data-i]');
-      if (tr) selectXs(+tr.dataset.i, 'detail');   // 断面一覧の札と同じく、その測点の横断図へ
+      if (tr) selectXs(+tr.dataset.i);   // 表はそのまま、右の横断図がその測点に変わる
     });
     $('xsSecHead').addEventListener('click', (ev) => { const del = ev.target.closest('[data-del]'); if (del) removeXsStation(+del.dataset.del); });
-    $('xsGrid').addEventListener('click', (ev) => { const c = ev.target.closest('.xs-card'); if (c) selectXs(+c.dataset.i, 'detail'); });
-    // 位置図：ドラッグで移動・ホイールで拡大縮小（動かさずに離したら、最寄りの測点を選ぶ）。「⤢ 全体」で路線の全体に戻る
+    $('xsGrid').addEventListener('click', (ev) => { const c = ev.target.closest('.xs-card'); if (c) selectXs(+c.dataset.i, 'detail', 'map'); });   // 詳細へ：左に位置図、右にその測点の横断図
+    // 位置図：ドラッグで移動・ホイールで拡大縮小（路線の近くで動かさずに離したら、その測点を選ぶ）。「⤢ 全体」で路線の全体に戻る
     const map = $('xsMap');
     let drag = null;
+    const hover = (ev) => { XSV.mapMouse = ev && ev.pointerType !== 'touch' && !ev.target.closest('button') ? { clientX: ev.clientX, clientY: ev.clientY } : null; if (XSV.mapTf) renderXsPins(); };
     map.addEventListener('pointerdown', (ev) => {
-      if (ev.button !== 0 || !XSV.mapTf || ev.target.closest('.info-dot, button')) return;
+      if (ev.button !== 0 || !XSV.mapTf || ev.target.closest('button')) return;
       drag = { x: ev.clientX, y: ev.clientY, tf: XSV.mapTf, moved: false };
       map.setPointerCapture(ev.pointerId);
     });
     map.addEventListener('pointermove', (ev) => {
-      if (!drag) return;
+      if (!drag) { hover(ev); return; }
       const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y, tf = drag.tf;
       if (!drag.moved && Math.hypot(dx, dy) < XS_MAP.click) return;
       drag.moved = true;
+      XSV.mapMouse = null;
       map.classList.add('dragging');
       setXsMapView({ k: tf.k, cx: tf.cx - dx / tf.k, cy: tf.cy + dy / tf.k });
     });
-    const endDrag = (pick) => (ev) => {
+    const endDrag = (up) => (ev) => {
       if (!drag) return;
-      const moved = drag.moved;
+      const hit = up && !drag.moved ? xsMapHit(ev) : -1;
       drag = null;
       map.classList.remove('dragging');
-      if (pick && !moved) pickXsMap(ev);
+      if (hit >= 0) selectXs(hit);
+      hover(up ? ev : null);
     };
     map.addEventListener('pointerup', endDrag(true));
     map.addEventListener('pointercancel', endDrag(false));
+    map.addEventListener('pointerleave', () => { if (!drag) hover(null); });
     map.addEventListener('wheel', (ev) => {
       const tf = XSV.mapTf, r = routeById(XSV.rid);
       if (!tf || !r || !r.result) return;
       ev.preventDefault();
-      const b = map.getBoundingClientRect(), mx = ev.clientX - b.left - map.clientLeft, my = ev.clientY - b.top - map.clientTop;
+      const { mx, my, x, y } = xsMapAt(ev);
       const fit = XSView.planFit(map.clientWidth, map.clientHeight, planBox(r), true), dy = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY;
       const k = clamp(tf.k * Math.exp(-dy * 0.002), fit.k, Math.max(fit.k, XS_MAP.kMax));
       if (k <= fit.k * 1.001) { setXsMapView(null); return; }   // いちばん縮めたら全体の表示に戻す
-      const wx = tf.cx + (mx - tf.ox) / tf.k, wy = tf.cy - (my - tf.oy) / tf.k;   // カーソルの所の地点を動かさない
-      setXsMapView({ k, cx: wx - (mx - tf.ox) / k, cy: wy + (my - tf.oy) / k });
+      setXsMapView({ k, cx: x - (mx - tf.ox) / k, cy: y + (my - tf.oy) / k });   // カーソルの所の地点を動かさない
     }, { passive: false });
     $('xsMapFit').onclick = () => setXsMapView(null);
     let gridRaf = 0;
     $('xsGrid').addEventListener('scroll', () => { cancelAnimationFrame(gridRaf); gridRaf = requestAnimationFrame(renderXsGrid); });
-    // ← → ↑ ↓：前後の測点（文字を入れる欄・プルダウンでは使わない）
-    dlg.addEventListener('keydown', (e) => {
-      if (e.target.matches('input, select, textarea') || !XSV.rows.length) return;
+    // ← → ↑ ↓：前後の測点。押せなくなったボタン・消えたボタンからフォーカスが外れても効くよう document で受ける（文字を入れる欄・プルダウンと、印刷の小窓では使わない）
+    document.addEventListener('keydown', (e) => {
+      if (!dlg.open || $('dlgPrint').open || !XSV.rows.length || e.altKey || e.ctrlKey || e.metaKey || e.target.matches('input, select, textarea')) return;
       const k = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
       if (k) { e.preventDefault(); selectXs(XSV.sel + k); }
     });
