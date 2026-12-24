@@ -5,3 +5,5 @@ reference/住友林業_frd_pamphlet.pdf
 sample/DEM_sample.tif
 # 取説・パンフ用の画面写真（他セッション・ユーザーの作業用。公開しない）
 manual-screenshots-self/
+# 利用状況ビューア・計測コード（解析セッションの作業用。手元だけで保管）
+PWAビューア/
