@@ -1966,9 +1966,9 @@
    *  dir=+1：登る向きだけ（道のりの最も高い所から GUIDE_TOL より下らない）、dir=-1：下る向きだけ、dir=0：向きを問わない
    *  1歩のコスト：最大傾斜方向の成分は斜面長、等高線方向の成分は lam 倍（lam=1 なら地表に沿った距離そのもの）
    *  block[q] のセルには入らない（渓流など）
-   *  org を渡すと、各セルへ「たどってきた種の org の値」を写す（目安ラインの、境の高さ）
+   *  org を渡すと、各セルへ「たどってきた種の org の値」を写す（目安ラインの、境の高さ）。src も同じく写す（目安ラインの、測り始めた道の番号）
    */
-  function slopeDist(W, out, seeds, dir, lam, block, org) {
+  function slopeDist(W, out, seeds, dir, lam, block, org, src) {
     const { w, h, res, z, gx, gy } = W, N = w * h;
     const done = new Uint8Array(N), peak = dir ? new Float32Array(N) : null;
     const heap = new Heap(1 << 16);
@@ -1997,6 +1997,7 @@
         if (nd < out[q2]) {
           out[q2] = nd;
           if (org) org[q2] = org[q];
+          if (src) src[q2] = src[q];
           if (peak) peak[q2] = dir > 0 ? Math.max(peak[q], z2) : Math.min(peak[q], z2);
           heap.push(nd, q2);
         }
@@ -2093,7 +2094,7 @@
    *  「道から遠い場所」の割合（coverage）。前者は Ver.1.19〜1.20 のサンプル 31%・ほかの7地形 19〜52% → Ver.1.21 で 1〜7%。
    * @param opts {spacing, targets:[area], roads:[[[x,y],...]], params}
    * @returns {ok, spacing, lines:[{level, z, pts, length, near 沢接近の区間, pieces 支線（自動）にする区切り}], total, nearTotal,
-   *   areaHa, gridRes, steepLen 上限勾配を超える長さ（物差し）}
+   *   areaHa, gridRes, steepLen 上限勾配を超える長さ（物差し）, used 基線として使った道の番号}
    */
   function guideLines(A, opts) {
     const S = clamp(opts.spacing || 30, 10, 200);
@@ -2104,12 +2105,13 @@
     const { W, inT, nT } = targetWindow(A, targets, P);
     const { w, h, res, z, acc } = W, N = w * h;
     if (!nT) return { ok: false, reason: 'outside' };
-    // 道のセル（路面は平らなので、道の中心線から片側3m を道とみなし、中心線からの距離を初期値にする）
-    const road = new Uint8Array(N), D = new Float32Array(N).fill(Infinity), cut = new Uint8Array(N);
+    // 道のセル（路面は平らなので、道の中心線から片側3m を道とみなし、中心線からの距離を初期値にする）。
+    // rid＝いちばん近い道の番号（opts.roads の順）。斜面長と一緒に写し、対象エリアの斜面長を測り始めた道＝基線として使った道を返す
+    const road = new Uint8Array(N), D = new Float32Array(N).fill(Infinity), cut = new Uint8Array(N), rid = new Int32Array(N).fill(-1);
     const nearD = Math.max(6, 0.3 * S);
-    for (const line of opts.roads) {
+    for (const [k, line] of opts.roads.entries()) {
       for (let i = 0; i + 1 < line.length; i++) {
-        forCellsNearSeg(W, line[i], line[i + 1], Math.max(3, res * 0.75), (q, e) => { road[q] = 1; if (e < D[q]) D[q] = e; });
+        forCellsNearSeg(W, line[i], line[i + 1], Math.max(3, res * 0.75), (q, e) => { road[q] = 1; if (e < D[q]) { D[q] = e; rid[q] = k; } });
         forCellsNearSeg(W, line[i], line[i + 1], nearD, (q) => { cut[q] = 1; });
       }
     }
@@ -2139,8 +2141,15 @@
     const roadCells = seedD.filter((q) => road[q]), seedsU = roadCells.concat(seedU);
     for (const q of seedD) zLow[q] = z[q] - D[q] * sinR[q];
     for (const q of seedsU) zHigh[q] = z[q] + U[q] * sinR[q];
-    slopeDist(W, D, seedD, 1, GUIDE_LAM, stream, zLow);
-    slopeDist(W, U, seedsU, -1, GUIDE_LAM, stream, zHigh);
+    const ridD = rid.slice(), ridU = rid.slice();   // 谷底・尾根（仮の境）は -1 のまま
+    slopeDist(W, D, seedD, 1, GUIDE_LAM, stream, zLow, ridD);
+    slopeDist(W, U, seedsU, -1, GUIDE_LAM, stream, zHigh, ridU);
+    const usedSet = new Set();
+    for (let q = 0; q < N; q++) {
+      if (!inT[q]) continue;
+      if (D[q] < Infinity && ridD[q] >= 0) usedSet.add(ridD[q]);
+      if (U[q] < Infinity && ridU[q] >= 0) usedSet.add(ridU[q]);
+    }
     // 2) 段の番号 V（整数の所が目安ライン）。上下に境がある所は 斜面長の比 V と 高さの比 Vz、片側だけの所はその境から間隔ごと
     const V = new Float32Array(N).fill(NaN), Vz = new Float32Array(N).fill(NaN), half = S / 2, BETA = 0.15;
     for (let q = 0; q < N; q++) {
@@ -2303,6 +2312,7 @@
     return {
       ok: true, spacing: S, lines, total, nearTotal, areaHa: nT * res * res / 10000, gridRes: res,
       steepLen: steepLength(W, lines.map((l) => l.pts), tMax),
+      used: [...usedSet].sort((a, b) => a - b),   // 基線として使った道（opts.roads の番号）：対象エリアのどこかの斜面長を測り始めた道
     };
   }
 

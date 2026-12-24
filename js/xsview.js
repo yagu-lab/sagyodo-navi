@@ -258,13 +258,13 @@ const XSView = (() => {
    * @param o { w, h, box: 描く範囲 {x0, y0, x1, y1}（m。図の縦横比に合わせて広げる）, dem: DEM の範囲（同じ形。外は灰色）,
    *            base: engine の planLines の結果（null 可）, nets: 既設路網の折れ線, others: ほかの路線の折れ線, route: { lines: 線と踊り場, color },
    *            st: 測点 [{ x, y, tx, ty: 進む向き, name, no: No. の番号（ほかは null）, end: 終点か }], pitch: No. の間隔 m,
-   *            compact: 画面の小さな図（文字・記号を控えめに） }
+   *            compact: 画面の図（文字・記号を控えめに）, view: 画面で動かした表示 { cx, cy, k }（null＝box の全体。Ver.1.45）,
+   *            keep: 文字を置かない枠 [[x0, y0, x1, y1]]（画面の見出し・ボタンの所） }
    * → { svg, tf: 世界座標 → 図の変換 { k, ox, oy, cx, cy } }
    */
   function plan(o) {
-    const { w, h, box, base, compact } = o;
-    const m = compact ? 8 : 14, k = Math.min((w - 2 * m) / Math.max(1, box.x1 - box.x0), (h - 2 * m) / Math.max(1, box.y1 - box.y0));
-    const tf = { k, ox: w / 2, oy: h / 2, cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2 };
+    const { w, h, base, compact } = o;
+    const tf = o.view ? { k: o.view.k, ox: w / 2, oy: h / 2, cx: o.view.cx, cy: o.view.cy } : planFit(w, h, o.box, compact), k = tf.k;
     const X = (x) => tf.ox + (x - tf.cx) * k, Y = (y) => tf.oy - (y - tf.cy) * k;
     const path = (lines) => lines.map((pts) => 'M' + pts.map(([x, y]) => `${px(X(x))} ${px(Y(y))}`).join('L')).join('');
     const stroke = (lines, st) => (lines.length ? `<path d="${path(lines)}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${st}/>` : '');
@@ -282,7 +282,7 @@ const XSView = (() => {
     const g = compact ? 12 : 14, R = compact ? 10 : 12, tick = compact ? 7 : 6;
     const tgt = (compact ? 90 : 120) / k, p10 = 10 ** Math.floor(Math.log10(tgt)), sb = [1, 2, 5, 10].map((v) => v * p10).filter((v) => v <= tgt).pop() || p10;
     // 文字は重ならない所にだけ置く（taken＝置いた文字の枠。図の端・方位・縮尺の所も空けておく）
-    const fs = compact ? 10 : 10.5, taken = [[w - g - 2 * R - 4, 0, w, g + 2 * R + 18], [0, h - g - tick - 20, g + Math.max(sb * k, 50) + 6, h]];
+    const fs = compact ? 10 : 10.5, taken = [[w - g - 2 * R - 4, 0, w, g + 2 * R + 18], [0, h - g - tick - 20, g + Math.max(sb * k, 50) + 6, h], ...(o.keep || [])];
     const fits = (x0, y0, x1, y1) => x0 >= 2 && x1 <= w - 2 && y0 >= 2 && y1 <= h - 2 && !taken.some((b) => x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]);
     const place = (x, y, text, anchor) => {
       const tw = text.length * fs * 0.62, x0 = anchor === 'start' ? x : anchor === 'end' ? x - tw : x - tw / 2, b = [x0 - 2, y - fs, x0 + tw + 2, y + 3];
@@ -322,6 +322,11 @@ const XSView = (() => {
       txt(g, h - g - tick - 4, sb >= 1000 ? `${sb / 1000} km` : `${sb} m`, { cls: 'xs-sb xs-halo' }));
     return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="xs-svg">${out.join('')}</svg>`, tf };
   }
+  /** 範囲 box の全体が w×h の図に入る変換（plan の初めの表示。画面で動かせる範囲の基準にもする） */
+  function planFit(w, h, box, compact) {
+    const m = compact ? 8 : 14, k = Math.min((w - 2 * m) / Math.max(1, box.x1 - box.x0), (h - 2 * m) / Math.max(1, box.y1 - box.y0));
+    return { k, ox: w / 2, oy: h / 2, cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2 };
+  }
   /** 位置図の上に重ねる、選んでいる測点の印（tf＝plan の変換。q＝{ x, y, name }） */
   function planPin(w, h, tf, q) {
     const x = tf.ox + (q.x - tf.cx) * tf.k, y = tf.oy - (q.y - tf.cy) * tf.k, tw = q.name.length * 7 + 12;
@@ -331,5 +336,5 @@ const XSView = (() => {
       `<rect x="${px(lx)}" y="${px(ly)}" width="${tw}" height="18" rx="4" fill="${COL.sel}"/>${txt(lx + tw / 2, ly + 13, q.name, { anchor: 'middle', cls: 'xs-pin' })}</svg>`;
   }
 
-  return { section, sectionFrame, longChart, plan, planPin, COL };
+  return { section, sectionFrame, longChart, plan, planFit, planPin, COL };
 })();

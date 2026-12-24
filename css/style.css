@@ -533,6 +533,9 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .lg-sub .chk-label { color: var(--muted); white-space: nowrap; }
 .lg-sub select.mini { min-width: 0; flex: 0 1 auto; }
 .near-text { color: #c2410c; font-weight: 600; }
+/* 目安ライン枠の「基線」：マウスを重ねている間、地図で基線の道を強調する（Ver.1.45） */
+.base-hl { color: #0b7285; font-weight: 600; border-bottom: 1px dashed currentColor; cursor: help; }
+.base-hl:hover { background: #e3f4f6; }
 .info-dot.inl { margin-left: -1px; }
 /* 支線（自動）を作った後の結果欄の一文（指針の条件を満たして配置した旨と、仕上げの案内） */
 .auto-done { margin-top: 5px; padding: 5px 8px; border-left: 3px solid var(--ok); background: var(--forest-3); border-radius: 0 6px 6px 0; color: var(--ink-2); line-height: 1.5; }
@@ -758,14 +761,14 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-long-body.adding { cursor: crosshair; }
 .xs-cursor { position: absolute; top: 4px; bottom: 18px; width: 0; border-left: 1px dashed #1f2a24; pointer-events: none; }
 .xs-tipbox { position: absolute; top: 4px; pointer-events: none; background: rgba(31,42,36,.92); color: #fff; font-size: 11.5px; padding: 4px 8px; border-radius: 5px; white-space: nowrap; line-height: 1.5; }
-/* 横断図のカード：見出しのタブ（本体の左パネルのタブと同じ形）→ 選んだ測点（横断図｜位置図と表）／断面一覧 */
+/* 横断図のカード：見出しのタブ（本体の左パネルのタブと同じ形）→ 選んだ測点（横断図｜位置図）／断面一覧／測点の表（Ver.1.45） */
 .xs-main { flex: 1 0 410px; min-height: 0; display: flex; flex-direction: column; padding: 10px 16px 14px; }
 .xs-tabs { flex: none; display: flex; align-items: center; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid #eef1ef; }
 .xs-tab { border: 1px solid var(--line); background: #fff; color: var(--ink-2); font-size: 12.5px; font-weight: 700; padding: 5px 14px; border-radius: 8px; cursor: pointer; }
 .xs-tab:hover { border-color: var(--forest-2); color: var(--forest); }
 .xs-tab[aria-selected="true"] { background: var(--forest); border-color: var(--forest); color: #fff; }
 .xs-hint { margin-left: auto; font-size: 11.5px; color: var(--muted); }
-.xs-detail { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(max-content, 1fr); gap: 20px; padding-top: 12px; }
+.xs-detail { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; padding-top: 12px; }
 .xs-secpane { display: flex; flex-direction: column; min-height: 0; container-type: inline-size; }
 .xs-sechead { flex: none; display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 26px; }
 .xs-sechead b { font-size: 15px; }
@@ -780,13 +783,18 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-secinfo .xs-wide { grid-column: 1 / -1; color: var(--muted); }
 /* 横断図の欄が狭いとき（1280px の画面など）は、のり面の2行を1行ずつ使う（途中で折り返さない） */
 @container (max-width: 680px) { .xs-secinfo dt.xs-sl { grid-column: 1; } .xs-secinfo dt.xs-sl + dd { grid-column: 2 / -1; } }
-.xs-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
-.xs-map { position: relative; flex: 0 0 40%; min-height: 130px; max-height: 250px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: pointer; background: #fbfcfa; }
+/* 位置図：右の列いっぱい（Ver.1.45）。ドラッグで移動するので、つかむ形のカーソル */
+.xs-map { position: relative; min-height: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: grab; background: #fbfcfa; touch-action: none; user-select: none; }
+.xs-map.dragging { cursor: grabbing; }
 .xs-map > div, .xs-map svg { position: absolute; left: 0; top: 0; }   /* 図の大きさで枠の大きさを変えない */
 #xsMapPin { pointer-events: none; }
 .xs-map-h { position: absolute; left: 10px; top: 7px; font-size: 11.5px; font-weight: 700; color: var(--forest); text-shadow: var(--halo); pointer-events: none; }
 .xs-map-h small { margin-left: 4px; font-size: 10.5px; font-weight: 500; color: var(--ink-2); }
-.xs-tablewrap { flex: 1; overflow: auto; scrollbar-gutter: stable; min-height: 0; border: 1px solid var(--line); border-radius: 8px; }
+.xs-map-h .info-dot { pointer-events: auto; font-weight: 500; }
+.xs-map-fit { position: absolute; top: 8px; right: 46px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255,255,255,.92); color: var(--forest); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.xs-map-fit:hover:not(:disabled) { border-color: var(--forest-2); background: #fff; }
+.xs-map-fit:disabled { color: var(--muted); cursor: default; opacity: .7; }
+.xs-tablewrap { flex: 1; overflow: auto; scrollbar-gutter: stable; min-height: 0; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; }
 .xs-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .xs-table th { position: sticky; top: 0; z-index: 1; background: #f4f7f5; color: var(--ink-2); font-weight: 600; padding: 4px 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
 .xs-table th small { display: block; font-weight: 400; color: var(--muted); }
