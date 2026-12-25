@@ -280,10 +280,10 @@ input[type=number] { --d: 5; width: calc(var(--d) * 1ch + 38px); font-variant-nu
 .scale-line { height: 8px; box-sizing: border-box; border: solid var(--ink); border-width: 0 3px 3px 0; filter: drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff); }
 
 .empty-state {
-  position: absolute; inset: 0; display: grid; place-items: safe center; background: linear-gradient(160deg, #eef3ef, #dfe8e2);
-  /* 右上の「表示・凡例」パネルと重ならないよう、その幅（--lp-space：app.js が監視して設定）を除いた範囲の中央へ */
-  padding: 12px calc(16px + var(--lp-space, 0px)) 12px 16px; transition: padding .15s ease;
-  overflow-y: auto;   /* 画面の縦が低いときは、案内のカードをスクロールで見られるように */
+  /* 左のパネルと右の「表示・凡例」の間（地図の見えている範囲。--lp-cover）の左右の中央へ。--lp-pad：左右同じ余白（たたんだ「表示・凡例」の見出しと重ならない幅。どちらも app.js が設定） */
+  position: absolute; inset: 0 var(--lp-cover, 0px) 0 0; display: grid; place-items: safe center; background: linear-gradient(160deg, #eef3ef, #dfe8e2);
+  padding: 12px var(--lp-pad, 16px); transition: right .15s ease, padding .15s ease;
+  overflow-y: auto; scrollbar-gutter: stable both-edges;   /* 画面の縦が低いときは、案内のカードをスクロールで見られるように（スクロールバーの場所は左右に同じだけ空け、中央からずらさない） */
 }
 .empty-card { background: #fff; border-radius: 16px; padding: 14px 20px 10px; max-width: 700px; box-sizing: border-box; text-align: center; box-shadow: var(--shadow); }
 .empty-card h3 { margin: 2px 0 6px; color: var(--forest); }
@@ -314,9 +314,10 @@ input[type=number] { --d: 5; width: calc(var(--d) * 1ch + 38px); font-variant-nu
 body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: attn 1.3s ease-in-out .5s 2; }
 @keyframes attn { 50% { box-shadow: 0 0 0 4px rgba(255, 212, 59, .8); } }
 @media (prefers-reduced-motion: reduce) { body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: none; } }
-.drop-hint { position: absolute; inset: 10px; border: 3px dashed var(--forest-2); border-radius: 14px; background: rgba(232, 241, 236, .85); display: grid; place-items: center; font-size: 20px; font-weight: 700; color: var(--forest); pointer-events: none; }
+.drop-hint { position: absolute; inset: 10px calc(var(--lp-cover, 0px) + 10px) 10px 10px; border: 3px dashed var(--forest-2); border-radius: 14px; background: rgba(232, 241, 236, .85); display: grid; place-items: center; font-size: 20px; font-weight: 700; color: var(--forest); pointer-events: none; }
 
-.busy { position: absolute; inset: 0; background: rgba(245, 247, 245, .55); display: grid; place-items: center; z-index: 5; }
+/* 処理中の札：幕は「表示・凡例」の上まで（処理中は押せないように）、札は地図の見えている範囲の左右の中央（Ver.1.48） */
+.busy { position: absolute; inset: 0; padding-right: var(--lp-cover, 0px); background: rgba(245, 247, 245, .55); display: grid; place-items: center; z-index: 5; }
 .busy-card { background: #fff; border-radius: 12px; padding: 18px 24px; box-shadow: var(--shadow); min-width: 300px; text-align: center; font-size: 13px; }
 .spinner { width: 28px; height: 28px; border: 3px solid var(--forest-3); border-top-color: var(--forest-2); border-radius: 50%; margin: 0 auto 10px; animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -549,7 +550,8 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 
 /* ---------- 地図：エリア描画中の操作バー ---------- */
 .draw-bar {
-  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 4;
+  /* 地図の見えている範囲の左右の中央。下端の縮尺・出典にかぶらない高さ（Ver.1.48） */
+  position: absolute; left: calc((100% - var(--lp-cover, 0px)) / 2); bottom: 64px; transform: translateX(-50%); z-index: 4;
   display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; background: rgba(31, 42, 36, .92);
   color: #fff; border-radius: 12px; box-shadow: var(--shadow); font-size: 12.5px; white-space: nowrap;
 }

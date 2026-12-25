@@ -4250,11 +4250,12 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
       if (tiles.source && !S.epsg) toast(S.meta ? '背景地図を重ねるには、画面上部で座標系を選んでください。' : 'DEMデータを読み込むと背景地図が表示されます。', true);
       view.requestRender();
     };
-    // 起動時の案内は「表示・凡例」パネルを除いた範囲の中央（--lp-space）、地図右下の出典はパネルの手前（--lp-cover。たためば地図の右端）に置く
+    // 起動時の案内・処理中の札・描画の操作バーは地図の見えている範囲（右の「表示・凡例」の手前まで。--lp-cover）の左右の中央、地図右下の出典はその右端に置く。
+    // --lp-pad：起動時の案内の左右の余白（たたんだときは、右上に残る見出しと重ならない幅を左右同じだけ空ける）
     const lpSpace = () => {
-      const st = $('mapWrap').style;
-      st.setProperty('--lp-space', `${$('layerPanel').offsetWidth + 12}px`);
-      st.setProperty('--lp-cover', `${layerPanelW()}px`);
+      const st = $('mapWrap').style, w = layerPanelW();
+      st.setProperty('--lp-cover', `${w}px`);
+      st.setProperty('--lp-pad', `${w ? 16 : $('layerPanel').offsetWidth + 24}px`);
     };
     if (window.ResizeObserver) new ResizeObserver(lpSpace).observe($('layerPanel'));
     lpSpace();
