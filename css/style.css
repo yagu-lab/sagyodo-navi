@@ -148,7 +148,7 @@ input[type=number] { --d: 5; width: calc(var(--d) * 1ch + 38px); font-variant-nu
 .btn-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 
 /* 探索条件 */
-.param-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 10px; align-items: center; font-size: 12.5px; }
+.param-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 8px; align-items: center; font-size: 12.5px; }
 .param-grid select, .param-grid input { padding: 4px 4px 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12.5px; }   /* 右は詰める：Windows の幅広の文字でも、選んだ項目の文字・数字の右端が切れないように（Ver.1.42） */
 .param-grid > label { white-space: nowrap; }
 .param-grid > select { width: 100%; min-width: 0; text-overflow: ellipsis; }
@@ -186,7 +186,7 @@ input[type=number] { --d: 5; width: calc(var(--d) * 1ch + 38px); font-variant-nu
 .sb-grid > label { white-space: normal; }
 .sb-sub { grid-column: 1 / -1; font-size: 11px; font-weight: 700; color: var(--muted); margin-top: 2px; }
 .sb-grid .off { opacity: .4; }
-.unit { display: flex; align-items: center; gap: 4px; color: var(--ink-2); white-space: nowrap; }
+.unit { display: flex; align-items: center; gap: 3px; color: var(--ink-2); white-space: nowrap; }
 
 /* 評価（画面下のドック左側。項目を2列に並べる） */
 .stat-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; font-size: 12px; }

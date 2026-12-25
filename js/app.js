@@ -115,6 +115,7 @@
     closing: false,         // 多角形の描画中、カーソルが始点に重なっている（クリックで閉じる）
     hoverIdx: -1,
     busy: false,
+    unit: 'deg',            // 傾斜の単位の表示・入力（'deg' | 'pct'。計算と保存はいつも °。Ver.1.50）
     lowGoal: { type: 'even', v: 100 },   // 横断・土量の「路面を下げる目安」の条件（GOAL の種類と、余らせたい土量 m³〔地山〕。変えるたびに新しい物にする。Ver.1.49）
     paramsSet: null,        // 今の路線を探索した探索条件（JSON。条件の変更の確認・「元に戻す」・保存に使う）
     focusSaved: null,       // 「路網だけ表示」を押す前の表示の状態（押していなければ null）
@@ -176,6 +177,80 @@
   const sites = () => areasOf('site');
   const hasSite = () => S.areas.some((a) => a.cat === 'site');
   const siteDem = () => sites().find((a) => a.dem) || null;
+
+  /* ------------------------------------------------------------------ *
+   * 傾斜の単位（° と ％。「表示・凡例」の一番上で切り替える。Ver.1.50）
+   *  計算・保存・「元に戻す」の記録・Worker とのやり取りは、いつも °。画面に出すときと、入力欄が書き換えられたときだけ直す。
+   *  切り替わるのは縦断勾配と地盤傾斜だけ（カーブの交角＝°、のり面の勾配＝1:n、横断溝の間隔の基準＝％ はそのまま）。
+   * ------------------------------------------------------------------ */
+  const UNIT_KEY = 'sagyodo-navi.slopeUnit';   // 使う人の好みなので、「新規」でも消さず、プロジェクトの保存ファイルにも入れない
+  const isPct = () => S.unit === 'pct';
+  const toPct = (deg) => (deg == null ? NaN : Math.tan(deg * Math.PI / 180) * 100);
+  /** 傾斜（°）を、選んだ単位の文字に */
+  const slopeText = (deg, d = 0) => (isPct() ? `${fmt(toPct(deg), d)}%` : `${fmt(deg, d)}°`);
+  /** 縦断勾配（°・符号つき）を、選んだ単位の文字に。もう一方の単位もかっこ書きで添える */
+  const gradeText = (deg) => (deg >= 0 ? '+' : '') + slopeText(deg, 1) + (isPct() ? `（${fmt(deg, 1)}°）` : `（${fmt(toPct(deg))}%）`);
+  /**
+   * 文の中の「35°」「30〜35°」を、選んだ単位に書き直す。％ のときは「70%（35°）」のように元の ° も添える（指針の基準値は ° のため）。
+   * bare：° を添えない（凡例・探索条件の欄の名前・評価表の行の名前）。inner：文の全体がかっこの中にある（〔〕で添える）
+   */
+  function unitText(text, { bare = false, inner = false } = {}) {
+    if (!isPct()) return text;
+    const pct = (v) => { const q = toPct(+v); return fmt(q, q < 10 ? 1 : 0); };
+    return text.replace(/(\d+(?:\.\d+)?)(?:〜(\d+(?:\.\d+)?))?°/g, (deg, a, b, at) => {
+      const t = `${pct(a)}${b ? `〜${pct(b)}` : ''}%`, before = text.slice(0, at);
+      if (bare) return t;
+      return t + (inner || before.split('（').length > before.split('）').length ? `〔${deg}〕` : `（${deg}）`);
+    });
+  }
+  /** 傾斜の入力欄（③ 探索条件）。値は °（deg）で覚え、欄には選んだ単位の数字を出す。digits：％ のときの小数の桁数 */
+  const SLOPE_IN = {};
+  for (const [id, key, digits] of [['pGradeStd', 'gradeStd', 1], ['pGradeMax', 'gradeMax', 1], ['pSbSlope', 'sbSlope', 0]]) {
+    const el = $(id);
+    SLOPE_IN[key] = { el, digits, min: +el.min, max: +el.max, step: el.step, deg: E.DEFAULT_PARAMS[key], def: E.DEFAULT_PARAMS[key] };
+  }
+  const slopeInNum = (q, v) => +Number(v).toFixed(isPct() ? q.digits : 1);   // 欄に出す桁数にそろえた数字
+  const slopeInOf = (q, deg) => slopeInNum(q, isPct() ? toPct(deg) : deg);
+  /** 欄の数字・範囲・矢印の1段（％ は 1% ずつ）を、選んだ単位で出す */
+  function showSlopeIn(q) {
+    const pct = isPct();
+    q.el.min = pct ? Math.ceil(toPct(q.min)) : q.min;
+    q.el.max = pct ? Math.floor(toPct(q.max)) : q.max;
+    q.el.step = pct ? 1 : q.step;
+    q.el.value = slopeInOf(q, q.deg);
+  }
+  function setSlopeIn(q, deg) {
+    q.deg = deg == null || !isFinite(deg) ? q.def : +deg;
+    showSlopeIn(q);
+  }
+  /** 欄が書き換えられたときだけ ° に直す（丸めた数字を読み戻して値がずれないように、同じ数字なら触らない）。空欄は初期値、範囲の外は端の値にする */
+  function takeSlopeIn(q) {
+    const v = slopeInNum(q, parseFloat(q.el.value));
+    if (v === slopeInOf(q, q.deg)) { showSlopeIn(q); return; }
+    let deg = v;
+    if (isPct()) {
+      deg = Math.atan(v / 100) * 180 / Math.PI;
+      const near = Math.round(deg * 2) / 2;   // 0.5° 刻みのきりのよい値と同じ数字なら、その値にする（17.6% → 10°、70% → 35°）
+      deg = slopeInOf(q, near) === v ? near : Math.round(deg * 1e4) / 1e4;
+    }
+    setSlopeIn(q, clamp(deg, q.min, q.max));   // 空欄（NaN）は setSlopeIn が初期値にする
+  }
+  /** 単位を選ぶ：入力欄・説明の文（data-u・data-unit）・凡例・評価・縦断面図・走行視点の値を書き直す */
+  function setSlopeUnit(unit) {
+    S.unit = unit === 'pct' ? 'pct' : 'deg';
+    document.querySelectorAll('input[name="slopeUnit"]').forEach((el) => (el.checked = el.value === S.unit));
+    Object.values(SLOPE_IN).forEach(showSlopeIn);
+    document.querySelectorAll('[data-unit]').forEach((el) => (el.textContent = isPct() ? '%' : '°'));
+    document.querySelectorAll('[data-u]').forEach((el) => {
+      const prop = el.classList.contains('info-dot') ? 'title' : 'textContent';
+      if (el.degText == null) el.degText = el[prop];   // ° で書いた元の文
+      el[prop] = unitText(el.degText, { bare: el.dataset.u === 'bare', inner: el.dataset.u === 'in' });
+    });
+    buildSlopeLegend();
+    renderRoutePanel();
+    if (V3D.drive) renderReadout();
+  }
+  chart.gradeText = gradeText; chart.slopeText = slopeText;
 
   /* ------------------------------------------------------------------ *
    * 幾何ユーティリティ
@@ -1001,7 +1076,7 @@
       parts.push(`緯度 ${lat.toFixed(6)}  経度 ${lon.toFixed(6)}`);
     }
     if (q) {
-      parts.push(`標高 ${fmt(q.z, 1)} m`, `傾斜 ${fmt(q.slope, 1)}°`);
+      parts.push(`標高 ${fmt(q.z, 1)} m`, `傾斜 ${slopeText(q.slope, 1)}`);
       if (q.stream >= 0.45) parts.push('沢筋・水みち');
       else if (q.stream >= 0.12) parts.push('集水地形（0次谷）');
     }
@@ -1482,8 +1557,8 @@
     noguide: { label: 'ラインなし', rgb: [112, 72, 232], desc: '目安ラインが引けなかった所（道の間が狭い・エリアの隅・短い斜面など）' },
   };
   /** 理由の説明（凡例と結果欄の ⓘ）。detail で「つなげず」の内訳の意味も */
-  const gapReasons = (detail) => Object.values(GAP).map((g) => `${g.label}＝${g.desc}`).join('\n') +
-    (detail ? `\n（つなげずの内訳）${Object.values(LINK_WHY).map((w) => `${w.label}＝${w.desc}`).join('／')}` : '');
+  const gapReasons = (detail) => unitText(Object.values(GAP).map((g) => `${g.label}＝${g.desc}`).join('\n') +
+    (detail ? `\n（つなげずの内訳）${Object.values(LINK_WHY).map((w) => `${w.label}＝${w.desc}`).join('／')}` : ''));
   const gapLabel = (g) => GAP[g.reason].label + (g.why ? `（${LINK_WHY[g.why].label}）` : '');
   let coverTimer = 0, coverSeq = 0;
   const coverSig = () => (S.guides && S.meta ? [S.guides.stamp, S.networks.map((n) => n.id).join(','),
@@ -2234,13 +2309,13 @@
     const num = (id, def) => { const v = parseFloat($(id).value); return isFinite(v) ? v : def; };
     const P = {
       width: num('pWidth', 3.0),
-      gradeStd: num('pGradeStd', 10),
-      gradeMax: num('pGradeMax', 14),
+      gradeStd: SLOPE_IN.gradeStd.deg,
+      gradeMax: SLOPE_IN.gradeMax.deg,
       minRadius: num('pRadius', 6),
       steep35: $('pSteep').value,
       water: $('pWater').value,
       sbMode: radioValue('pSb'),
-      sbSlope: num('pSbSlope', 30),
+      sbSlope: SLOPE_IN.sbSlope.deg,
       sbCut: num('pSbCut', 1.5),
       sbLanding: Math.min(20, Math.max(8, num('pSbLanding', 12))),
       crossNet: $('pCrossNet').value,
@@ -2250,13 +2325,13 @@
   }
   function writeParams(P) {
     $('pWidth').value = Number(P.width).toFixed(1);
-    $('pGradeStd').value = P.gradeStd; $('pGradeMax').value = P.gradeMax;
+    for (const [key, q] of Object.entries(SLOPE_IN)) setSlopeIn(q, P[key]);
     $('pRadius').value = P.minRadius; $('pSteep').value = P.steep35; $('pWater').value = P.water;
     $('pCrossNet').value = P.crossNet === 'allow' ? 'allow' : 'block';
     const mode = P.sbMode || 'auto';
     document.querySelectorAll('input[name="pSb"]').forEach((el) => (el.checked = el.value === mode));
     if (!radioValue('pSb')) document.querySelector('input[name="pSb"][value="auto"]').checked = true;
-    $('pSbSlope').value = P.sbSlope; $('pSbCut').value = P.sbCut; $('pSbLanding').value = P.sbLanding;
+    $('pSbCut').value = P.sbCut; $('pSbLanding').value = P.sbLanding;
     syncSbParams();
   }
   const MODE_LABEL = { auto: '標準（自動切替）', off: '緩斜面・カーブ優先', only: '急斜面・切り返し優先' };
@@ -2521,12 +2596,13 @@
   const fileTag = (scope, routes) => (scope === 'sel' ? routes[0].name.replace(/[\\/:*?"<>|（）() ]/g, '') : 'routes');
   /** 路線の属性（GeoJSON の properties・KML の ExtendedData・GPX の desc 共通） */
   function routeProps(r) {
-    const s = r.result.stats, d = drainsOf(r), r1 = (v) => Math.round(v * 10) / 10;
+    const s = r.result.stats, d = drainsOf(r), r1 = (v) => Math.round(v * 10) / 10, p1 = (deg) => r1(toPct(deg));
     return {
       name: r.name, kind: r.kind, kindLabel: KIND[r.kind].label,
       length: r1(s.length), length3D: r1(s.length3D), elevStart: r1(s.elevStart), elevEnd: r1(s.elevEnd),
-      avgGrade: r1(s.avgGrade), maxGrade: r1(s.maxGrade), overStd: r1(s.over10), overMax: r1(s.over14),
-      gradeStd: s.gradeStd, gradeMax: s.gradeMax, steep35: r1(s.steep35), maxCut: r1(s.maxCut), cutOver: r1(s.cutOver),
+      // 勾配は ° と ％（…Pct）の両方（画面で選んだ単位によらない。Ver.1.50）
+      avgGrade: r1(s.avgGrade), avgGradePct: p1(s.avgGrade), maxGrade: r1(s.maxGrade), maxGradePct: p1(s.maxGrade), overStd: r1(s.over10), overMax: r1(s.over14),
+      gradeStd: r1(s.gradeStd), gradeStdPct: p1(s.gradeStd), gradeMax: r1(s.gradeMax), gradeMaxPct: p1(s.gradeMax), steep35: r1(s.steep35), maxCut: r1(s.maxCut), cutOver: r1(s.cutOver),
       maxFill: r1(s.maxFill), fillOver1m: r1(s.fillNote), fillOver2m: r1(s.fillOver),
       hairpins: s.hairpins, sbCount: s.switchbacks, sbSpurLength: r1(s.sbSpur),
       drainCross: d.counts.cross, drainFord: d.counts.ford, drainSoil: drainSoil() === 'soft' ? '侵食されやすい土質' : '標準の土質',
@@ -2534,8 +2610,9 @@
     };
   }
   const PROP_LABEL = {
-    kindLabel: '種類', length: '延長 m', length3D: '斜距離 m', elevStart: '起点標高 m', elevEnd: '終点標高 m', avgGrade: '平均縦断勾配 °',
-    maxGrade: '最大縦断勾配 °', overStd: '標準超の区間 m', overMax: '上限超の区間 m', steep35: '傾斜35°以上の通過 m', maxCut: '想定切土高（最大） m',
+    kindLabel: '種類', length: '延長 m', length3D: '斜距離 m', elevStart: '起点標高 m', elevEnd: '終点標高 m', avgGrade: '平均縦断勾配 °', avgGradePct: '平均縦断勾配 %',
+    maxGrade: '最大縦断勾配 °', maxGradePct: '最大縦断勾配 %', overStd: '標準超の区間 m', overMax: '上限超の区間 m',
+    gradeStd: '縦断勾配の標準 °', gradeStdPct: '縦断勾配の標準 %', gradeMax: '縦断勾配の上限 °', gradeMaxPct: '縦断勾配の上限 %', steep35: '傾斜35°（70%）以上の通過 m', maxCut: '想定切土高（最大） m',
     maxFill: '想定盛土高（最大） m', fillOver1m: '盛土高 1m超の区間 m', fillOver2m: '盛土高 2m超の区間 m',
     hairpins: 'ヘアピンカーブ 箇所', sbCount: 'スイッチバック 箇所', sbSpurLength: '踊り場（突っ込み）延長 m', drainCross: '横断溝（推奨） 箇所',
     drainFord: '洗い越し（推奨） 箇所', width: '幅員 m', policy: '探索方針',
@@ -2625,7 +2702,7 @@
     }).join('\n');
     const trks = F.filter((f) => f.kind === 'route').map((f) => {
       const pr = f.props;
-      const desc = `${pr.kindLabel}・延長 ${pr.length} m・平均縦断勾配 ${pr.avgGrade}°・最大 ${pr.maxGrade}°・スイッチバック ${pr.sbCount} 箇所（踊り場 ${pr.sbSpurLength} m）・横断溝 ${pr.drainCross}・洗い越し ${pr.drainFord}（推奨）。${DISCLAIMER}`;
+      const desc = `${pr.kindLabel}・延長 ${pr.length} m・平均縦断勾配 ${pr.avgGrade}°（${pr.avgGradePct}%）・最大 ${pr.maxGrade}°（${pr.maxGradePct}%）・スイッチバック ${pr.sbCount} 箇所（踊り場 ${pr.sbSpurLength} m）・横断溝 ${pr.drainCross}・洗い越し ${pr.drainFord}（推奨）。${DISCLAIMER}`;
       const pts = f.coords.map((c) => `<trkpt ${lat(c)}>${c[2] === c[2] ? `<ele>${c[2].toFixed(2)}</ele>` : ''}</trkpt>`).join('');
       return `<trk><name>${escapeHtml(f.name)}</name><desc>${escapeHtml(desc)}</desc><type>${escapeHtml(pr.kindLabel)}</type><trkseg>${pts}</trkseg></trk>`;
     }).join('\n');
@@ -2919,12 +2996,17 @@
     if (i === v.i) return;
     v.i = i;
     chart.setCursor(i);
+    renderReadout();
+  }
+  /** 走行視点の、今いる地点の値（帯の3段目） */
+  function renderReadout() {
+    const v = V3D.drive, p = v.res.profile, i = v.i;
     // 今いる地点の縦断勾配（色は 2D の色分けと同じ）・地盤傾斜・想定切土高・想定盛土高（1m 超は橙・2m 超は赤）、沢筋の横断・スイッチバック
     const g = p.grade[i], st = v.res.stats, sb = (p.sbDist || []).some((q) => Math.abs(q - p.dist[i]) <= 8);
     const flags = [p.stream[i] >= 0.45 && '沢筋・水みちを横断', sb && 'スイッチバック'].filter(Boolean);
     $('v3dReadout').innerHTML = `<b>${escapeHtml(v.r.name)}</b>` +
-      `<span>縦断勾配 <b style="color:${gradeColor(g, st)}">${g >= 0 ? '+' : ''}${fmt(g, 1)}°（${fmt(Math.tan(g * Math.PI / 180) * 100)}%）</b></span>` +
-      `<span>地盤傾斜 ${fmt(p.slope[i])}°</span><span>想定切土高 ${fmt(p.cut[i], 1)} m</span><span>想定盛土高 <b class="fl${E.fillLevel(p.fill[i])}">${fmt(p.fill[i], 1)} m</b></span>` +
+      `<span>縦断勾配 <b style="color:${gradeColor(g, st)}">${gradeText(g)}</b></span>` +
+      `<span>地盤傾斜 ${slopeText(p.slope[i])}</span><span>想定切土高 ${fmt(p.cut[i], 1)} m</span><span>想定盛土高 <b class="fl${E.fillLevel(p.fill[i])}">${fmt(p.fill[i], 1)} m</b></span>` +
       flags.map((f) => `<span class="v3d-flag">${f}</span>`).join('');
   }
   function togglePlay() {
@@ -3107,16 +3189,18 @@
       ['［路線別の集計］'],
       ['路線', '種類', '延長(m)', '幅員(m)', '測点数（踊り場を含む）', '切土量(m3)', '盛土量(m3)', '差引・地山換算(m3)', '残土／不足', '推定カーブ', 'スイッチバック',
         '切土高1.5m超の測点', '盛土高1m超の測点（2m超を含む）', '盛土高2m超の測点', '限界勾配1:1の測点', '盛土高の最大(m)',
-        ...['条件を満たすか', '路面の下げ(m)', '切土量(m3)', '盛土量(m3)', '差引・地山換算(m3)', '切土高1.5m超の測点', '盛土高の最大(m)'].map((t) => `路面を下げる目安：${t}`)],
+        ...['条件を満たすか', '路面の下げ(m)', '切土量(m3)', '盛土量(m3)', '差引・地山換算(m3)', '切土高1.5m超の測点', '盛土高の最大(m)'].map((t) => `路面を下げる目安：${t}`),
+        '平均縦断勾配(°)', '平均縦断勾配(%)', '最大縦断勾配(°)', '最大縦断勾配(%)'],
     ];
     let tl = 0, tc = 0, tf = 0;
     for (const r of routes) {
       const e = byKey.get(r.id), v = net(e.cut, e.fill);
       tl += e.length; tc += e.cut; tf += e.fill;
-      const t = e.tally, q = e.low;
+      const t = e.tally, q = e.low, s = r.result.stats;
       rows.push([r.name, KIND[r.kind].label, f1(e.length), f1(r.result.stats.width), e.stations.length + e.spurs.reduce((n, sp) => n + sp.stations.length, 0), f1(e.cut), f1(e.fill), f1(v), ewJudge(v), e.curves.length, e.spurs.length,
         t.cutOver, t.fillNote, t.fillOver, t.fillLim, f2(t.fillMax),
-        q.reach ? '満たす' : `届かない（${E.XS.LOW_MAX}m ${q.dz < 0 ? '上げ' : '下げ'}たときの値）`, f2(q.dz), f1(q.cut), f1(q.fill), f1(net(q.cut, q.fill)), q.tally.cutOver, f2(q.tally.fillMax)]);
+        q.reach ? '満たす' : `届かない（${E.XS.LOW_MAX}m ${q.dz < 0 ? '上げ' : '下げ'}たときの値）`, f2(q.dz), f1(q.cut), f1(q.fill), f1(net(q.cut, q.fill)), q.tally.cutOver, f2(q.tally.fillMax),
+        f1(s.avgGrade), f1(toPct(s.avgGrade)), f1(s.maxGrade), f1(toPct(s.maxGrade))]);
     }
     if (routes.length > 1) rows.push(['合計', '', f1(tl), '', '', f1(tc), f1(tf), f1(net(tc, tf)), ewJudge(net(tc, tf))]);
     rows.push([], ['［推定カーブ］'], ['路線', '曲線', '向き', 'BC(m)', 'MC(m)', 'EC(m)', '交角IA(°)', '半径R(m)', '土量の修正']);
@@ -4092,8 +4176,8 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
         : f.reason === 'inArea' ? ['点を回避エリアの外へドラッグする', '「1 地形・エリア」タブで回避エリアを削除する']
         : f.reason === 'outSite' ? ['点を事業エリア（赤い線）の中へドラッグする', '「1 地形・エリア」タブで事業エリアを広げる']
         : f.reason === 'siteEdge' ? ['経由点を、赤い点線より内側へドラッグする', '「1 地形・エリア」タブで「境界から離す」距離を小さくする']
-          : ['途中に経由点を置いて、通したい斜面を指定する', 'ほかの路線にふさがれていないか確認する（路線どうしは交差できません）', '「探索条件」で縦断勾配の上限や最小回転半径を見直す', '傾斜35°以上を「なるべく避ける」にする', '終点を緩やかな場所へ動かす', '回避エリアで道がふさがれていないか確認する', '事業エリアを広げるか、「境界から離す」距離を小さくする'];
-      box.innerHTML = `<div class="result-msg ng"><b>${FAIL[f.reason] || 'ルートを作成できませんでした。'}</b>` +
+          : ['途中に経由点を置いて、通したい斜面を指定する', 'ほかの路線にふさがれていないか確認する（路線どうしは交差できません）', '「探索条件」で縦断勾配の上限や最小回転半径を見直す', `「${unitText('傾斜35°以上', { bare: true })}」を「なるべく避ける」にする`, '終点を緩やかな場所へ動かす', '回避エリアで道がふさがれていないか確認する', '事業エリアを広げるか、「境界から離す」距離を小さくする'];
+      box.innerHTML = `<div class="result-msg ng"><b>${unitText(FAIL[f.reason] || 'ルートを作成できませんでした。')}</b>` +
         (r.partial ? '<br>破線は、条件を守って到達できた最も近い地点までの経路です。' : '') +
         `<ul>${hints.map((h) => `<li>${h}</li>`).join('')}</ul></div>`;
       chart.setData(null);
@@ -4102,19 +4186,19 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
       return;
     }
     const s = res.stats, drains = drainsOf(r);
-    const pct = (v) => (s.length ? ` <small>(${fmt(v / s.length * 100)}%)</small>` : '');
+    const share = (v) => (s.length ? ` <small>(${fmt(v / s.length * 100)}%)</small>` : '');
     // 評価の札：緑＝基準どおり、橙＝指針が認める範囲だが配慮が要る点、赤＝指針の上限・目安を超える点（要確認）。
     // いずれも図上の目安で、「通行不可」「失敗」の意味ではない（画面の「ⓘ 色の意味」と凡例に明記）
     const TAG_TIP = { ok: '基準どおり', warn: '指針の範囲内だが、構造物・排水・地盤などの配慮が必要な点（注意）', ng: '指針の上限・目安を超える点。現地で線形・路面の高さ・構造物を確認（要確認。通行不可という意味ではありません）' };
     const tag = (cls, t, tip = TAG_TIP[cls]) => `<span class="tag ${cls}" title="${tip}">${t}</span>`;
     const fillTip = `想定盛土高（法尻から路肩までの高低差）が 1m を超える区間 計 ${fmt(s.fillNote)} m、うち 2m を超える区間 計 ${fmt(s.fillOver)} m。\n${FILL_ADVICE[1]}。\n${FILL_ADVICE[2]}（通行不可という意味ではありません）`;
     const rows = [
-      ['高低差・平均勾配', `${s.elevEnd >= s.elevStart ? '+' : ''}${fmt(s.elevEnd - s.elevStart, 1)} m・${fmt(s.avgGrade, 1)}°`],
-      ['最大縦断勾配', `${fmt(s.maxGrade, 1)}°` + (s.over14 >= MIN_LEN ? tag('ng', '上限超') : s.maxGrade > s.gradeStd ? tag('warn', '標準超') : tag('ok', 'OK'))],
-      [`${fmt(s.gradeStd, 1)}°超の区間`, `${fmt(s.over10)} m${pct(s.over10)}` + (s.over10 >= MIN_LEN ? tag('warn', '短区間に') : '')],
-      [`${fmt(s.gradeMax, 1)}°超の区間`, `${fmt(s.over14)} m` + (s.over14 >= MIN_LEN ? tag('ng', '要確認') : tag('ok', 'なし'))],
-      ['傾斜30〜35°の通過', `${fmt(s.steep30)} m`],
-      ['傾斜35°以上の通過', `${fmt(s.steep35)} m` + (s.steep35 >= MIN_LEN ? tag('ng', '構造物検討') : tag('ok', 'なし'))],
+      ['高低差・平均勾配', `${s.elevEnd >= s.elevStart ? '+' : ''}${fmt(s.elevEnd - s.elevStart, 1)} m・${slopeText(s.avgGrade, 1)}`],
+      ['最大縦断勾配', slopeText(s.maxGrade, 1) + (s.over14 >= MIN_LEN ? tag('ng', '上限超') : s.maxGrade > s.gradeStd ? tag('warn', '標準超') : tag('ok', 'OK'))],
+      [`${slopeText(s.gradeStd, 1)}超の区間`, `${fmt(s.over10)} m${share(s.over10)}` + (s.over10 >= MIN_LEN ? tag('warn', '短区間に') : '')],
+      [`${slopeText(s.gradeMax, 1)}超の区間`, `${fmt(s.over14)} m` + (s.over14 >= MIN_LEN ? tag('ng', '要確認') : tag('ok', 'なし'))],
+      [unitText('傾斜30〜35°の通過', { bare: true }), `${fmt(s.steep30)} m`],
+      [unitText('傾斜35°以上の通過', { bare: true }), `${fmt(s.steep35)} m` + (s.steep35 >= MIN_LEN ? tag('ng', '構造物検討') : tag('ok', 'なし'))],
       ['想定切土高（最大）', `${fmt(s.maxCut, 1)} m` + (s.cutOver >= MIN_LEN ? tag('warn', `超過 ${fmt(s.cutOver)}m`) : tag('ok', 'OK'))],
       ['想定盛土高（最大）', `${fmt(s.maxFill, 1)} m` + (s.fillOver >= MIN_LEN ? tag('ng', `2m超 ${fmt(s.fillOver)}m`, fillTip) : s.fillNote >= MIN_LEN ? tag('warn', `1m超 ${fmt(s.fillNote)}m`, fillTip) : tag('ok', 'OK'))],
       [`<span title="${escapeHtml(drainTip(drains))}">排水施設（推奨）</span>`, `<span title="${escapeHtml(drainTip(drains))}">横断溝 ${drains.counts.cross}・洗い越し ${drains.counts.ford}</span>` +
@@ -4123,10 +4207,10 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
       ['スイッチバック', s.switchbacks ? `${s.switchbacks} 箇所` + tag('warn', '踊り場の地盤を確認') : '0 箇所'],
       ['急勾配とカーブの重なり', `${fmt(s.steepCurve)} m` + (s.steepCurve >= MIN_LEN ? tag('warn', '拡幅・減速') : tag('ok', 'なし'))],
     ];
-    const note = `縦断勾配は地盤高を路線に沿って約15mで均した「路面高の目安」から算出。想定切土高は、1m ごとの横断で、幅員 ${fmt(s.width, 1)} m の路面（路面高の目安の高さで水平）から切土のり面（6分）が元の地盤にすり付くまでの高さ、想定盛土高は、同じ横断の盛土の法尻から路肩までの高低差（地盤は読み込んだ DEM。横断・土量と同じ計算）。盛土のり面は標準 1:1.2（2m を超える所だけ限界勾配 1:1 を試し、2m 以内に収まれば 1:1）。路面と地盤の差は最大 ${fmt(s.maxDev, 2)} m。探索格子 ${fmt(res.gridRes, 1)} m。探索方針：${MODE_LABEL[s.sbMode] || '標準（自動切替）'}。`;
+    const note = `縦断勾配は地盤高を路線に沿って約15mで均した「路面高の目安」から算出。想定切土高は、1m ごとの横断で、幅員 ${fmt(s.width, 1)} m の路面（路面高の目安の高さで水平）から切土のり面（6分）が元の地盤にすり付くまでの高さ、想定盛土高は、同じ横断の盛土の法尻から路肩までの高低差（地盤は読み込んだ DEM。横断・土量と同じ計算）。盛土のり面は標準 1:1.2（2m を超える所だけ限界勾配 1:1 を試し、2m 以内に収まれば 1:1）。「${slopeText(s.gradeStd, 1)}超の区間」のかっこの中は、延長に対する割合。路面と地盤の差は最大 ${fmt(s.maxDev, 2)} m。探索格子 ${fmt(res.gridRes, 1)} m。探索方針：${MODE_LABEL[s.sbMode] || '標準（自動切替）'}。`;
     box.innerHTML =
       `<div class="result-head"><span class="big">${fmt(s.length)} m</span><span class="muted small">延長（斜距離 ${fmt(s.length3D)} m${s.sbSpur ? `・別に踊り場 ${fmt(s.sbSpur)} m` : ''}）</span>` +
-      `<span class="info-dot" title="${escapeHtml(COLOR_NOTE)}">ⓘ 色の意味</span><span class="info-dot sub" title="${escapeHtml(note)}">ⓘ 算出方法</span></div>` +
+      `<span class="info-dot" title="${escapeHtml(unitText(COLOR_NOTE))}">ⓘ 色の意味</span><span class="info-dot sub" title="${escapeHtml(note)}">ⓘ 算出方法</span></div>` +
       `<div class="stat-grid">${rows.map(([k, v]) => `<div class="st"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('')}</div>`;
     chart.setData(res.profile, s, $('lyDrain').checked ? drains : null);
     $('profileEmpty').hidden = true;
@@ -4143,7 +4227,7 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
         ? '横断溝の間隔の目安（侵食されやすい土質）：縦断勾配 10%（約5.7°）未満 15 m・それ以上 10 m。'
         : '横断溝の間隔の目安：縦断勾配 10%（約5.7°）未満 20 m・10〜15% 15 m・15%（約8.5°）以上 10 m。') +
       '兵庫県「森林作業道開設の手引き」が例示する静岡県の基準によります。土質は「表示・凡例」で切り替えられます。\n' +
-      (plan.flat >= 40 ? `縦断勾配 1°未満が 40m 以上続く平坦区間が計 ${fmt(plan.flat)} m あります。波形勾配にならず滞水しやすいので、路面の高さに緩い起伏を付けるか、側溝・横断溝を検討してください。\n` : '') +
+      (plan.flat >= 40 ? `縦断勾配 ${unitText('1°')}未満が 40m 以上続く平坦区間が計 ${fmt(plan.flat)} m あります。波形勾配にならず滞水しやすいので、路面の高さに緩い起伏を付けるか、側溝・横断溝を検討してください。\n` : '') +
       '根拠：国の指針 第2-3・仕様書 第6条6、兵庫県 森林作業道作設指針 第2-3、開設の手引き（尾根と谷で排水する）。指針自体は間隔の数値を示していないため、図上の目安です。現地の土質・湧水・集水を確認して決めてください。';
   }
 
@@ -4236,7 +4320,7 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
   }
 
   function buildSlopeLegend() {
-    $('slopeLegend').innerHTML = E.SLOPE_CLASSES.map((c) => `<span><i style="background:rgb(${c.rgb.join(',')})"></i>${c.label.replace('（原則回避）', '')}</span>`).join('');
+    $('slopeLegend').innerHTML = E.SLOPE_CLASSES.map((c) => `<span><i style="background:rgb(${c.rgb.join(',')})"></i>${unitText(c.label.replace('（原則回避）', ''), { bare: true })}</span>`).join('');
   }
 
   function bindUi() {
@@ -4310,6 +4394,9 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
       try { localStorage.setItem(DRAIN_SOIL_KEY, e.target.value); } catch (er) { /* 保存不可 */ }
       renderRoutePanel(); view.requestRender();
     };
+    document.querySelectorAll('input[name="slopeUnit"]').forEach((el) => {
+      el.onchange = () => { setSlopeUnit(el.value); try { localStorage.setItem(UNIT_KEY, S.unit); } catch (e) { /* 保存不可 */ } };
+    });
     document.querySelectorAll('input[name="contourInt"]').forEach((el) => { el.onchange = () => loadContours().catch((e) => toast(e.message, true)); });
     $('selBase').onchange = (e) => {
       tiles.source = e.target.value || null;
@@ -4491,6 +4578,7 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
       S.paramsSet = now;
       saveParams();
     };
+    for (const q of Object.values(SLOPE_IN)) q.el.addEventListener('change', () => takeSlopeIn(q));   // onParamChange より先に、書き換えた数字を ° に直す
     paramInputs.forEach((el) => el.addEventListener('change', onParamChange));
     $('btnResetParams').onclick = () => { writeParams(E.DEFAULT_PARAMS); onParamChange(); };
     try {
@@ -4538,12 +4626,13 @@ table.tbl { width: 100%; font-size: 10.5px; margin-top: 8px; } .tbl th { backgro
    * ------------------------------------------------------------------ */
   function init() {
     buildCrsSelect();
-    buildSlopeLegend();
     bindUi();
     resetRoutes();
     setMode(null);
     renderDataPanel();
-    renderRoutePanel();
+    let unit = null;
+    try { unit = localStorage.getItem(UNIT_KEY); } catch (e) { /* 無視 */ }
+    setSlopeUnit(unit);   // 前に選んだ傾斜の単位（路線の欄・傾斜区分図の凡例もここで描く）
     updateScaleBar();
     updateUndo();
     if (location.protocol === 'file:') {

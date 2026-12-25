@@ -14,8 +14,8 @@ by YAGU-LAB
 
 ## 構成
 - `index.html` … 本体
-- `js/` … 画面処理（app / viewer / profile）、座標系（crs）、Shapefile・GeoJSON 読込（vector）、解析エンジン（engine）、Web Worker（worker）
-- `lib/` … 同梱ライブラリ（geotiff.js, proj4js。ライセンスは `lib/LICENSES.txt`）
+- `js/` … 画面処理（app / viewer / profile / xsview / view3d）、座標系（crs）、Shapefile・GeoJSON 読込（vector）、解析エンジン（engine）、Web Worker（worker）
+- `lib/` … 同梱ライブラリ（geotiff.js, proj4js, Three.js。ライセンスは `lib/LICENSES.txt`）
 - `reference/` … 参照資料
 - `sample/` … 「サンプルで試す」の地形データ（出典は下記・`sample/README.md`）
 

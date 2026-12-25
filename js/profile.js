@@ -22,6 +22,7 @@
       this.cursor = -1;    // 現在位置の点の番号（走行視点。-1＝なし）
       this.onHover = null; // (index | -1)
       this.onPick = null;  // (index)：クリック・ドラッグした地点（設定されている間だけ。走行視点）
+      this.gradeText = this.slopeText = null;   // 縦断勾配・地盤傾斜（°）を、選んだ単位の文字にする関数（app が設定する。Ver.1.50）
       new ResizeObserver(() => this.render()).observe(canvas);
       canvas.addEventListener('pointerdown', (e) => {
         const i = this.onPick && e.button === 0 ? this._indexAt(e, true) : -1;
@@ -193,11 +194,10 @@
         ctx.beginPath(); ctx.moveTo(x, M.t); ctx.lineTo(x, M.t + ph); ctx.stroke(); ctx.setLineDash([]);
         ctx.fillStyle = '#fff'; ctx.strokeStyle = colorOf(p.grade[h]); ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.arc(x, Y(p.road[h]), 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        const g = p.grade[h];
         const lines = [
           `距離 ${p.dist[h].toFixed(1)} m`,
           `地盤高 ${p.elev[h].toFixed(1)} m ／ 路面 ${p.road[h].toFixed(1)} m`,
-          `縦断勾配 ${g >= 0 ? '+' : ''}${g.toFixed(1)}°（${(Math.tan(g * Math.PI / 180) * 100).toFixed(0)}%）　地盤傾斜 ${p.slope[h] === p.slope[h] ? p.slope[h].toFixed(0) : '-'}°`,
+          `縦断勾配 ${this.gradeText(p.grade[h])}　地盤傾斜 ${this.slopeText(p.slope[h])}`,
           `想定切土高 ${p.cut[h].toFixed(1)} m・想定盛土高 ${p.fill[h].toFixed(1)} m`,
         ];
         if (p.stream[h] >= 0.45) lines.push('沢筋・水みちを横断');
