@@ -23,7 +23,6 @@
       this.onViewChange = null;
       this.hitTest = null;        // (sx, sy) => handle | null   ドラッグ可能な対象
       this.onDragHandle = null;   // (handle, x, y, phase)       phase: 'move' | 'end'
-      this.onPaint = null;        // (x, y, phase) 設定中は左ドラッグが「塗り」になる  phase: 'start' | 'move' | 'end'
       this.cursorAt = null;       // (sx, sy) => 'move' | 'pointer' | null   マウス位置のカーソル形状
       this.cacheLayers = 0;       // 先頭からこの数の層（地形の絵）は、見え方が変わらない間は描いた絵を使い回す（Ver.1.42）
       this.cacheKey = null;       // () => string  その層の見え方を決める状態の印（変わったら描き直す）
@@ -130,10 +129,8 @@
         if (ev.button !== 0) return;
         const [sx, sy] = this._pos(ev);
         const handle = this.hitTest ? this.hitTest(sx, sy) : null;
-        const paint = !handle && !!this.onPaint;
-        down = { sx, sy, cx: this.cx, cy: this.cy, moved: paint, handle, paint };
+        down = { sx, sy, cx: this.cx, cy: this.cy, moved: false, handle };
         c.setPointerCapture(ev.pointerId);
-        if (paint) { const [x, y] = this.toWorld(sx, sy); this.onPaint(x, y, 'start'); }
       });
       c.addEventListener('pointermove', (ev) => {
         const [sx, sy] = this._pos(ev);
@@ -142,10 +139,7 @@
             down.moved = true;
             if (!down.handle) c.classList.add('dragging');
           }
-          if (down.paint) {
-            const [x, y] = this.toWorld(sx, sy);
-            this.onPaint && this.onPaint(x, y, 'move');
-          } else if (down.moved) {
+          if (down.moved) {
             if (down.handle) {
               const [x, y] = this.toWorld(sx, sy);
               this.onDragHandle && this.onDragHandle(down.handle, x, y, 'move');
@@ -166,15 +160,11 @@
         c.classList.remove('dragging');
         const [sx, sy] = this._pos(ev);
         const [x, y] = this.toWorld(sx, sy);
-        if (d.paint) this.onPaint && this.onPaint(x, y, 'end');
-        else if (d.moved && d.handle) this.onDragHandle && this.onDragHandle(d.handle, x, y, 'end');
+        if (d.moved && d.handle) this.onDragHandle && this.onDragHandle(d.handle, x, y, 'end');
         else if (!d.moved && this.onClick) this.onClick(x, y, ev);
       };
       c.addEventListener('pointerup', up);
-      c.addEventListener('pointercancel', () => {
-        if (down && down.paint && this.onPaint) this.onPaint(NaN, NaN, 'end');
-        down = null; c.classList.remove('dragging');
-      });
+      c.addEventListener('pointercancel', () => { down = null; c.classList.remove('dragging'); });
       c.addEventListener('pointerleave', () => { if (!down) { this._setCursor(null); if (this.onHover) this.onHover(null); } });
       c.addEventListener('wheel', (ev) => {
         ev.preventDefault();

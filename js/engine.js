@@ -258,27 +258,32 @@
     return d;
   }
 
+  const BLOCK = 16;   // 縦の処理でまとめて扱う列の数（1列ずつだとメモリを飛び飛びに読むため、広い範囲で遅い）
   /** 半幅 r セルの箱型平滑（NaN対応・分離型） */
   function boxBlur(src, w, h, r) {
     const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
-    const pass = (inp, outp, len, count, idx) => {
-      const cs = new Float64Array(len + 1), cn = new Int32Array(len + 1);
-      for (let line = 0; line < count; line++) {
-        for (let i = 0; i < len; i++) {
-          const v = inp[idx(line, i)];
-          const ok = v === v;
-          cs[i + 1] = cs[i] + (ok ? v : 0); cn[i + 1] = cn[i] + (ok ? 1 : 0);
+    /** n 個並んだ m 本の列を B 本ずつ。at(line, i) の番地＝line*ls + i*is */
+    const pass = (inp, outp, n, m, ls, is, B) => {
+      const cs = new Float64Array((n + 1) * B), cn = new Int32Array((n + 1) * B);
+      for (let l0 = 0; l0 < m; l0 += B) {
+        const nb = Math.min(B, m - l0);
+        for (let i = 0; i < n; i++) {
+          for (let b = 0; b < nb; b++) {
+            const v = inp[(l0 + b) * ls + i * is], ok = v === v, q = i * B + b;
+            cs[q + B] = cs[q] + (ok ? v : 0); cn[q + B] = cn[q] + (ok ? 1 : 0);
+          }
         }
-        for (let i = 0; i < len; i++) {
-          const p = idx(line, i);
-          if (inp[p] !== inp[p]) { outp[p] = NaN; continue; }
-          const a = Math.max(0, i - r), b = Math.min(len, i + r + 1);
-          outp[p] = (cs[b] - cs[a]) / (cn[b] - cn[a]);
+        for (let i = 0; i < n; i++) {
+          const a = Math.max(0, i - r) * B, e = Math.min(n, i + r + 1) * B;
+          for (let b = 0; b < nb; b++) {
+            const p = (l0 + b) * ls + i * is;
+            outp[p] = inp[p] !== inp[p] ? NaN : (cs[e + b] - cs[a + b]) / (cn[e + b] - cn[a + b]);
+          }
         }
       }
     };
-    pass(src, tmp, w, h, (j, i) => j * w + i);
-    pass(tmp, out, h, w, (i, j) => j * w + i);
+    pass(src, tmp, w, h, w, 1, 1);
+    pass(tmp, out, h, w, 1, w, BLOCK);
     return out;
   }
 
@@ -349,7 +354,8 @@
   const STREAM_FORD = 0.45; // 洗い越しを置く・位置図に描く沢筋の沢筋スコア（集水面積 約 2,300m²＝0.23ha 以上）
   const BRANCH_A = 5000;     // 「渓流沿い」バッファの基準となる集水面積 m2
   const BRANCH_BUF = 12;     // 渓流沿いとみなす距離 m
-  const MAX_ANALYSIS_CELLS = 4e6;
+  const MAX_ANALYSIS_CELLS = 4e6;   // DEM 全体の解析格子の上限（0.5m の DEM なら約 400ha まで 1m）
+  const MAX_FOCUS_CELLS = 6e6;      // 事業エリアだけを細かく解析し直すときの格子の上限（外枠で約 600ha。約 400ha の区域が斜めの形でも 1m に収まるように）
 
   /**
    * 切り出した範囲の縁のうち、水が内側へ流れ込む所（内隣のセルが 5°相当以上低い）に、
@@ -608,7 +614,8 @@
   };
   const WATER_W = { weak: [1.5, 0.3], normal: [4, 0.8], strong: [10, 2] };
   const ND = 16;                // 進行方向の数（22.5°刻み）
-  const MAX_WINDOW_CELLS = 1.2e6;
+  const MAX_WINDOW_CELLS = 1.2e6;       // 路線の探索の窓の格子の上限（進行方向の数だけ記憶が要るため小さい。超えると格子を粗くする）
+  const MAX_GUIDE_CELLS = MAX_FOCUS_CELLS;  // 目安ライン・道から遠い場所の窓の上限（解析の格子のまま計算する。Ver.1.47。それまでは約30ha を超えると 2m 以上だった）
   const MAX_EXPANSIONS = 6e6;
   const TIME_LIMIT_MS = 60000;
   const HEUR_W = 1.25;          // 重み付きA*（高速化のため。最適値から最大25%の差）
@@ -691,40 +698,138 @@
     }
   }
 
-  /** 多角形・ブラシのエリアを窓 W 上のマスク（1=内側）にする */
+  /** 多角形のエリア（[{rings}]）を窓 W 上のマスク（1=内側）にする */
   function rasterizeAreas(W, areas) {
     const { w, h, res, ox, oy } = W;
     const mask = new Uint8Array(w * h);
-    const mark = (c, r) => { if (c >= 0 && r >= 0 && c < w && r < h) mask[r * w + c] = 1; };
-    const nearSeg = (a, b, d) => forCellsNearSeg(W, a, b, d, (q) => { mask[q] = 1; });
-    for (const ar of areas || []) {
-      if (ar.type === 'polygon') {
-        let ymin = Infinity, ymax = -Infinity;
-        for (const ring of ar.rings) for (const [, y] of ring) { if (y < ymin) ymin = y; if (y > ymax) ymax = y; }
-        const r0 = Math.max(0, Math.floor((oy - ymax) / res)), r1 = Math.min(h - 1, Math.ceil((oy - ymin) / res));
-        for (let r = r0; r <= r1; r++) {
-          const y = oy - r * res, xs = [];
-          for (const ring of ar.rings) {
-            for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-              const [ax, ay] = ring[j], [bx, by] = ring[i];
-              if ((ay > y) !== (by > y)) xs.push(ax + (y - ay) * (bx - ax) / (by - ay));
-            }
-          }
-          xs.sort((a, b) => a - b);
-          for (let k = 0; k + 1 < xs.length; k += 2) {
-            const ca = Math.ceil((xs[k] - ox) / res), cb = Math.floor((xs[k + 1] - ox) / res);
-            for (let c = Math.max(0, ca); c <= Math.min(w - 1, cb); c++) mark(c, r);
+    for (const { rings } of areas || []) {
+      const [, ymin, , ymax] = boxOf(rings);
+      const r0 = Math.max(0, Math.floor((oy - ymax) / res)), r1 = Math.min(h - 1, Math.ceil((oy - ymin) / res));
+      for (let r = r0; r <= r1; r++) {
+        const y = oy - r * res, xs = [];
+        for (const ring of rings) {
+          for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+            const [ax, ay] = ring[j], [bx, by] = ring[i];
+            if ((ay > y) !== (by > y)) xs.push(ax + (y - ay) * (bx - ax) / (by - ay));
           }
         }
-        // 細い部分の取りこぼし防止に輪郭線上も含める
-        for (const ring of ar.rings) for (let i = 0; i < ring.length; i++) nearSeg(ring[i], ring[(i + 1) % ring.length], res * 0.75);
-      } else if (ar.type === 'brush') {
-        const p = ar.pts;
-        if (p.length === 1) nearSeg(p[0], p[0], ar.r);
-        for (let i = 0; i + 1 < p.length; i++) nearSeg(p[i], p[i + 1], ar.r);
+        xs.sort((a, b) => a - b);
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+          const ca = Math.max(0, Math.ceil((xs[k] - ox) / res)), cb = Math.min(w - 1, Math.floor((xs[k + 1] - ox) / res));
+          if (cb >= ca) mask.fill(1, r * w + ca, r * w + cb + 1);
+        }
       }
+      // 細い部分の取りこぼし防止に輪郭線上も含める
+      for (const ring of rings) for (let i = 0; i < ring.length; i++) forCellsNearSeg(W, ring[i], ring[(i + 1) % ring.length], res * 0.75, (q) => { mask[q] = 1; });
     }
     return mask;
+  }
+
+  /** 折れ線・輪の一覧の外枠 [x0, y0, x1, y1] */
+  function boxOf(lines) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const l of lines) for (const [x, y] of l) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return [x0, y0, x1, y1];
+  }
+
+  /* ---------- 事業エリア（作業道を検討する範囲の上限。Ver.1.47） ----------
+   * 路線は、事業エリアの境界から内側へ buffer m 離れた範囲だけを通る（路線の中心線で測る）。外れてよいのは
+   * 起点・終点のまわりだけ：境界沿いの林道などへ接続できるよう、境界から SITE_TOL m 外まで点を置け、そこから内側へ入る口を開ける。
+   */
+  const SITE_TOL = 5;   // 境界のすぐ外の道へ接続できる距離 m（林道の端が区域の境界になっていることが多いため）
+  const SITE_CELLS = 4e6;
+  /** 印のあるセル（seed）までの正確な水平距離 m（Felzenszwalb の方法：横・縦の順に、放物線の下側の包絡線を求める） */
+  function exactDistance(seed, w, h, res) {
+    const INF = 1e12, n = Math.max(w, h), d = new Float32Array(w * h);
+    const f = new Float64Array(n), v = new Int32Array(n), t = new Float64Array(n + 1);
+    const pass = (len, o, st) => {
+      for (let q = 0; q < len; q++) f[q] = d[o + q * st];
+      let k = 0;
+      v[0] = 0; t[0] = -Infinity; t[1] = Infinity;
+      for (let q = 1; q < len; q++) {
+        let s;
+        for (;;) { const p = v[k]; s = (f[q] + q * q - f[p] - p * p) / (2 * (q - p)); if (s > t[k]) break; k--; }
+        k++; v[k] = q; t[k] = s; t[k + 1] = Infinity;
+      }
+      k = 0;
+      for (let q = 0; q < len; q++) { while (t[k + 1] < q) k++; const e = q - v[k]; d[o + q * st] = e * e + f[v[k]]; }
+    };
+    for (let q = 0; q < w * h; q++) d[q] = seed[q] ? 0 : INF;
+    for (let r = 0; r < h; r++) pass(w, r * w, 1);
+    for (let c = 0; c < w; c++) pass(h, c, w);
+    for (let q = 0; q < w * h; q++) d[q] = Math.sqrt(d[q]) * res;
+    return d;
+  }
+  /**
+   * 事業エリアの形を作る。areas：多角形の一覧 [{rings}]（null＝DEMデータの範囲）、rect：DEM の範囲 [x0, y0, x1, y1]。
+   * 複数の区画は1つにまとめ、外周からの距離だけを測る（隣り合う区画の境目では離さない）。
+   * → { rect, box 外枠, field: null | {w, h, res, ox, oy, depth: 境界から内側への距離（外は負）} }
+   */
+  function buildSite(areas, rect) {
+    if (!areas) return { rect, box: rect, field: null };
+    const b = boxOf(areas.flatMap((a) => a.rings));
+    const box = [Math.max(b[0], rect[0]), Math.max(b[1], rect[1]), Math.min(b[2], rect[2]), Math.min(b[3], rect[3])];
+    if (!(box[2] > box[0] && box[3] > box[1])) return { rect, box, field: null, none: true };   // DEM と重ならない
+    const res = Math.max(1, Math.sqrt((box[2] - box[0]) * (box[3] - box[1]) / SITE_CELLS)), pad = Math.ceil((SITE_TOL + 3) / res) + 2;
+    const w = Math.ceil((box[2] - box[0]) / res) + 2 * pad, h = Math.ceil((box[3] - box[1]) / res) + 2 * pad;
+    const F = { w, h, res, ox: box[0] - pad * res, oy: box[3] + pad * res };
+    const inS = rasterizeAreas(F, areas), out = inS.map((v) => 1 - v), depth = exactDistance(out, w, h, res), dOut = exactDistance(inS, w, h, res);
+    // マスクは輪郭線から 0.75 格子 外まで含むので、外のセルの中心は境界の 0.75〜1.75 格子 外にある（その真ん中を引く）
+    for (let q = 0; q < w * h; q++) depth[q] = inS[q] ? depth[q] - 1.25 * res : -dOut[q];
+    return { rect, box, field: Object.assign(F, { depth }) };
+  }
+  /** 点 (x, y) の、事業エリアの境界から内側への距離 m（外は負）。DEM の端も境界とみなす */
+  function siteDepth(S, x, y) {
+    if (S.none) return -Infinity;
+    const [x0, y0, x1, y1] = S.rect, e = Math.min(x - x0, x1 - x, y - y0, y1 - y), F = S.field;
+    if (!F) return e;
+    const c = Math.round((x - F.ox) / F.res), r = Math.round((F.oy - y) / F.res);
+    return c < 0 || r < 0 || c >= F.w || r >= F.h ? -Infinity : Math.min(e, F.depth[r * F.w + c]);
+  }
+  /** 境界から離す範囲（境界〜buffer m）の中でも通れる所か：起点・終点 keep のまわりの、内側へ入る口（d：siteDepth、res：格子） */
+  const siteOpen = (S, keep, x, y, d, res) => keep.some(([kx, ky]) => {
+    const e = Math.hypot(x - kx, y - ky);
+    return e < SITE_TOL + Math.max(2, res) || (d > -0.5 * res && e < S.buffer + SITE_TOL + 6);
+  });
+  /** 窓 W で、事業エリアの外と、境界から buffer m 以内を通行禁止にする */
+  function applySite(W, S, keep) {
+    const { w, h, res, base } = W;
+    for (let q = 0; q < w * h; q++) {
+      if (base[q] === Infinity) continue;
+      const [x, y] = W.cellXY(q), d = siteDepth(S, x, y);
+      if (d < S.buffer && !siteOpen(S, keep, x, y, d, res)) base[q] = Infinity;
+    }
+  }
+  /** 境界から buffer m 離した線（地図に点線で示す。通れる範囲の縁）→ { lines: 折れ線の一覧, empty: 通れる所がない } */
+  function siteLine(S) {
+    const B = S.buffer, F = S.field, [x0, y0, x1, y1] = S.rect;
+    if (S.none) return { lines: [], empty: true };
+    if (!F) {
+      const ok = x1 - x0 > 2 * B && y1 - y0 > 2 * B;
+      return { lines: ok && B > 0 ? [[[x0 + B, y0 + B], [x1 - B, y0 + B], [x1 - B, y1 - B], [x0 + B, y1 - B], [x0 + B, y0 + B]]] : [], empty: !ok };
+    }
+    const V = new Float32Array(F.w * F.h);
+    let empty = true;
+    for (let r = 0; r < F.h; r++) for (let c = 0; c < F.w; c++) {
+      const d = siteDepth(S, F.ox + c * F.res, F.oy - r * F.res);
+      if (d >= B) empty = false;
+      V[r * F.w + c] = Math.max(d, -1) / (B || 1);
+    }
+    if (empty || !(B > 0)) return { lines: [], empty };
+    return {
+      empty, lines: isoPolylines(V, F.w, F.h, 1, Infinity, 1, 1).filter((q) => q.pts.length > 3).map((q) => {
+        const p = q.pts.map(([c, r]) => [F.ox + c * F.res, F.oy - r * F.res]), m = p.length >> 1;
+        return simplifyDP(p.slice(0, m + 1), F.res * 0.5).concat(simplifyDP(p.slice(m), F.res * 0.5).slice(1));   // 輪は半分ずつ間引く（始点と終点が同じだと向きが決まらないため）
+      }),
+    };
+  }
+  /** 線 lines（[{pts, keep: 起点・終点}]）が、通れる範囲（事業エリアの境界から buffer m 内側）から外れるか。計算の格子の誤差の分は大目に見る */
+  function offSite(S, lines) {
+    const tol = 1 + (S.field ? S.field.res : 0);
+    return lines.map(({ pts, keep }) => densifyPts(pts, 2).some(([x, y]) => {
+      const d = siteDepth(S, x, y);
+      return d < S.buffer - tol && !siteOpen(S, keep, x, y, d + tol, tol);
+    }));
   }
 
   /** 路線どうしの交差禁止：ほかの道の中心線からこの距離以内は通れない（格子が粗いときは広げ、すり抜けを防ぐ） */
@@ -769,7 +874,7 @@
 
   /**
    * 窓グリッドに通行禁止エリアと、ほかの路線との関係を反映する。
-   * areas: [{type:'polygon', rings:[[[x,y],...],...]} | {type:'brush', pts:[[x,y],...], r}]
+   * areas: 回避エリア [{rings:[[[x,y],...],...]}]
    * avoid: {lines:[[[x,y],...],...], keep:[[x,y],...]}
    *   ほかの道（lines）は横切れない（交差・重なりの禁止。分岐・合流は T字・Y字で）。さらに 8m 以内は通りにくくして並走を避ける。
    *   自分の起点・経由点・終点（keep）のまわりは除く（そこで道に接続・分岐するため）。
@@ -796,25 +901,41 @@
     blockNearLines(W, lines, keep, crossBlockDist(W.res));
   }
 
-  /** 対象エリアの窓（目安ライン・道から遠い場所で共通）：エリアの角を含む窓 W と、その中の対象エリアのセル inT（DEM のないセルは除く）・その数 nT */
-  function targetWindow(A, targets, P) {
-    const corners = [];
-    for (const a of targets) for (const ring of (a.type === 'polygon' ? a.rings : [a.pts])) for (const p of ring) corners.push(p);
-    const W = buildWindow(A, corners, P), N = W.w * W.h, inT = rasterizeAreas(W, targets);
+  /**
+   * 対象エリアの窓（目安ライン・道から遠い場所で共通）：エリアを含む窓 W と、その中の対象エリアのセル inT（DEM のないセルと、
+   * 事業エリア site の外は除く）・その数 nT
+   */
+  function targetWindow(A, targets, P, site) {
+    let b = boxOf(targets.flatMap((a) => a.rings));
+    if (site) b = [Math.max(b[0], site.box[0]), Math.max(b[1], site.box[1]), Math.min(b[2], site.box[2]), Math.min(b[3], site.box[3])];
+    if (!(b[2] > b[0] && b[3] > b[1])) return { W: null, inT: null, nT: 0 };   // 重なりがない
+    const W = buildWindow(A, [[b[0], b[1]], [b[2], b[3]]], P, { cap: MAX_GUIDE_CELLS }), N = W.w * W.h, inT = rasterizeAreas(W, targets);
     let nT = 0;
-    for (let q = 0; q < N; q++) if (inT[q] && W.z[q] === W.z[q]) nT++; else inT[q] = 0;
+    for (let q = 0; q < N; q++) {
+      if (inT[q] && (W.z[q] !== W.z[q] || (site && siteDepth(site, ...W.cellXY(q)) < 0))) inT[q] = 0;
+      nT += inT[q];
+    }
     return { W, inT, nT };
   }
-  function buildWindow(A, pts, P) {
-    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
-    for (const [x, y] of pts) { xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); }
-    const span = Math.max(xmax - xmin, ymax - ymin);
-    const m = Math.max(150, 0.6 * span);
+  /**
+   * 点 pts を含む探索・計算の窓。まわりに max(150m, 広がりの6割) の余白を付ける。
+   * opt.clip：窓をこの外枠までにする（事業エリアの外は通らないので、その分だけ格子を細かく保てる）
+   * opt.cap ：格子の上限（省略時 MAX_WINDOW_CELLS）。余白を付けて MAX_WINDOW_CELLS を超えるなら余白を 150m に詰め、
+   *           それでも上限を超えるときだけ格子を粗くする
+   */
+  function buildWindow(A, pts, P, opt = {}) {
+    let [xmin, ymin, xmax, ymax] = boxOf([pts]);
+    const span = Math.max(xmax - xmin, ymax - ymin), cap = opt.cap || MAX_WINDOW_CELLS, C = opt.clip;
     const toI = (x) => Math.floor((x - A.x0) / A.res), toJ = (y) => Math.floor((A.y0 - y) / A.res);
-    const i0 = clamp(toI(xmin - m), 0, A.w - 1), i1 = clamp(toI(xmax + m), 0, A.w - 1);
-    const j0 = clamp(toJ(ymax + m), 0, A.h - 1), j1 = clamp(toJ(ymin - m), 0, A.h - 1);
+    let i0, i1, j0, j1;
+    for (const m of opt.cap ? [Math.max(150, 0.6 * span), 150] : [Math.max(150, 0.6 * span)]) {
+      const lim = (v, a, b) => (C ? clamp(v, a, b) : v);
+      i0 = clamp(toI(lim(xmin - m, C && C[0], C && C[2])), 0, A.w - 1); i1 = clamp(toI(lim(xmax + m, C && C[0], C && C[2])), 0, A.w - 1);
+      j0 = clamp(toJ(lim(ymax + m, C && C[1], C && C[3])), 0, A.h - 1); j1 = clamp(toJ(lim(ymin - m, C && C[1], C && C[3])), 0, A.h - 1);
+      if ((i1 - i0 + 1) * (j1 - j0 + 1) <= MAX_WINDOW_CELLS) break;
+    }
     let k = 1;
-    while (((i1 - i0) / k + 1) * ((j1 - j0) / k + 1) > MAX_WINDOW_CELLS) k++;
+    while (((i1 - i0) / k + 1) * ((j1 - j0) / k + 1) > cap) k++;
     const w = Math.floor((i1 - i0) / k) + 1, h = Math.floor((j1 - j0) / k) + 1, N = w * h;
     const z = new Float32Array(N), gx = new Float32Array(N), gy = new Float32Array(N);
     const slope = new Float32Array(N), base = new Float32Array(N), acc = new Float32Array(N);
@@ -1203,13 +1324,21 @@
   /**
    * 起点→(経由点)→終点 のルート探索
    * @param points [[x,y],...] world 座標
-   * @param opts   { areas, avoid, corridor, dem（想定切土高の横断に使う地盤） }
+   * @param opts   { areas（回避エリア）, avoid, site（事業エリア：buildSite の形に buffer を付けたもの。null なら範囲を限らない）, corridor, dem（想定切土高の横断に使う地盤） }
    */
   function route(A, points, params, progress, opts) {
     const P = mergeParams(params);
-    const o = opts || {};
-    const W = buildWindow(A, points, P);
+    const o = opts || {}, S = o.site || null;
+    if (S) {
+      for (let i = 0; i < points.length; i++) {
+        const d = siteDepth(S, ...points[i]), end = i === 0 || i === points.length - 1;
+        if (end ? d < -SITE_TOL - 1 : d < 0) return { ok: false, reason: 'outSite', index: i };
+        if (!end && d < S.buffer) return { ok: false, reason: 'siteEdge', index: i };   // 経由点は通過点なので、境界から離す範囲には置けない
+      }
+    }
+    const pad = SITE_TOL + 10, W = buildWindow(A, points, P, S ? { clip: [S.box[0] - pad, S.box[1] - pad, S.box[2] + pad, S.box[3] + pad] } : {});
     applyConstraints(W, o.areas, o.avoid);
+    if (S) applySite(W, S, [points[0], points[points.length - 1]]);
     const PR = buildPrimitives(W.res, P);
     const qs = points.map(([x, y]) => W.toCell(x, y));
     for (let i = 0; i < qs.length; i++) {
@@ -1941,23 +2070,34 @@
   const GUIDE_TOL = 0.25;  // 登る（下る）向きだけの道のりで、通ってきた最も高い（低い）所から許す逆向きの高さ（m。微地形の凸凹）
   const GUIDE_SNAP = 0.25;  // 目安ラインを等勾配へ寄せるときに動かせる距離の上限（×間隔）
   const GUIDE_SMOOTH = 25;  // 寄せる先の高さを決めるときに均す道のり（m。前後それぞれ）
-  /** 半径 R セルの正方形の中の最大値（sign=-1 で最小値）。分離型（横→縦） */
+  /**
+   * 半径 R セルの正方形の中の最大値（sign=-1 で最小値。NaN は数えない）。分離型（横→縦）。
+   * 幅 K=2R+1 ごとに区切り、区切りの頭から・末尾からの累積の最大を作って、窓の最大をその2つから求める（半径によらず速い）
+   */
   function runMax(src, w, h, R, sign) {
-    const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
-    const pass = (a, b, n, m, stride, step) => {
-      for (let i = 0; i < m; i++) {
-        for (let j = 0; j < n; j++) {
-          let best = -Infinity;
-          for (let k = Math.max(0, j - R); k <= Math.min(n - 1, j + R); k++) {
-            const v = a[i * stride + k * step] * sign;
-            if (v > best) best = v;
+    const tmp = new Float32Array(w * h), out = new Float32Array(w * h), K = 2 * R + 1;
+    const pass = (a, b, n, m, ls, is, B) => {
+      const len = n + 2 * R, g = new Float32Array(len * B), s = new Float32Array(len * B);   // 両端に R ずつ空き（-Infinity）
+      for (let l0 = 0; l0 < m; l0 += B) {
+        const nb = Math.min(B, m - l0);
+        for (let i = 0; i < len; i++) {
+          const j = i - R, inside = j >= 0 && j < n, head = i % K === 0;
+          for (let k = 0; k < nb; k++) {
+            let v = inside ? a[(l0 + k) * ls + j * is] * sign : -Infinity;
+            if (v !== v) v = -Infinity;
+            s[i * B + k] = v;
+            g[i * B + k] = head ? v : Math.max(g[(i - 1) * B + k], v);
           }
-          b[i * stride + j * step] = best * sign;
         }
+        for (let i = len - 2; i >= 0; i--) {
+          if (i % K === K - 1) continue;
+          for (let k = 0; k < nb; k++) { const q = i * B + k; if (s[q + B] > s[q]) s[q] = s[q + B]; }
+        }
+        for (let j = 0; j < n; j++) for (let k = 0; k < nb; k++) b[(l0 + k) * ls + j * is] = Math.max(s[j * B + k], g[(j + 2 * R) * B + k]) * sign;
       }
     };
-    pass(src, tmp, w, h, w, 1);
-    pass(tmp, out, h, w, 1, w);
+    pass(src, tmp, w, h, w, 1, 1);
+    pass(tmp, out, h, w, 1, w, BLOCK);
     return out;
   }
 
@@ -2092,7 +2232,7 @@
    *  道に横から近づく部分（水平 max(6m, 0.3×spacing) 以内）・道から 間隔/2 未満の所・短い切れ端（max(20m, spacing) 未満）は除く。
    * 物差し（Ver.1.21）：目安ラインのうち、20m あたりの勾配が縦断勾配の上限（14°）を超える長さの割合（道にできない所）と、
    *  「道から遠い場所」の割合（coverage）。前者は Ver.1.19〜1.20 のサンプル 31%・ほかの7地形 19〜52% → Ver.1.21 で 1〜7%。
-   * @param opts {spacing, targets:[area], roads:[[[x,y],...]], params}
+   * @param opts {spacing, targets:[{rings}], site 事業エリア（ラインは境界から buffer m 内側だけに引く）, roads:[[[x,y],...]], params}
    * @returns {ok, spacing, lines:[{level, z, pts, length, near 沢接近の区間, pieces 支線（自動）にする区切り}], total, nearTotal,
    *   areaHa, gridRes, steepLen 上限勾配を超える長さ（物差し）, used 基線として使った道の番号}
    */
@@ -2102,9 +2242,11 @@
     const targets = opts.targets || [];
     if (!targets.length) return { ok: false, reason: 'noTarget' };
     if (!(opts.roads || []).length) return { ok: false, reason: 'noRoads' };
-    const { W, inT, nT } = targetWindow(A, targets, P);
-    const { w, h, res, z, acc } = W, N = w * h;
+    const { W, inT, nT } = targetWindow(A, targets, P, opts.site);
     if (!nT) return { ok: false, reason: 'outside' };
+    const { w, h, res, z, acc } = W, N = w * h;
+    // 境界から離す範囲には引かない（路線を通せないため。面積 nT には数える）
+    if (opts.site && opts.site.buffer > 0) for (let q = 0; q < N; q++) if (inT[q] && siteDepth(opts.site, ...W.cellXY(q)) < opts.site.buffer) inT[q] = 0;
     // 道のセル（路面は平らなので、道の中心線から片側3m を道とみなし、中心線からの距離を初期値にする）。
     // rid＝いちばん近い道の番号（opts.roads の順）。斜面長と一緒に写し、対象エリアの斜面長を測り始めた道＝基線として使った道を返す
     const road = new Uint8Array(N), D = new Float32Array(N).fill(Infinity), cut = new Uint8Array(N), rid = new Int32Array(N).fill(-1);
@@ -2326,15 +2468,15 @@
    * link には内訳 why（Ver.1.21）：通っている「支線（自動）にできなかった区切り」（opts.fails）の理由のうち最も長いもの。
    *  detour＝道は見つかったが遠回り・ラインに沿わない、reach＝勾配などの条件の中で道が見つからない、cross＝交差する形しかない、
    *  stop＝「中止」で作成を打ち切り、まだ試していない（Ver.1.42）
-   * @param opts {targets, lines:[[[x,y],...]] 道, guides:[[[x,y],...]] 目安ライン, nearGuides 沢接近の区間,
+   * @param opts {targets, site 事業エリア, lines:[[[x,y],...]] 道, guides:[[[x,y],...]] 目安ライン, nearGuides 沢接近の区間,
    *   fails:[{pts, why}] できなかった区切り, spacing, params}
    * @returns {far 道から遠い場所の割合, thr, regions:[{x,y,ha,reason,why}], mask:{w,h,res,ox,oy,code:Uint8Array}}
    */
   function coverage(A, opts) {
     const S = clamp(opts.spacing || 30, 10, 200), P = mergeParams(opts.params);
-    const { W, inT, nT } = targetWindow(A, opts.targets, P);
-    const { w, h, res, z, slope, acc } = W, N = w * h;
+    const { W, inT, nT } = targetWindow(A, opts.targets, P, opts.site);
     if (!nT) return { far: 0, thr: 0.75 * S, regions: [], mask: null };
+    const { w, h, res, z, slope, acc } = W, N = w * h;
     const d = new Float32Array(N).fill(Infinity), seeds = [];
     for (const line of opts.lines || []) {
       for (let i = 0; i + 1 < line.length; i++) {
@@ -2411,7 +2553,7 @@
    * 高さが近く（高低差 ÷ tan(縦断勾配の目安) が直線距離以下）、短くつなげる点。急斜面で高さの違う道どうしを
    * 緩くつなぐと親の道に沿った長い並走路になるため（30°の斜面で 8°で登る道は等高線と約14°しか開かない）、
    * ラインと同じくらいの高さを通る道から T字で分かれる所を優先する。
-   * @param opts {lines:[{pts}], roads:[{pts, ref}], used:[[x,y]] 既存の分岐点, k 候補数, params}
+   * @param opts {lines:[{pts}], roads:[{pts, ref}], site 事業エリア（外の道からは分岐しない）, used:[[x,y]] 既存の分岐点, k 候補数, params}
    * @returns lines ごとの候補の配列（良い順）[{start, via: E, goal: 反対の端, ref, conn: 接続の道の長さの目安}]
    */
   function branchPlan(A, opts) {
@@ -2426,7 +2568,8 @@
       }
       return out;
     };
-    const roads = (opts.roads || []).map((r) => ({ pts: resample(r.pts, 2), ref: r.ref }));
+    const canStart = opts.site ? (p) => siteDepth(opts.site, p[0], p[1]) >= -SITE_TOL : () => true;
+    const roads = (opts.roads || []).map((r) => ({ pts: resample(r.pts, 2).filter(canStart), ref: r.ref }));
     // ほかの分岐点の近くには分岐点を置かない（分岐が1か所に重なり、短い区間で折り返して交差するのを防ぐ）。
     // 接続の道は最低 MIN_D の長さを持たせる。候補どうしも SEP 以上離して、別の場所から試せるようにする
     const SEP = 15, MIN_D = 6, K = opts.k || 4, used = opts.used || [];
@@ -2570,8 +2713,8 @@
   // Heap〜flowAccumulation は内部の部品（Node での検証用に公開）
   G.SDEngine = {
     Heap, downsample, smooth121, forEachGradient, flowAccumulation,
-    buildAnalysis, fineFactor, MAX_ANALYSIS_CELLS, buildDisplay, buildStreamImage, buildRoadImage, contours, planLines,
-    route, evaluate, drainPlan, drainSpacing, DRAIN_TYPE, guideLines, coverage, branchPlan, makeSample, sampleBilinear, sampleNearest,
+    buildAnalysis, fineFactor, MAX_ANALYSIS_CELLS, MAX_FOCUS_CELLS, buildDisplay, buildStreamImage, buildRoadImage, contours, planLines,
+    route, evaluate, drainPlan, drainSpacing, DRAIN_TYPE, guideLines, coverage, branchPlan, SITE_TOL, buildSite, siteDepth, siteLine, offSite, makeSample, sampleBilinear, sampleNearest,
     XS, xsSide, crossSection, earthwork, bracket, nearestIndex, profileAt, niceStep,
     DEFAULT_PARAMS, SLOPE_CLASSES,
   };

@@ -8,17 +8,30 @@ importScripts('../lib/geotiff.js', '../lib/proj4.js', 'crs.js', 'engine.js');
 
 const MAX_DEM_CELLS = 64e6; // これを超える場合は読込時に間引く（約 256MB）
 let AN = null;    // 解析グリッド（DEM 全体。広いDEMでは 1m より粗い）
-let DEM = null;   // 読み込んだDEM（横断・土量と想定切土高の地盤〔0.5m のまま〕。広いDEMでは対象エリアの解析し直しにも使う）
-let AD = null;    // 対象エリアとそのまわりを 1m で解析し直したグリッド（なければ null）
-const FOCUS_MARGIN = [300, 250, 200, 150, 100];   // 対象エリアのまわりに含める幅 m（広すぎるときは狭める）
+let DEM = null;   // 読み込んだDEM（横断・土量と想定切土高の地盤〔0.5m のまま〕。広いDEMでは事業エリアの解析し直しにも使う）
+let AD = null;    // 事業エリアとそのまわりを細かく（1m など）解析し直したグリッド（なければ null）
+let SITE = null;  // 事業エリア（SDEngine.buildSite の形＋buffer：境界から離す距離 m）。null なら範囲を限らない
+const FOCUS_MARGIN = [300, 250, 200, 150, 110, 60, 30];   // 事業エリアのまわりに含める幅 m（広すぎるときは狭める。3D は 100m 外まで見せる）
 
-/** 点がすべて 1m の解析範囲（縁から 5m 内側）に入っていれば AD、そうでなければ全体の AN を使う */
+/** グリッドの範囲 [西, 南, 東, 北] */
+const extent = (g) => [g.x0, g.y0 - g.h * g.res, g.x0 + g.w * g.res, g.y0];
+/**
+ * 点がすべて AD の範囲（縁から 5m 内側）に入っていれば AD、そうでなければ全体の AN を使う。
+ * DEM の端と重なる縁は限らない（端ぎりぎりの点や、DEM の外まで描いたエリアのため）
+ */
 function pick(pts) {
   if (!AD || !pts.length) return AN;
-  const e = 5, x0 = AD.x0 + e, x1 = AD.x0 + AD.w * AD.res - e, y0 = AD.y0 - e, y1 = AD.y0 - AD.h * AD.res + e;
-  return pts.every(([x, y]) => x >= x0 && x <= x1 && y <= y0 && y >= y1) ? AD : AN;
+  const d = extent(DEM), a = extent(AD);
+  const [x0, y0, x1, y1] = a.map((v, i) => (Math.abs(v - d[i]) < AD.res ? (i < 2 ? -Infinity : Infinity) : v + (i < 2 ? 5 : -5)));
+  return pts.every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1) ? AD : AN;
 }
-const ringPts = (list) => list.flatMap((a) => (a.type === 'polygon' ? a.rings.flat() : a.pts));
+/** 対象エリア（多角形）の計算に使う解析：事業エリアからはみ出した部分は計算しないので、外枠を事業エリアまでに切って選ぶ */
+function pickTargets(targets) {
+  const pts = (targets || []).flatMap((a) => a.rings.flat());
+  if (!SITE) return pick(pts);
+  const [x0, y0, x1, y1] = SITE.box, lim = (v, a, b) => Math.min(b, Math.max(a, v));
+  return pick(pts.map(([x, y]) => [lim(x, x0, x1), lim(y, y0, y1)]));
+}
 
 const handlers = {
   async loadFiles(msg, progress) {
@@ -44,7 +57,7 @@ const handlers = {
     return prepare(dem, progress);
   },
   clear() {
-    AN = DEM = AD = null; // DEMデータの削除（メモリを解放）
+    AN = DEM = AD = SITE = null; // DEMデータの削除（メモリを解放）
     return { value: true };
   },
   contours(msg) {
@@ -67,43 +80,60 @@ const handlers = {
     };
   },
   /**
-   * 対象エリアとそのまわり（FOCUS_MARGIN）を 1m 格子で解析し直す（全体の解析が 1m より粗い広いDEMのとき）。
-   * boxes：対象エリアの外枠 [x0, y0, x1, y1] の一覧。空なら解除する。
+   * 事業エリアを決める（Ver.1.47）。areas：多角形の一覧（null＝DEMデータの範囲）、buffer：境界から離す距離 m。
+   * → 境界から離した線（地図の点線）と、通れる所がないか。none：事業エリアなし（範囲を限らない）
+   */
+  site(msg) {
+    need();
+    SITE = null;
+    if (msg.none) return { value: { lines: [], empty: false } };
+    SITE = SDEngine.buildSite(msg.areas, extent(DEM));
+    SITE.buffer = msg.buffer;
+    return { value: SDEngine.siteLine(SITE) };
+  },
+  /** 路線（{pts, keep:[起点, 終点]} の一覧）が、事業エリアの通れる範囲から外れるか */
+  offSite(msg) {
+    return { value: SITE ? SDEngine.offSite(SITE, msg.lines) : msg.lines.map(() => false) };
+  },
+  /**
+   * 事業エリアとそのまわり（FOCUS_MARGIN）を、広さに応じた細かさ（約400haまで 1m）で解析し直す（全体の解析がそれより粗い広いDEMのとき）。
+   * boxes：事業エリアの外枠 [x0, y0, x1, y1] の一覧。空なら解除する。
    */
   focus(msg, progress) {
     need();
     AD = null;
     const boxes = msg.boxes || [];
     const r = DEM.res, f = SDEngine.fineFactor(r);
-    if (AN.factor <= f || !boxes.length) return { value: null };   // 全体がもう 1m で解析されている
+    if (AN.factor <= f || !boxes.length) return { value: null };   // 全体がもう細かく解析されている
     let X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
     for (const [a, b, c, d] of boxes) { X0 = Math.min(X0, a); Y0 = Math.min(Y0, b); X1 = Math.max(X1, c); Y1 = Math.max(Y1, d); }
-    let win = null, margin = 0;
-    for (const m of FOCUS_MARGIN) {
-      const i0 = Math.max(0, Math.floor((X0 - m - DEM.x0) / r)), i1 = Math.min(DEM.w, Math.ceil((X1 + m - DEM.x0) / r));
-      const j0 = Math.max(0, Math.floor((DEM.y0 - Y1 - m) / r)), j1 = Math.min(DEM.h, Math.ceil((DEM.y0 - Y0 + m) / r));
-      if (i1 - i0 < 8 || j1 - j0 < 8) return { value: null };
-      win = { i0, i1, j0, j1 }; margin = m;
-      if (((i1 - i0) / f) * ((j1 - j0) / f) <= SDEngine.MAX_ANALYSIS_CELLS) break;
+    const windowOf = (m) => ({
+      i0: Math.max(0, Math.floor((X0 - m - DEM.x0) / r)), i1: Math.min(DEM.w, Math.ceil((X1 + m - DEM.x0) / r)),
+      j0: Math.max(0, Math.floor((DEM.y0 - Y1 - m) / r)), j1: Math.min(DEM.h, Math.ceil((DEM.y0 - Y0 + m) / r)), m,
+    });
+    // 細かい格子から順に、上限に収まる一番広い余白を探す（格子の細かさを優先する）
+    let ff = f, win = null;
+    for (; r * ff < AN.res - 1e-6; ff++) {
+      win = FOCUS_MARGIN.map(windowOf).find((q) => ((q.i1 - q.i0) / ff) * ((q.j1 - q.j0) / ff) <= SDEngine.MAX_FOCUS_CELLS);
+      if (win) break;
     }
+    if (!win) return { value: null };   // 全体の解析より細かくできない（事業エリアが広い）
     const { i0, i1, j0, j1 } = win, w = i1 - i0, h = j1 - j0;
-    let ff = f;
-    while ((w / ff) * (h / ff) > SDEngine.MAX_ANALYSIS_CELLS) ff++;
-    if (r * ff >= AN.res - 1e-6) return { value: { tooWide: true } };   // 全体の解析より細かくできない（対象エリアが広すぎる）
-    progress('対象エリアを 1m 格子で解析し直し中…', 0.05);
+    if (w < 8 || h < 8) return { value: null };
+    progress('事業エリアを細かく解析し直し中…', 0.05);
     const data = new Float32Array(w * h);
     for (let j = 0; j < h; j++) data.set(DEM.data.subarray((j0 + j) * DEM.w + i0, (j0 + j) * DEM.w + i1), j * w);
     const sub = { data, w, h, res: r, x0: DEM.x0 + i0 * r, y0: DEM.y0 - j0 * r };
-    AD = SDEngine.buildAnalysis(sub, (t, q) => progress('対象エリアを細かく解析中：' + t, q), { f: ff, inflow: AN, noRoads: true });
+    AD = SDEngine.buildAnalysis(sub, (t, q) => progress('事業エリアを細かく解析中：' + t, q), { f: ff, inflow: AN, noRoads: true });
     const img = SDEngine.buildStreamImage(AD);
     return {
-      value: { res: AD.res, margin, x0: AD.x0, y0: AD.y0, x1: AD.x0 + AD.w * AD.res, y1: AD.y0 - AD.h * AD.res, stream: { w: AD.w, h: AD.h, res: AD.res, x0: AD.x0, y0: AD.y0, img } },
+      value: { res: AD.res, stream: { w: AD.w, h: AD.h, res: AD.res, x0: AD.x0, y0: AD.y0, img } },
       transfer: [img.buffer],
     };
   },
   /**
    * 3D表示の地形（Ver.1.30）：範囲 box [x0, y0, x1, y1]（南西・北東）の高さを、頂点が maxVerts 以下になる間隔で返す。
-   * 1m で解析し直した範囲（AD）に収まればその値、そうでなければ全体の解析格子（AN）から双一次補間で取る。
+   * 事業エリアを解析し直した範囲（AD）に収まればその値、そうでなければ全体の解析格子（AN）から双一次補間で取る。
    * 行は北から南、列は西から東の順。データのない所は NaN。
    */
   mesh(msg) {
@@ -128,17 +158,17 @@ const handlers = {
   },
   guides(msg) {
     need();
-    return { value: SDEngine.guideLines(pick(ringPts(msg.targets || [])), msg) };
+    return { value: SDEngine.guideLines(pickTargets(msg.targets), Object.assign(msg, { site: SITE })) };
   },
   /** 道から遠い場所と、その理由（道から斜面に沿って 間隔×0.75 より遠い所） */
   coverage(msg) {
     need();
-    const c = SDEngine.coverage(pick(ringPts(msg.targets || [])), msg);
+    const c = SDEngine.coverage(pickTargets(msg.targets), Object.assign(msg, { site: SITE }));
     return { value: c, transfer: c.mask ? [c.mask.code.buffer] : [] };
   },
   branchPlan(msg) {
     need();
-    return { value: SDEngine.branchPlan(pick(msg.lines.flatMap((l) => l.pts)), msg) };
+    return { value: SDEngine.branchPlan(pick(msg.lines.flatMap((l) => l.pts)), Object.assign(msg, { site: SITE })) };
   },
   /** 保存した路線の線形を評価し直す（プロジェクトを開くとき。探索はしないので保存時の形のまま） */
   evaluate(msg) {
@@ -146,7 +176,7 @@ const handlers = {
     const ev = SDEngine.evaluate(pick(msg.line), msg.line, msg.params, msg.switchbacks || [], DEM);
     return { value: ev, transfer: Object.values(ev.profile).map((a) => a.buffer) };
   },
-  /** 平面位置図の等高線・沢筋（Ver.1.38。枠 box が 1m の解析範囲に収まれば AD） */
+  /** 平面位置図の等高線・沢筋（Ver.1.38。枠 box が AD の範囲に収まれば AD） */
   planLines(msg) {
     need();
     const { box } = msg;
@@ -159,7 +189,7 @@ const handlers = {
   },
   route(msg, progress) {
     need();
-    const r = SDEngine.route(pick(msg.points), msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid, corridor: msg.corridor, dem: DEM });
+    const r = SDEngine.route(pick(msg.points), msg.points, msg.params, progress, { areas: msg.areas, avoid: msg.avoid, site: SITE, corridor: msg.corridor, dem: DEM });
     const transfer = r.profile ? Object.values(r.profile).map((a) => a.buffer) : [];
     return { value: r, transfer };
   },
@@ -184,7 +214,7 @@ self.onmessage = async (e) => {
 
 function prepare(dem, progress) {
   AN = SDEngine.buildAnalysis(dem, progress);
-  AD = null;
+  AD = SITE = null;
   DEM = dem;   // 横断・土量は 0.5m のまま使う（Ver.1.36。Float32 で、400ha の 0.5m DEM なら約 64MB）
   progress('陰影起伏図・傾斜区分図を作成中…', 0.75);
   const D = SDEngine.buildDisplay(dem);

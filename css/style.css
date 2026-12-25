@@ -127,13 +127,14 @@ input[type=number] { --d: 5; width: calc(var(--d) * 1ch + 38px); font-variant-nu
 
 /* ルート設計 */
 .tool-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.tool {
+.tool, .tool-btn {
   display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 4px;
-  border: 1px solid var(--line); background: #fff; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+  border: 1px solid var(--line); background: #fff; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; color: inherit;
 }
-.tool:hover { border-color: var(--forest-2); }
-.tool.active { background: var(--forest); border-color: var(--forest); color: #fff; }
-.tool:disabled { opacity: .45; cursor: not-allowed; }
+.tool-row.two > * { font-size: 12.5px; padding: 8px 2px; gap: 3px; white-space: nowrap; }
+.tool:hover, .tool-btn:hover { border-color: var(--forest-2); }
+.tool.active, .tool-btn[aria-pressed=true] { background: var(--forest); border-color: var(--forest); color: #fff; }
+.tool:disabled, .tool-btn:disabled { opacity: .45; cursor: not-allowed; }
 .dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
 .dot-start { background: var(--start); } .dot-via { background: var(--via); } .dot-goal { background: var(--goal); }
 .hint { margin: 8px 0; font-size: 12px; background: var(--forest-3); color: var(--forest); border-radius: 6px; padding: 7px 9px; line-height: 1.5; }
@@ -283,9 +284,8 @@ input[type=number] { --d: 5; width: calc(var(--d) * 1ch + 38px); font-variant-nu
   /* 右上の「表示・凡例」パネルと重ならないよう、その幅（--lp-space：app.js が監視して設定）を除いた範囲の中央へ */
   padding: 12px calc(16px + var(--lp-space, 0px)) 12px 16px; transition: padding .15s ease;
   overflow-y: auto;   /* 画面の縦が低いときは、案内のカードをスクロールで見られるように */
-  container-type: inline-size;   /* 地図の幅で表を詰める（下の @container） */
 }
-.empty-card { background: #fff; border-radius: 16px; padding: 14px 20px 10px; max-width: 860px; box-sizing: border-box; text-align: center; box-shadow: var(--shadow); }
+.empty-card { background: #fff; border-radius: 16px; padding: 14px 20px 10px; max-width: 700px; box-sizing: border-box; text-align: center; box-shadow: var(--shadow); }
 .empty-card h3 { margin: 2px 0 6px; color: var(--forest); }
 .empty-card p { color: var(--ink-2); line-height: 1.65; font-size: 13px; margin: 6px 0; }
 .ico-mtn { width: 20px; height: 15px; display: block; }   /* 山のアイコン（#icoMtn） */
@@ -293,32 +293,12 @@ input[type=number] { --d: 5; width: calc(var(--d) * 1ch + 38px); font-variant-nu
 /* DEMの大きさの目安（読み込む前に目に入る、地図中央の案内の中） */
 .dem-size { text-align: left; background: var(--forest-3); border-radius: 10px; padding: 8px 10px 2px; margin: 4px 0 8px; }
 .dem-size .ds-h { font-size: 12px; font-weight: 700; color: var(--forest); margin-bottom: 4px; }
-.size-table { width: 100%; border-collapse: collapse; font-size: 11px; line-height: 1.4; background: #fff; margin: 4px 0 6px; }
-.size-table th, .size-table td { border: 1px solid #c9d6cd; padding: 3px 4px; text-align: left; vertical-align: middle; color: var(--ink); }
-.size-table thead th { background: #f2f5f3; color: var(--forest); text-align: center; font-weight: 700; }
-.size-table tbody th, .size-table td:nth-child(2) { font-weight: 700; }
-.size-table tbody th, .size-table .st-k, .size-table .st-ok, .size-table .st-ng { white-space: nowrap; }
-.size-table b { color: var(--forest); }
-/* 使える機能（Ver.1.28）：指定あり／なしの見出しは緑、路線の種類は凡例と同じ系統の淡い色、○×は中央に */
-.size-table thead .st-grp { background: #e3ece6; }
-.size-table thead .st-k { padding: 3px 2px; line-height: 1.2; }
-.size-table thead .k-main { background: #dcdedd; color: var(--c-main); }
-.size-table thead .k-branch { background: #d3e0f7; color: var(--c-branch); }
-.size-table thead .k-guide { background: #fdf0c8; color: #8a5a00; }
-.size-table thead .k-auto { background: #e9dcfb; color: var(--c-auto); }
-.size-table thead .k-3d { background: #f6e3cc; color: #8a5420; }   /* 3D（Ver.1.34。のり面の色に近い土の色） */
-.size-table .st-ok, .size-table .st-ng { text-align: center; padding: 2px; font-size: 14px; font-weight: 700; -webkit-text-stroke: .7px currentColor; }
-.size-table .st-ng { color: var(--ng); background: #fdf1f5; }
+.size-table { width: 100%; max-width: 520px; border-collapse: collapse; font-size: 12.5px; line-height: 1.4; background: #fff; margin: 6px auto 8px; }
+.size-table th, .size-table td { border: 1px solid #c9d6cd; padding: 4px 8px; text-align: center; vertical-align: middle; color: var(--ink); white-space: nowrap; }
+.size-table thead th { background: #f2f5f3; color: var(--forest); }
+.size-table .fine { background: #e3f2e7; color: var(--forest); font-weight: 700; }   /* 最も細かい 1m */
 .size-notes { margin: 4px 0 6px; padding-left: 1.3em; font-size: 11px; line-height: 1.55; color: var(--ink-2); }
 .size-notes li { list-style: '※ '; margin: 2px 0; }
-/* 地図が狭い（1280px 幅の画面など）ときは、カード・表の余白と文字を詰めて、横にはみ出さないようにする（Windows の幅広の文字でも。Ver.1.42） */
-@container (max-width: 640px) {
-  .empty-card { padding-left: 12px; padding-right: 12px; }
-  .dem-size { padding-left: 6px; padding-right: 6px; }
-  .size-table { font-size: 10.5px; }
-  .size-table th, .size-table td, .size-table thead .st-k { padding: 2px; }
-  .size-table .st-ok, .size-table .st-ng { font-size: 12.5px; }
-}
 .help-size { margin-top: 6px; padding-bottom: 6px; }
 /* 開き方の案内（Ver.1.39）：ドラッグ＆ドロップの枠と、上部バーのボタンを指し示す［…］（同じボタンを2組並べない） */
 .empty-drop { border: 2px dashed #a9c8b6; border-radius: 12px; background: #f6faf7; padding: 9px 14px 10px; margin: 6px 0 8px; }
@@ -440,6 +420,13 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .acc-body { padding: 10px 14px 12px; }
 .acc-lead { font-size: 11.5px; color: var(--muted); margin: 0 0 8px; line-height: 1.55; }
 .next-step { margin-top: 4px; }
+.go-hint { margin: 5px 0 0; text-align: center; color: #7a4100; }
+/* 事業エリア（必須）：選ぶまでは欄を目立たせる */
+.acc.need { border-color: #ffa94d; box-shadow: 0 0 0 2px rgba(255, 169, 77, .35); }
+.acc.need .acc-badge { background: #ffd43b; color: #3b2f00; }
+.site-buf { display: flex; align-items: center; gap: 4px; margin: 8px 0 2px; font-size: 12px; }
+.site-buf label { display: flex; align-items: center; gap: 6px; }
+.site-buf input { --d: 2; }
 
 .btn-danger:hover:not(:disabled) { color: var(--ng); border-color: var(--ng); }
 .credit { float: left; margin-top: 8px; font-size: 12px; color: var(--muted); letter-spacing: .04em; }
@@ -448,7 +435,8 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .sub-info { margin-top: 8px; line-height: 1.55; color: var(--ink-2); }
 .sub-info:empty { display: none; }
 .btn-row.tight { margin-top: 6px; justify-content: flex-start; flex-wrap: wrap; }
-.tool-row.two { grid-template-columns: repeat(2, 1fr); }
+.tool-row.two { grid-template-columns: 1fr 1.3fr; }
+.tool-row .wide { grid-column: 1 / -1; }
 .item-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; }
 .item-list li { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 6px; border: 1px solid transparent; }
 .item-list li + li { margin-top: 2px; }
@@ -469,7 +457,8 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .sw-cand { background: var(--c-cand); height: 6px; }
 .sw-water { background: var(--water); height: 6px; opacity: .7; }
 .sw-area { display: inline-block; width: 13px; height: 13px; border-radius: 3px; flex: none; vertical-align: middle; }
-.sw-avoid { background: rgba(214, 51, 108, .35); border: 1.5px dashed #c2255c; }
+.sw-site { border: 2.5px solid #e03131; }
+.sw-avoid { background: repeating-linear-gradient(135deg, rgba(194, 37, 92, .55) 0 1px, transparent 1px 4px), rgba(240, 101, 149, .3); border: 1.5px solid #c2255c; }
 .sw-target { background: rgba(47, 158, 68, .3); border: 1.5px solid #2b8a3e; }
 .ln-main { background: var(--c-main); height: 5px; }
 .ln-branch { background: var(--c-branch); height: 4px; }
@@ -565,10 +554,7 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
   color: #fff; border-radius: 12px; box-shadow: var(--shadow); font-size: 12.5px; white-space: nowrap;
 }
 .draw-text b { color: #ffd8a8; }
-.draw-brush { display: flex; align-items: center; gap: 6px; }
-.draw-brush input { width: 110px; accent-color: #ffa94d; }
 .draw-bar .btn:not(.btn-primary) { background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.3); }
-.map-canvas.painting { cursor: cell; }
 
 /* ---------- ルート設計：① 探索 ② 探索結果 ③ 探索条件 ---------- */
 .panel-title small, .acc-title small { font-size: 11px; font-weight: 500; color: var(--muted); margin-left: 2px; }
