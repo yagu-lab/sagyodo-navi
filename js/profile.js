@@ -197,8 +197,8 @@
         const lines = [
           `距離 ${p.dist[h].toFixed(1)} m`,
           `地盤高 ${p.elev[h].toFixed(1)} m ／ 路面 ${p.road[h].toFixed(1)} m`,
-          `縦断勾配 ${g >= 0 ? '+' : ''}${g.toFixed(1)}°（${(Math.tan(g * Math.PI / 180) * 100).toFixed(0)}%）`,
-          `地盤傾斜 ${p.slope[h] === p.slope[h] ? p.slope[h].toFixed(0) : '-'}°　想定切土高 ${p.cut[h].toFixed(1)} m`,
+          `縦断勾配 ${g >= 0 ? '+' : ''}${g.toFixed(1)}°（${(Math.tan(g * Math.PI / 180) * 100).toFixed(0)}%）　地盤傾斜 ${p.slope[h] === p.slope[h] ? p.slope[h].toFixed(0) : '-'}°`,
+          `想定切土高 ${p.cut[h].toFixed(1)} m・想定盛土高 ${p.fill[h].toFixed(1)} m`,
         ];
         if (p.stream[h] >= 0.45) lines.push('沢筋・水みちを横断');
         if (sbs.some((d) => Math.abs(d - p.dist[h]) <= 8)) lines.push('スイッチバック（切り返し）地点');
@@ -206,7 +206,7 @@
         if (dq) lines.push(`推奨：${dq.label}`);
         ctx.font = `12px ${FONT}`;
         const tw = Math.max(...lines.map((s) => ctx.measureText(s).width)) + 16, th = lines.length * 17 + 10;
-        let tx = x + 12; if (tx + tw > W - 4) tx = x - 12 - tw;
+        let tx = x + 12; if (tx + tw > W - 4) tx = Math.max(4, x - 12 - tw);   // 右に入らなければ左へ（狭い画面でも左端で切らない）
         const ty = M.t + 6;
         ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.strokeStyle = '#c9d2cc'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.roundRect ? ctx.roundRect(tx, ty, tw, th, 6) : ctx.rect(tx, ty, tw, th); ctx.fill(); ctx.stroke();

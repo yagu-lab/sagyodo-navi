@@ -722,10 +722,9 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-head .file-group { margin: 0; }
 /* 帯の下：1280×800 の画面までスクロールなしで収まる。もっと低い画面では、この欄ごと縦にスクロールする（横断図のカードは最低 340px を保ち、図を小さくしすぎない） */
 .xs-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 18px; }
-@media (max-height: 860px) { .xs-body { gap: 10px; padding: 10px 20px 12px; } }
 .xs-box { flex: none; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 1px 3px rgba(20, 40, 30, .05); }
-/* 土量の集計：1行目＝延長・測点・切土・盛土・差引と注意、2行目＝釣り合わせ参考と土量の変化率 C */
-.xs-sum { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px; }
+/* 土量の集計：1行目＝延長・測点・切土・盛土・差引・盛土高と注意、2行目＝路面を下げる目安の条件と土量の変化率 C、3行目＝その条件の下げ幅と土量・切土高（Ver.1.49） */
+.xs-sum { display: flex; flex-direction: column; gap: 7px; padding: 9px 16px; }
 .xs-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; flex-wrap: wrap; }
 .xs-stats { display: flex; align-items: baseline; gap: 4px 18px; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
 .xs-stats b { font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -736,9 +735,23 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-judge.j-short { background: #dcebf6; color: #1d4f7a; }    /* 不足 */
 .xs-judge.j-even { background: var(--forest-3); color: var(--forest); }
 .xs-warn { margin: 0; font-size: 12px; color: #8a5a00; }
-.xs-bal { font-size: 12.5px; background: #e7f3f5; border-left: 3px solid #1f7a8c; padding: 3px 10px; border-radius: 4px; color: #134e5a; }
-.xs-bal b { font-variant-numeric: tabular-nums; }
-.xs-c { display: flex; align-items: center; gap: 4px; font-size: 12.5px; }
+.xs-row:has(.xs-goal) { flex-wrap: nowrap; }
+.xs-goal { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: 12.5px; white-space: nowrap; }
+.xs-goal small { min-width: 0; font-size: 11px; line-height: 1.35; color: var(--ink-2); white-space: normal; }   /* 使うときの注意（狭い画面では2行） */
+.xs-goal .info-dot { margin-left: -4px; }
+.xs-goal label { display: inline-flex; align-items: center; gap: 4px; }
+.xs-goal .seg-btns { flex: none; }
+.xs-goal .mini { --d: 5; }   /* 余らせたい土量（99999 m³ まで） */
+.xs-low { display: flex; flex-wrap: wrap; gap: 0 20px; background: #e7f3f5; border-left: 3px solid #1f7a8c; padding: 3px 10px; border-radius: 4px; color: #134e5a; font-size: 12.5px; }
+.xs-low:empty { display: none; }
+.xs-low b { font-variant-numeric: tabular-nums; }
+.xs-low .low-ng { color: #a51140; }   /* 3m 下げても条件を満たせない */
+.xs-low .low-up { color: #a04e00; }   /* 切土高の目安を超える測点が、いまより増える */
+/* 盛土高の段階（1m 超は橙・2m 超は赤。横断図の数値・走行視点） */
+.fl1 { color: #a04e00; } .fl2 { color: #a51140; }
+.xs-stats .tag { font-size: 11.5px; }
+.xs-lim { font-style: normal; font-size: 10px; color: #0b5563; border: 1px solid #9cc4cb; border-radius: 4px; padding: 0 3px; margin-right: 3px; }   /* 限界勾配 1:1 の印（測点の表） */
+.xs-c { flex: none; display: flex; align-items: center; gap: 4px; font-size: 12.5px; white-space: nowrap; }
 .xs-long { padding: 8px 16px 6px; }
 .xs-bar { display: flex; align-items: center; gap: 6px 14px; font-size: 12px; flex-wrap: wrap; min-height: 30px; }
 .xs-h { font-weight: 700; color: var(--forest); font-size: 13.5px; }
@@ -799,7 +812,8 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-table th { position: sticky; top: 0; z-index: 1; background: #f4f7f5; color: var(--ink-2); font-weight: 600; padding: 4px 5px; text-align: right; white-space: nowrap; line-height: 1.3; border-bottom: 1px solid var(--line); }
 .xs-table th small { display: block; font-weight: 400; color: var(--muted); }
 .xs-table td { padding: 3px 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid #f0f3f1; }
-.xs-table th:nth-child(-n+2), .xs-table td:nth-child(-n+2), .xs-table td:nth-child(7), .xs-table th:nth-child(7) { text-align: left; }
+.xs-table th:nth-child(-n+2), .xs-table td:nth-child(-n+2), .xs-table td:nth-child(8), .xs-table th:nth-child(8) { text-align: left; }
+.xs-table .tag { margin: 0; padding: 0 5px; font-size: 11.5px; }
 .xs-table td:nth-child(2) { white-space: normal; }
 .xs-table tbody tr { cursor: pointer; }
 .xs-table tbody tr:hover { background: #f5f8f6; }
@@ -820,9 +834,25 @@ body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: at
 .xs-card-h { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 7px 0; white-space: nowrap; overflow: hidden; }
 .xs-card-h .xs-tags { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .xs-card-h .xs-type { margin-left: auto; }
-.xs-card-f { font-size: 11px; color: var(--ink-2); padding: 0 7px; font-variant-numeric: tabular-nums; }
+.xs-card-f { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--ink-2); padding: 0 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.xs-card-f .tag { margin: 0; padding: 0 5px; }
 .xs-busy { position: absolute; inset: 0; z-index: 3; background: rgba(255,255,255,.78); display: grid; place-content: center; text-align: center; font-size: 13px; color: var(--ink-2); }
 .xs-svg { display: block; }
+/* 小さい画面（1280×800 など）：スクロールなしに収まるよう、小窓のまわりの余白・行の間を詰める */
+@media (max-height: 860px) {
+  #dlgXs { height: calc(100vh - 48px); }
+  .xs-body { gap: 9px; padding: 9px 20px 11px; }
+  .xs-sum { gap: 6px; padding: 7px 16px; }
+}
+@media (max-width: 1400px) {
+  .xs-wide { display: none; }
+  .xs-stats { column-gap: 14px; }
+  .xs-goal { gap: 6px; }
+  .xs-goal .seg-btns button { padding: 5px 7px; }
+  .xs-table { font-size: 11.5px; }
+  .xs-table th, .xs-table td { padding-left: 2px; padding-right: 2px; }
+  .xs-table .tag { font-size: 11px; }
+}
 .xs-svg .xs-ax { font-size: 11px; fill: #6b7570; }
 .xs-svg .xs-lb { font-size: 11px; fill: #3b4741; }
 .xs-svg .xs-area { font-size: 13px; font-weight: 700; fill: #3b2a14; }

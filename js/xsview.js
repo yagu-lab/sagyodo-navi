@@ -9,7 +9,8 @@ const XSView = (() => {
   const COL = {
     cut: 'rgba(226,168,92,.6)', fill: 'rgba(154,111,60,.5)',   // 切土・盛土の面（3D ののり面の色 SLOPE_TINT にそろえる）
     ground: '#6b5a45', plan: '#1f2a24', grid: '#e9eeeb', axis: '#8a948f', text: '#3b4741',
-    bal: '#1f7a8c',      // 釣り合わせの参考（路面を下げた高さ）
+    bal: '#1f7a8c',      // 路面を下げる目安（下げた路面・そのときの累加土量）
+    lv: [null, '#e8710a', '#e03131'],   // 盛土高の段階（engine の fillLevel）：1m 超＝橙・2m 超＝赤
     clip: '#c2255c',     // ほかの道に当たる所
     sel: '#f08c00', pick: '#1d4635',   // 選んでいる測点（橙）、位置図でクリックすると選ばれる測点（深緑）
     road: '#2e7d4f',     // 縦断図の路面
@@ -26,7 +27,7 @@ const XSView = (() => {
   const txt = (x, y, s, o = {}) => `<text x="${px(x)}" y="${px(y)}"${o.anchor ? ` text-anchor="${o.anchor}"` : ''}${o.cls ? ` class="${o.cls}"` : ''}${o.fill ? ` style="fill:${o.fill}"` : ''}>${esc(s)}</text>`;
   const line = (x1, y1, x2, y2, st) => `<line x1="${px(x1)}" y1="${px(y1)}" x2="${px(x2)}" y2="${px(y2)}" ${st}/>`;
   const poly = (pts) => pts.map((p) => `${px(p[0])},${px(p[1])}`).join(' ');
-  const { niceStep } = SDEngine;   // 目盛りの間隔（縦断面図と共用）
+  const { niceStep, fillLevel, XS } = SDEngine;   // 目盛りの間隔（縦断面図と共用）・盛土高の段階・のり勾配
 
   /** 計画の面の高さ（中心から t m。左が正）。路面の端より外はのり面、のり面がすり付いた所より外は null */
   function planZ(s, hw, t) {
@@ -85,7 +86,7 @@ const XSView = (() => {
    * 横断図（SVG の文字列）。縦横同じ縮尺。左右は、路線の進む向きに見て左が図の左。
    * @param s  測点（earthwork の stations の1つ。gr が要る）
    * @param o  { w, h（または縮尺固定の k・maxW・maxH。sectionFrame）, hw: 幅員/2, W: gr の片側の幅, step: gr の刻み,
-   *             dz: 釣り合わせの参考で路面を下げる m（青緑の点線。null なら描かない）, compact: 一覧の小さな図, area: false で面積の文字を描かない }
+   *             dz: 路面を下げる目安の m（青緑の点線。null なら描かない）, compact: 一覧の小さな図, area: false で面積の文字を描かない }
    */
   function section(s, o) {
     const { hw, W, step, compact } = o;
@@ -140,7 +141,7 @@ const XSView = (() => {
     // 中心線
     out.push(line(X(0), Y(z1), X(0), Y(z0), `stroke="${COL.axis}" stroke-width="1" stroke-dasharray="4 3"`));
     if (!compact) out.push(txt(X(0), oy - 5, 'CL', { anchor: 'middle', cls: 'xs-ax' }));
-    // 釣り合わせの参考（路面を dz 下げた高さ）
+    // 路面を下げる目安（路面を dz 下げた高さ）
     if (o.dz && !s.skip) {
       out.push(line(X(hw), Y(s.road - o.dz), X(-hw), Y(s.road - o.dz), `stroke="${COL.bal}" stroke-width="${compact ? 1.2 : 1.6}" stroke-dasharray="5 3"`));
     }
@@ -150,6 +151,11 @@ const XSView = (() => {
     pp.push([X(-hw), Y(s.road)], [X(hw), Y(s.road)]);
     if (L.kind) pp.push([X(hw + eL), Y(planZ(s, hw, hw + eL))]);
     out.push(`<polyline points="${poly(pp)}" fill="none" stroke="${s.skip ? COL.axis : COL.plan}" stroke-width="${compact ? 1.8 : 2.4}"${s.skip ? ' stroke-dasharray="5 3"' : ''} stroke-linejoin="round"/>`);
+    // 盛土高が 1m を超えるのり面は橙、2m を超えるのり面は赤で重ねる（Ver.1.49）
+    if (!s.skip) for (const [side, sg] of [[L, 1], [R, -1]]) {
+      const c = side.kind === 'fill' && COL.lv[fillLevel(side.h)], t = sg * (hw + side.e);
+      if (c) out.push(line(X(sg * hw), Y(s.road), X(t), Y(planZ(s, hw, t)), `stroke="${c}" stroke-width="${compact ? 2.2 : 3}" stroke-linecap="round"`));
+    }
     if (clip) out.push('</g>');
     // ほかの道に当たる所（ここまで数えた）
     lim.forEach((lt, i) => {
@@ -159,24 +165,43 @@ const XSView = (() => {
       if (!compact) out.push(txt(x + (i ? -3 : 3), oy + 11, 'ほかの道', { anchor: i ? 'end' : 'start', cls: 'xs-lb', fill: COL.clip }));
     });
     if (!compact && !s.skip) {
-      // のり勾配と、地盤に届かないのり面（boxes＝のり勾配の文字の枠。面積の文字を重ねない）
-      const boxes = [];
+      // のり勾配・盛土高と、地盤に届かないのり面（boxes＝文字の枠。面積の文字を重ねない）
+      const boxes = [], x0 = ox, x1 = ox + (xl + xr) * k;   // 図の枠の左右
+      /** 文字を外側の端 x（左ののり面は右ぞろえ、右ののり面は左ぞろえ。inward で逆＝中心の側へ書く）にそろえ、図の枠の内側に収めて書く。free：ほかの文字に重なるか、枠に当たって free px より中へずれるなら書かない → 書いたか */
+      const hit = (b) => boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
+      const label = (sg, x, y, text, w, o2 = {}) => {
+        const end = o2.inward ? sg < 0 : sg > 0, xe = end ? Math.min(x1, Math.max(x, x0 + w)) : Math.max(x0, Math.min(x, x1 - w));
+        const b = end ? [xe - w, y - 11, xe, y + 3] : [xe, y - 11, xe + w, y + 3];
+        if (o2.free && (hit(b) || Math.abs(xe - x) > o2.free)) return false;
+        boxes.push(b);
+        out.push(txt(xe, y, text, { anchor: end ? 'end' : 'start', cls: 'xs-lb xs-halo', fill: o2.fill }));
+        return true;
+      };
       for (const [side, sg] of [[L, 1], [R, -1]]) {
         if (!side.kind) continue;
-        const tm = sg * (hw + side.e / 2), zm = planZ(s, hw, tm);
-        // のり勾配の文字は面の外側（切土はのり面の下、盛土はのり面の上。左右は中心から外へ）。図の枠の内側に収め、左の標高の目盛りの数字に重ねない
-        const tx = sg > 0 ? Math.max(X(tm) - 8, ox + SLOPE_LW) : Math.min(X(tm) + 8, ox + (xl + xr) * k - SLOPE_LW), ty = Y(zm) + (side.kind === 'cut' ? 14 : -6);
-        boxes.push(sg > 0 ? [tx - SLOPE_LW, ty - 11, tx, ty + 3] : [tx, ty - 11, tx + SLOPE_LW, ty + 3]);
-        out.push(txt(tx, ty, `1:${n1(side.m)}`, { anchor: sg > 0 ? 'end' : 'start', cls: 'xs-lb xs-halo' }));
-        if (!side.reach) out.push(txt(X(sg * (hw + side.e)), Y(planZ(s, hw, sg * (hw + side.e))) + (side.kind === 'cut' ? -6 : 16), '地盤に届かない', { anchor: 'middle', cls: 'xs-lb', fill: COL.clip }));
+        const fill = side.kind === 'fill', te = sg * (hw + side.e), tm = sg * (hw + side.e / 2), yr = Y(s.road), lv = fill ? fillLevel(side.h) : 0;
+        // のり勾配の文字は面の外側（切土はのり面の下、盛土はのり面の上。左右は中心から外へ）。左の標高の目盛りの数字に重ねない
+        let tx = X(tm) - sg * 8, ty = Y(planZ(s, hw, tm)) + (fill ? -6 : 14);
+        // 盛土高（法尻から路肩までの高低差）：路肩の高さで法尻の真上まで引き出し、法尻まで下ろす寸法線と数値（1m 超は橙・2m 超は赤。印刷は橙・赤の所だけ）
+        if (fill && (lv || (o.area !== false && side.h * k >= 6))) {
+          const xe = Math.max(x0, Math.min(x1, X(te))), c = COL.lv[lv] || COL.axis, text = `盛土高 ${side.reach ? `${n2(side.h)} m` : `${n1(side.h)} m 以上`}`;
+          out.push(line(X(sg * hw), yr, xe, yr, `stroke="${c}" stroke-width="1" stroke-dasharray="2 2"`), line(xe, yr, xe, Math.min(Y(planZ(s, hw, te)), oy + (z1 - z0) * k), `stroke="${c}" stroke-width="1.2"`));
+          label(sg, xe, yr - 5, text, 14 + text.length * 6.4, { inward: true, fill: COL.lv[lv] });
+          tx = xe - sg * 5;   // のり勾配の文字は寸法線の外側へ（低い盛土では、盛土高の文字の隣に並べる）
+          if (side.h * k < 40) ty = yr - 5;
+        }
+        const text = `1:${side.m}${fill && side.m === XS.FILL_LIM ? '（限界勾配）' : ''}`;
+        const w1 = Math.max(SLOPE_LW, text.length * 8.4);
+        if (!label(sg, tx, ty, text, w1, { free: fill && lv ? 8 : 999 })) label(sg, X(te), Y(planZ(s, hw, te)) + (fill ? 14 : -6), text, w1, { inward: true });   // 小さい図で重なるときは、盛土は法尻の下（地盤の中）へ
+        if (!side.reach) out.push(txt(X(te), Y(planZ(s, hw, te)) + (fill ? 16 : -6), '地盤に届かない', { anchor: 'middle', cls: 'xs-lb', fill: COL.clip }));
       }
       // 面積（重心の位置に。のり勾配・もう一方の面積の文字に重なるときは、路面の線から離れる側〔切土は上・盛土は下〕を先に、上下へずらす。印刷は図の下に数値を書くので描かない）
       for (const [a, c, label, up] of [[s.cut, s.cutC, '切土', -1], [s.fill, s.fillC, '盛土', 1]]) {
         if (a < 0.01 || o.area === false) continue;
         const g = groundZ(s, W, step, c), z = planZ(s, hw, c), text = `${label} ${n2(a)} m²`, x = X(c), y0 = Y(((z == null ? g : z) + g) / 2) + 4;
         const hwT = (26 + (text.length - 2) * 7.8) / 2, at = (y) => [x - hwT, y - 12, x + hwT, y + 3];
-        const free = (b) => b[1] >= oy && b[3] <= h - 2 && !boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
-        const y = [0, 16, -16, 30, -30].map((d) => y0 + d * up).find((v) => free(at(v))) ?? y0;
+        const free = (b) => b[1] >= oy && b[3] <= h - 2 && !hit(b);
+        const y = [0, 16, -16, 30, -30, 44, -44].map((d) => y0 + d * up).find((v) => free(at(v))) ?? y0;
         boxes.push(at(y));
         out.push(txt(x, y, text, { anchor: 'middle', cls: 'xs-area' }));
       }
@@ -188,7 +213,7 @@ const XSView = (() => {
   /**
    * 縦断図（上：地盤・路面と測点）と土積曲線（下：累加土量）。SVG の文字列と、距離⇔横位置の換算。
    * @param o { w, h, p: 縦断プロファイル {dist, elev, road}, st: 測点 [{d, tags, name}], cum: 測点ごとの累加土量（地山 m³）,
-   *            bal: 釣り合わせた場合の累加土量（null 可）, sel: 選んでいる測点の d（null 可） }
+   *            bal: 路面を下げた場合の累加土量（null 可）, sel: 選んでいる測点の d（null 可） }
    */
   function longChart(o) {
     const { w, h, p, st, cum, bal } = o;

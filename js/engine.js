@@ -1439,7 +1439,7 @@
     if (acc - ds[ds.length - 1] > 1e-6) { const e = line[line.length - 1]; xs.push(e[0]); ys.push(e[1]); ds.push(acc); }
     const n = xs.length;
     const elev = new Float32Array(n), grade = new Float32Array(n), gslope = new Float32Array(n);
-    const cut = new Float32Array(n), stream = new Float32Array(n);
+    const cut = new Float32Array(n), fill = new Float32Array(n), stream = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       elev[i] = sampleBilinear(A, A.z, xs[i], ys[i]);
       gslope[i] = sampleNearest(A, A.slope, xs[i], ys[i]);
@@ -1471,13 +1471,13 @@
       const a = Math.max(0, i - hw), b = Math.min(n - 1, i + hw), L = ds[b] - ds[a];
       grade[i] = L > 0 ? Math.atan((road[b] - road[a]) / L) * DEG : 0;
     }
-    // 想定切土高（Ver.1.36）：1m ごとの横断で、切土のり面が元の地盤にすり付くまでの高さ（横断・土量と同じ計算 xsSide。地盤は 0.5m の DEM）
+    // 想定切土高（Ver.1.36）・想定盛土高（Ver.1.49）：1m ごとの横断で、切土のり面の高さと、盛土の法尻から路肩までの高低差（横断・土量と同じ計算 xsSide。地盤は 0.5m の DEM）
     const gz = dem ? (x, y) => sampleBilinear(dem, dem.data, x, y) : (x, y) => sampleBilinear(A, A.z, x, y);
-    cutHeights({ dist: ds, x: xs, y: ys, road }, Array.from(sbDist).sort((a, b) => a - b), gz, P.width / 2, cut);
+    sideHeights({ dist: ds, x: xs, y: ys, road }, Array.from(sbDist).sort((a, b) => a - b), gz, P.width / 2, cut, fill);
     // 3) 集計
     const seg = (i) => (i < n - 1 ? ds[i + 1] - ds[i] : 0);
-    let total = 0, slopeLen3D = 0, over10 = 0, over14 = 0, steep35 = 0, steep30 = 0, cutOver = 0;
-    let maxGrade = 0, sumAbsGrade = 0, maxCut = 0, maxDev = 0, crossings = 0, inStream = false;
+    let total = 0, slopeLen3D = 0, over10 = 0, over14 = 0, steep35 = 0, steep30 = 0, cutOver = 0, fillNote = 0, fillOver = 0;
+    let maxGrade = 0, sumAbsGrade = 0, maxCut = 0, maxFill = 0, maxDev = 0, crossings = 0, inStream = false;
     for (let i = 0; i < n - 1; i++) {
       const L = seg(i);
       const g = Math.abs(grade[i]);
@@ -1492,6 +1492,9 @@
       if (gslope[i] >= 35) steep35 += L; else if (gslope[i] >= 30) steep30 += L;
       if (cut[i] > P.cutMax) cutOver += L;
       if (cut[i] > maxCut) maxCut = cut[i];
+      if (above(fill[i], XS.FILL_NOTE)) fillNote += L;
+      if (above(fill[i], XS.FILL_H)) fillOver += L;
+      if (fill[i] > maxFill) maxFill = fill[i];
       const s = stream[i] >= STREAM_FORD;
       if (s && !inStream) crossings++;
       inStream = s;
@@ -1517,7 +1520,7 @@
       length: total, length3D: slopeLen3D,
       elevStart: elev[0], elevEnd: elev[n - 1],
       maxGrade, avgGrade: total ? sumAbsGrade / total : 0,
-      over10, over14, steep30, steep35, maxCut, cutOver, maxDev,
+      over10, over14, steep30, steep35, maxCut, cutOver, maxFill, fillNote, fillOver, maxDev,
       crossings, hairpins, steepCurve,
       switchbacks: SBL.length, sbSpur: SBL.reduce((t, b) => t + b.len, 0), sbMode: P.sbMode,
       gradeStd: P.gradeStd, gradeMax: P.gradeMax, cutMax: P.cutMax, width: P.width,
@@ -1526,19 +1529,22 @@
       stats,
       profile: {
         dist: new Float32Array(ds), x: new Float64Array(xs), y: new Float64Array(ys),
-        elev, road, grade, slope: gslope, cut, stream, convex, sbDist,
+        elev, road, grade, slope: gslope, cut, fill, stream, convex, sbDist,
       },
     };
   }
 
   /* ------------------------------------------------------------------ *
    * 横断・土量（Ver.1.36）
-   *  路線に直交する横断で、計画の路面（幅員どおり・路面高の目安で水平）と、のり面（切土 6分・盛土 1割、盛土高 2m 超は 1割2分。
+   *  路線に直交する横断で、計画の路面（幅員どおり・路面高の目安で水平）と、のり面（切土 6分、盛土は標準 1:1.2〔Ver.1.49〕。
    *  指針 第2-4・仕様書 第6条）が元の地盤にすり付く所までを求め、切土・盛土の断面積と土量（平均断面法）を出す。
-   *  のり面の形（xsSide）は 3D表示（view3d の slopeGeometry）・評価表の想定切土高と共通。地盤は読み込んだ DEM（0.5m のまま）。
+   *  のり面の形（xsSide）は 3D表示（view3d の slopeGeometry）・評価表の想定切土高・想定盛土高と共通。地盤は読み込んだ DEM（0.5m のまま）。
    * ------------------------------------------------------------------ */
   const XS = {
-    CUT: 0.6, FILL: 1.0, FILL_HIGH: 1.2, FILL_H: 2,   // のり勾配（水平/鉛直）：切土 6分、盛土 1割。盛土高が FILL_H m を超えるときは 1割2分
+    CUT: 0.6, FILL: 1.2, FILL_LIM: 1.0,   // のり勾配（水平/鉛直）：切土 6分、盛土は標準 1:1.2（1割2分）・限界 1:1（1割。xsSide の3段階の判定）
+    FILL_H: 2,       // 盛土高（法尻から路肩までの高低差）がこれを超えるときは 1割2分より緩い勾配（指針 第2-4(2)）＝赤の警告 m
+    FILL_NOTE: 1,    // 盛土高がこれを超えたら橙の注意 m（転圧不足に注意・全切土や路面下げの検討。ユーザーが決めた目安。指針に数値はない）
+    CUT_H: DEFAULT_PARAMS.cutMax,   // 切土高の目安 m（路面を下げる目安で、これを超える測点を数える）
     STEP: 0.2,       // のり面が地盤に届く所を探す刻み m
     REACH: 12,       // 路面の端からのり面を探す最大の水平距離 m（届かなければそこで止める＝構造物が要る所）
     FLAT: 0.05,      // 路面の端で地盤との差がこれ未満なら、のり面なし m
@@ -1546,13 +1552,20 @@
     CURVE_IA: 26,    // 推定カーブの交角の下限（度）。内角 154°以上（交角 26°未満）は曲線を設けない（兵庫県 作業道作設留意事項 Ⅴ-2）
     CORR_IA: 90, CORR_R: 10,   // 土量の修正をする曲線：交角 90°以上かつ半径 10m 未満（兵庫県 作業道作設留意事項「曲線部の土量計算」）
     MERGE: 1,        // 推定カーブ・沢筋の横断の測点は、これより近いほかの測点にまとめる m（ほぼ同じ横断を並べない）
-    BAL_MAX: 3, BAL_ITER: 10,   // 釣り合わせの参考：路面を上げ下げする最大 m と、二分法の回数（3m→約3mm まで詰める）
+    LOW_MAX: 3, LOW_ITER: 14,   // 路面を下げる目安：路面を下げる（上げる）最大 m と、二分法の回数（3m→約0.2mm まで詰める。延長 1km・幅員 3m で土量の差 1m³ 以内）
     GR_STEP: 0.25,   // 横断図に描く地盤の形の刻み m
   };
 
+  /** 高さ h m が目安 lim m を超えるか（画面に出す cm の値で比べる。2.00 m と出る高さを「2m 超」にしない） */
+  const above = (h, lim) => h >= lim + 0.005;
+  /** 盛土高 h の段階：0＝1m 以内、1＝1m 超（橙の注意）、2＝2m 超（赤の警告） */
+  const fillLevel = (h) => (above(h, XS.FILL_H) ? 2 : above(h, XS.FILL_NOTE) ? 1 : 0);
+
   /**
-   * 横断の片側ののり面。路面の端（中心から foot m）の地盤が路面高 r より高ければ切土（1:0.6 で上がる面）、
-   * 低ければ盛土（1:1.0、盛土高が 2m を超えるなら 1:1.2 で下がる面）。面が地盤に届く所（すり付く所）を XS.STEP 刻みで探し、刻みの間は直線で補う。
+   * 横断の片側ののり面。路面の端（中心から foot m）の地盤が路面高 r より高ければ切土（1:0.6 で上がる面）、低ければ盛土（下がる面）。
+   * 面が地盤に届く所（すり付く所）を XS.STEP 刻みで探し、刻みの間は直線で補う。のり面の高さ h は、盛土では法尻から路肩までの高低差（盛土高）。
+   * 盛土の勾配は3段階で決める（Ver.1.49・ユーザーと決定。指針 第2-4(2)：概ね 1割より緩い勾配、やむを得ず 2m を超えるなら 1割2分より緩い勾配）：
+   *  ① 標準の 1:1.2 で 2m 以内ならそのまま、② 超えるなら限界の 1:1 で 2m 以内に収まれば 1:1、③ それでも超えるなら 1:1.2 に戻す（警告する所）。
    * g(t)：中心から t m の地盤高（データのない所は NaN）。
    * @returns { kind: 'cut'|'fill'|null, e: のり面の水平の幅（路面の端から）m, h: のり面の高さ m, m: のり勾配（水平/鉛直）, reach: 地盤に届いたか }
    */
@@ -1572,7 +1585,10 @@
       return { e: XS.REACH, reach: false };
     };
     let m = s > 0 ? XS.CUT : XS.FILL, f = find(m);
-    if (s < 0 && f.e / m > XS.FILL_H) { m = XS.FILL_HIGH; f = find(m); }
+    if (s < 0 && above(f.e / m, XS.FILL_H)) {
+      const q = find(XS.FILL_LIM);
+      if (q.reach && !above(q.e / XS.FILL_LIM, XS.FILL_H)) { m = XS.FILL_LIM; f = q; }
+    }
     return { kind: s > 0 ? 'cut' : 'fill', e: f.e, h: f.e / m, m, reach: f.reach };
   }
 
@@ -1580,16 +1596,21 @@
    * 横断：中心から左（t>0）・右（t<0）へ、計画の面（幅 2hw・高さ r の水平な路面＋のり面 xsSide）と地盤 g(t) の間の切土・盛土の面積。
    * lim：[左, 右] の数える最大の距離 m（ほかの道に当たる所。省略は制限なし）。
    * @returns { L, R: 左右の xsSide（＋clip：lim で切った）, cut, fill: 面積 m², cutC, fillC: 重心の横の位置 m（左が正）,
-   *            center: 中心の切盛高 m（切土が正）, cutH: 切土のり面の高さ m（左右の大きい方） }
+   *            center: 中心の切盛高 m（切土が正）, cutH, fillH: 切土高・盛土高 m（のり面の高さ。左右の大きい方）,
+   *            fillLim: 限界勾配（1:1）を使ったか, fillOpen: 盛土高の大きい方ののり面が地盤に届いていない（盛土高は fillH より大きい） }
    */
   function crossSection(g, r, hw, lim) {
-    const out = { L: null, R: null, cut: 0, fill: 0, cutC: 0, fillC: 0, center: g(0) - r, cutH: 0 };
+    const out = { L: null, R: null, cut: 0, fill: 0, cutC: 0, fillC: 0, center: g(0) - r, cutH: 0, fillH: 0, fillLim: false, fillOpen: false };
     let mc = 0, mf = 0;
     for (const s of [1, -1]) {
       const gs = (t) => g(s * t), side = xsSide(gs, r, hw), end = hw + side.e;
       const T = lim ? Math.min(end, lim[s > 0 ? 0 : 1]) : end;
       side.clip = T < end - 1e-6;
       if (side.kind === 'cut') out.cutH = Math.max(out.cutH, side.h);
+      else if (side.kind === 'fill') {
+        if (side.h > out.fillH) { out.fillH = side.h; out.fillOpen = !side.reach; }
+        if (side.m === XS.FILL_LIM) out.fillLim = true;
+      }
       const zt = (t) => (t <= hw || !side.kind ? r : side.kind === 'cut' ? r + (t - hw) / side.m : r - (t - hw) / side.m);
       // 線形に変わる差 a→b（同じ符号）の台形を切土・盛土に足す（重心は台形の中央とみなす）
       const add = (a, b, ta, tb) => {
@@ -1644,19 +1665,19 @@
     const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1;
     return Object.assign(P, { nx: -dy / L, ny: dx / L });
   }
-  /** 縦断プロファイルの各点の想定切土高（横断の切土のり面の高さ。地盤に届かない所は 9.9 m で打ち切り）を out に書く。breaks＝スイッチバックの距離 */
-  function cutHeights(p, breaks, gz, hw, out) {
+  /** 縦断プロファイルの各点の想定切土高・想定盛土高（横断ののり面の高さ。左右の大きい方。地盤に届かない所は 9.9 m で打ち切り）を cut・fill に書く。breaks＝スイッチバックの距離 */
+  function sideHeights(p, breaks, gz, hw, cut, fill) {
     const n = p.dist.length, B = [p.dist[0], ...breaks, p.dist[n - 1]];
     for (let i = 0, k = 0; i < n; i++) {
       const d = p.dist[i];
       while (k < B.length - 2 && d > B[k + 1]) k++;
       const f = frameAt(p, d, B[k], B[k + 1]);
-      let h = 0;
+      const h = { cut: 0, fill: 0 };
       for (const s of [1, -1]) {
         const side = xsSide((t) => gz(f.x + s * f.nx * t, f.y + s * f.ny * t), f.road, hw);
-        if (side.kind === 'cut') h = Math.max(h, side.h);
+        if (side.kind) h[side.kind] = Math.max(h[side.kind], side.h);
       }
-      out[i] = Math.min(9.9, h);
+      cut[i] = Math.min(9.9, h.cut); fill[i] = Math.min(9.9, h.fill);
     }
   }
 
@@ -1713,11 +1734,14 @@
    * @param dem    地盤（読み込んだ DEM { data, w, h, res, x0, y0 }）
    * @param routes [{ key, width, profile（evaluate の profile）, sbs: [{at, end, len}], extra: [距離…]（手で足す測点） }]（数える順）
    * @param nets   既設路網の線 [[[x, y]…]…]（幅は opts.netWidth とみなす）
-   * @param opts   { keys: 計算する路線の key（省略はすべて）, netWidth, C: 土量の変化率（与えると釣り合わせの参考 balance を求める）,
+   * @param opts   { keys: 計算する路線の key（省略はすべて）, netWidth, C: 土量の変化率, goal: 路面を下げる目安の条件（与えると low を求める。C も要る）
+   *                   { type: 'even'（切土と盛土を釣り合わせる）| 'surplus'（地山で v m³ 余らせる）| 'fill'（盛土高を XS.FILL_NOTE m 以内にする）, v },
    *                 sections: 横断図用の地盤の形 gr を付ける }
-   * @returns [{ key, length, width, xsW（gr の片側の幅 m）, stations, spurs, curves, cut, fill,
-   *             balance: { dz: 路面を下げる m（負は上げる）, reach: ±XS.BAL_MAX m の中で釣り合ったか, cut, fill, vc, vf: 測点ごとの区間の土量, spurs: [{cut, fill}] } }]
-   *   stations: [{ d, name, tags, x, y, ground, road, center, cut, fill, cutC, fillC, cutH, type, L, R, lim, skip, corr, vCut, vFill, gr }]
+   * @returns [{ key, length, width, xsW（gr の片側の幅 m）, stations, spurs, curves, cut, fill, tally,
+   *             low: { type, v, dz: 路面を下げる m（負は上げる）, reach: XS.LOW_MAX m までで条件を満たしたか（満たさなければ最大まで下げたときの値）,
+   *                    cut, fill, vc, vf: 測点ごとの区間の土量, spurs: [{cut, fill}], tally } }]
+   *   tally: 数えた測点（踊り場を含む。重複は除く）の { n, cutOver: 切土高が XS.CUT_H m を超える数, fillNote・fillOver: 盛土高が 1m・2m を超える数, fillLim: 限界勾配の数, fillMax: 盛土高の最大 m, fillOpen }
+   *   stations: [{ d, name, tags, x, y, ground, road, center, cut, fill, cutC, fillC, cutH, fillH, fillLim, fillOpen, type, L, R, lim, skip, corr, vCut, vFill, gr }]
    *   （vCut・vFill＝前の測点からの区間の土量。lim＝左右の数える最大の距離〔ほかの道〕。gr＝中心から −xsW〜xsW の地盤高〔XS.GR_STEP 刻み〕。
    *    踊り場 spurs も同じ形の stations を持つ）
    */
@@ -1787,10 +1811,10 @@
       });
       return { f, skip: false, lim };
     };
-    /** 準備した横断 x の、路面を dz m 下げたとき（釣り合わせの参考。ふだんは 0）の断面 */
+    /** 準備した横断 x の、路面を dz m 下げたとき（路面を下げる目安。ふだんは 0）の断面 */
     const cs = (x, hw, dz) => {
       const { f } = x, r = f.road - dz;
-      return x.skip ? { skip: true, cut: 0, fill: 0, cutC: 0, fillC: 0, center: gz(f.x, f.y) - r, cutH: 0, L: null, R: null }
+      return x.skip ? { skip: true, cut: 0, fill: 0, cutC: 0, fillC: 0, center: gz(f.x, f.y) - r, cutH: 0, fillH: 0, fillLim: false, fillOpen: false, L: null, R: null }
         : Object.assign(crossSection((t) => gz(f.x + f.nx * t, f.y + f.ny * t), r, hw, x.lim), { skip: false });
     };
     /** 横断の地盤の形（図に描く用）：中心から左右 W m を XS.GR_STEP 刻み（t＝−W から。左が正） */
@@ -1823,6 +1847,37 @@
         cut += vc[j]; fill += vf[j];
       }
       return { vc, vf, corr, cut, fill };
+    };
+    /** 数える測点の、切土高・盛土高の目安を超える数 */
+    const tallyOf = (secs) => {
+      const c = { n: 0, cutOver: 0, fillNote: 0, fillOver: 0, fillLim: 0, fillMax: 0, fillOpen: false };
+      for (const x of secs) {
+        if (x.skip) continue;
+        c.n++;
+        if (above(x.cutH, XS.CUT_H)) c.cutOver++;
+        if (above(x.fillH, XS.FILL_NOTE)) c.fillNote++;
+        if (above(x.fillH, XS.FILL_H)) c.fillOver++;
+        if (x.fillLim) c.fillLim++;
+        if (x.fillH > c.fillMax) { c.fillMax = x.fillH; c.fillOpen = x.fillOpen; }
+      }
+      return c;
+    };
+    /**
+     * 路面を下げる目安（Ver.1.49。Ver.1.48 までの「釣り合わせ参考」を3つの条件に広げた）：路線全体の路面を一様に dz m 下げて（＝中心を山側へ寄せて切り込む）、
+     * 条件を満たす最小の dz を XS.LOW_MAX m までの二分法で探す。路面を下げるほど切土が増え、盛土と盛土高が減るので、差引も盛土高も dz について一方向に変わる。
+     * 釣り合わせる（even）で、いま切土の方が多いときは上げる側（dz が負）を探す。いまのままで条件を満たすなら dz＝0。m0：いまの measure の結果
+     */
+    const lowering = ({ type, v }, m0, measure) => {
+      const net = (m) => m.cut - m.fill / opts.C, rise = type === 'even' && net(m0) > 0;
+      const ok = type === 'fill' ? (m) => !above(m.tally.fillMax, XS.FILL_NOTE) : type === 'surplus' ? (m) => net(m) >= v : rise ? (m) => net(m) <= 0 : (m) => net(m) >= 0;
+      let a = 0, b = 0, mb = m0, reach = ok(m0);
+      if (!reach) {
+        b = rise ? -XS.LOW_MAX : XS.LOW_MAX;
+        mb = measure(b);
+        reach = ok(mb);
+        if (reach) for (let k = 0; k < XS.LOW_ITER; k++) { const c = (a + b) / 2, mc = measure(c); if (ok(mc)) { b = c; mb = mc; } else a = c; }
+      }
+      return { type, v, dz: b, reach, cut: mb.cut, fill: mb.fill, vc: mb.v.vc, vf: mb.v.vf, spurs: mb.sp.map((x) => ({ cut: x.cut, fill: x.fill })), tally: mb.tally };
     };
     const want = opts.keys ? new Set(opts.keys) : null;
     const result = [];
@@ -1876,18 +1931,17 @@
         const tt = [...new Set(ts.map((t) => Math.round(t * 100) / 100))].sort((a, b) => a - b);
         return { sp, ts: tt, xs: tt.map((t) => prep(fAt(t), sp, t, hw)) };
       });
-      /** 路面を dz m 下げたときの全測点の断面と土量（dz＝0 がふだんの計算。釣り合わせの参考で dz を変えて呼ぶ） */
+      /** 路面を dz m 下げたときの全測点の断面と土量（dz＝0 がふだんの計算。路面を下げる目安で dz を変えて呼ぶ） */
       const measure = (dz) => {
         const sec = items.map((it) => cs(it.x, hw, dz)), out = items.map((it) => it.o && cs(it.o, hw, dz));
         const v = volumes(ds, sec, out, corrAt);
         const sp = spurItems.map((u) => { const s2 = u.xs.map((x) => cs(x, hw, dz)); return Object.assign({ sec: s2 }, volumes(u.ts, s2, [], null)); });
-        return { sec, v, sp, cut: sp.reduce((t, x) => t + x.cut, v.cut), fill: sp.reduce((t, x) => t + x.fill, v.fill) };
+        return { sec, v, sp, cut: sp.reduce((t, x) => t + x.cut, v.cut), fill: sp.reduce((t, x) => t + x.fill, v.fill), tally: tallyOf([sec, ...sp.map((x) => x.sec)].flat()) };
       };
       const m0 = measure(0), W = hw + XS.REACH + 1;
       const finish = (s, x, sec, vc, vf, corr) => {
         Object.assign(s, { x: x.f.x, y: x.f.y, ground: gz(x.f.x, x.f.y), road: x.f.road, lim: x.lim }, sec, { vCut: vc, vFill: vf, corr });
         s.type = s.skip ? '重複（数えない）' : kindOf(s, hw);
-        s.cutH = Math.min(9.9, s.cutH);
         if (opts.sections) s.gr = groundAcross(x.f, W);
       };
       st.forEach((s, j) => { s.name = plus(s.d); finish(s, items[j].x, m0.sec[j], m0.v.vc[j], m0.v.vf[j], m0.v.corr[j]); });
@@ -1895,18 +1949,8 @@
         const m = m0.sp[k], sst = u.ts.map((t, j) => { const s = { d: t, name: `SB${u.sp.no} 踊り場 +${t.toFixed(1)}`, tags: ['踊り場'] }; finish(s, u.xs[j], m.sec[j], m.vc[j], m.vf[j], false); return s; });
         return { no: u.sp.no, len: u.sp.len, d: u.sp.d, stations: sst, cut: m.cut, fill: m.fill };
       });
-      // 釣り合わせの参考（opts.C＝土量の変化率）：路面を一様に dz m 下げて（＝中心を山側へ寄せて切り込む）、差引 切土 − 盛土÷C が 0 になる dz。
-      //  路面を下げるほど切土が増え盛土が減るので、差引は dz について増える。±XS.BAL_MAX m の中を二分法で探す（届かなければ reach＝false）
-      let balance = null;
-      if (opts.C) {
-        const net = (m) => m.cut - m.fill / opts.C, sg = Math.sign(net(m0));
-        let a = 0, b = -sg * XS.BAL_MAX, mb = sg ? measure(b) : m0;
-        const reach = !sg || Math.sign(net(mb)) !== sg;
-        if (!sg) b = 0;
-        else if (reach) for (let k = 0; k < XS.BAL_ITER; k++) { const c = (a + b) / 2, mc = measure(c); if (Math.sign(net(mc)) === sg) a = c; else { b = c; mb = mc; } }
-        balance = { dz: b, reach, cut: mb.cut, fill: mb.fill, vc: mb.v.vc, vf: mb.v.vf, spurs: mb.sp.map((x) => ({ cut: x.cut, fill: x.fill })) };
-      }
-      result.push({ key: r.key, length: L, width: r.width, xsW: opts.sections ? W : null, stations: st, spurs: spurOut, curves, cut: m0.cut, fill: m0.fill, balance });
+      const low = opts.goal ? lowering(opts.goal, m0, measure) : null;
+      result.push({ key: r.key, length: L, width: r.width, xsW: opts.sections ? W : null, stations: st, spurs: spurOut, curves, cut: m0.cut, fill: m0.fill, tally: m0.tally, low });
     }
     return result;
   }
@@ -2715,7 +2759,7 @@
     Heap, downsample, smooth121, forEachGradient, flowAccumulation,
     buildAnalysis, fineFactor, MAX_ANALYSIS_CELLS, MAX_FOCUS_CELLS, buildDisplay, buildStreamImage, buildRoadImage, contours, planLines,
     route, evaluate, drainPlan, drainSpacing, DRAIN_TYPE, guideLines, coverage, branchPlan, SITE_TOL, buildSite, siteDepth, siteLine, offSite, makeSample, sampleBilinear, sampleNearest,
-    XS, xsSide, crossSection, earthwork, bracket, nearestIndex, profileAt, niceStep,
+    XS, xsSide, fillLevel, crossSection, earthwork, bracket, nearestIndex, profileAt, niceStep,
     DEFAULT_PARAMS, SLOPE_CLASSES,
   };
 })(typeof self !== 'undefined' ? self : globalThis);
