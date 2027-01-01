@@ -1,0 +1,60 @@
+# ここに書いたものは、手元だけに置き、GitHub には公開しない（アプリの動作には使わないもの）
+# 「!」で始まる行は例外（アプリに必要なので公開する）
+
+# 開発用のメモ・指示書・参照資料・控え（README 以外の .md はすべて手元だけ）
+*.md
+!/README.md
+!/sample/README.md
+/reference/
+/バックアップ/
+.claude/
+.vscode/
+
+# 取扱説明書・パンフレットの原稿と画像（直下の HTML は、本体の index.html だけを公開）
+/manual-screenshots*/
+/取扱説明書*/
+/*取扱説明書*
+/*パンフ*
+/*.html
+!/index.html
+*.pdf
+*.ai
+*.psd
+*.docx
+*.xlsx
+*.pptx
+
+# 利用状況の集計用
+/PWAビューア/
+*.gs
+
+# データ類：地形・路線・エリア・保存したプロジェクト・出力したファイル
+*.json
+!/manifest.json
+*.geojson
+*.tif
+*.tiff
+*.tfw
+!/sample/sample_dem.tif
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+*.kml
+*.kmz
+*.gpx
+*.csv
+*.zip
+
+# 設定・認証・一時ファイル
+.env*
+*.pem
+*.key
+.DS_Store
+node_modules/
+*.log
+*.tmp
+*.bak
+*.bundle
+*~

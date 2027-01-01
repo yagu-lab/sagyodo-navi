@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>作業道NAVI</title>
+  <meta name="description" content="DEM（数値標高モデル）から森林作業道作設指針に沿った線形案を図上で検討するブラウザアプリ。地形データ・設計内容は外部に送信しません。">
+  <meta name="theme-color" content="#1d4635">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- 起動直後（DEM 未読込）に見える文字・札・押せないボタンは、すべてこの HTML に書いておく。起動後にプログラムで書き足すと、その瞬間に画面が動くため（Ver.1.52） -->
+  <!-- 山のアイコン（DEMデータ。絵文字の ⛰ は Windows では黒い三角になるため、どの環境でも同じに見える SVG にした。Ver.1.38） -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="icoMtn" viewBox="0 0 32 24">
+      <path d="M20 2 8 22h13z" fill="#8fc0a0"/><path d="M20 2 32 22H21z" fill="#5b8f70"/>
+      <path d="m20 2-3.6 6 1.8-1 1.7 1.6.4-6.6z" fill="#fff"/><path d="m20 2 .3 6.6 1.4-1.6 1.9 1z" fill="#dbe7df"/>
+      <path d="M10 8 0 22h11z" fill="#4f9a6c"/><path d="M10 8 21 22H11z" fill="#2f6b4f"/>
+    </symbol>
+  </svg>
+  <header class="topbar">
+    <div class="brand">
+      <!-- ロゴマーク（アプリアイコンの絵柄部分だけを切り出し、2段のタイトルと同じ高さに揃える） -->
+      <svg class="brand-icon" viewBox="4 16 56 43" aria-hidden="true">
+        <polygon points="6,52 24,18 33,32 42,22 58,52" fill="#3f8f63"/>
+        <polyline points="14,56 42,47 20,39 40,31 28,25" fill="none" stroke="#f2a33a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="28" cy="25" r="3.6" fill="#ffffff"/>
+      </svg>
+      <div class="brand-lockup">
+        <div class="brand-text">
+          <span class="brand-name">作業道NAVI</span>
+          <span class="brand-sub">DEM線形検討支援ツール</span>
+        </div>
+        <span class="brand-by">by YAGU-LAB</span>
+        <span class="brand-ver" id="brandVer" title="作業道NAVI のバージョン">Ver.1.53</span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="btnOpenDem" class="btn btn-primary" title="GeoTIFF形式の標高データ（DEM）を1ファイル開きます（タイルに分かれたDEMは、1枚に結合したものを開いてください）。&#10;解析の細かさ（0.5mメッシュの場合）は、事業エリア（作業道を検討する範囲）の広さで決まり、約400haまでなら 1m です。DEM全体を事業エリアにすると、約400ha超で 1.5m、約900ha超で 2m、約1,600ha超で 3m になります。約1,600ha（4km四方）を超えるDEMは、1mに間引いて読み込みます。メモリ8GB以上のパソコンを推奨。">
+        <span class="ico">📂</span>DEMデータを開く
+      </button>
+      <!-- DEM は1ファイル。multiple は、位置情報のワールドファイル（.tfw 等）を .tif と一緒に選べるようにするためだけ（.tif が2つ以上なら知らせて読まない） -->
+      <input type="file" id="fileDem" accept=".tif,.tiff,.tfw,.tifw,.wld" multiple hidden>
+      <button id="btnSample" class="btn" title="兵庫県の 50cmメッシュDEM の一部（600m×450m）で操作を試せます">サンプルで試す</button>
+      <label class="crs-select">
+        <span class="crs-label">座標系</span>
+        <select id="selCrs"><option value="">（未設定）系番号を選んでください</option></select>
+        <span id="crsBadge" class="badge" hidden></span>
+      </label>
+      <div class="top-tools">
+        <!-- ファイル操作（プロジェクトの新規・開く・保存）。ひとまとまりの部品にする -->
+        <div class="file-group" role="group" aria-label="プロジェクトファイル">
+          <button id="btnNew" class="fg-btn" title="新しいプロジェクトを始めます。読み込んだデータ・エリア・路線・目安ライン・探索条件をすべて消し、起動直後の状態に戻します（確認が出ます）">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6z"/><path d="M9 2v4h4"/><path d="M8 8v4M6 10h4"/></svg>新規</button>
+          <button id="btnOpenProj" class="fg-btn" title="「保存」で作ったプロジェクトファイル（.json）を開いて、続きから編集します（地図にドラッグしても開けます）">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.7l1.5 1.6h4.8A1.5 1.5 0 0 1 14 6.1v5.4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M2 7h12"/></svg>開く</button>
+          <button id="btnSave" class="fg-btn" disabled title="DEMデータを読み込むと保存できます">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.2"/><path d="M5 6.9 8 9.9l3-3"/><path d="M2.5 10.5V12A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5v-1.5"/></svg>保存</button>
+        </div>
+        <input type="file" id="fileProj" accept=".json,application/json" hidden>
+        <button id="btnUndo" class="btn btn-ghost" disabled title="元に戻せる操作はありません"><span class="ico">↶</span>元に戻す</button>
+        <button id="btnHelp" class="btn btn-ghost">使い方</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <nav class="tabs" role="tablist" aria-label="作業の切り替え">
+        <button class="tab active" role="tab" data-tab="data" aria-selected="true"><span class="tab-num">1</span>地形・エリア</button>
+        <button class="tab" role="tab" data-tab="design" aria-selected="false"><span class="tab-num">2</span>ルート設計</button>
+      </nav>
+
+      <!-- ===== タブ1：地形・エリア（データの読込と地図上での指定） ===== -->
+      <div class="tab-body" id="tab-data" role="tabpanel">
+        <details class="acc" id="accDem" open>
+          <summary><span class="acc-ico"><svg class="ico-mtn"><use href="#icoMtn"/></svg></span><span class="acc-title">DEMデータ</span><span class="acc-badge" id="badgeDem">未読込</span></summary>
+          <div class="acc-body">
+            <div id="demNone" class="muted small">まだ読み込まれていません。上の「DEMデータを開く」から GeoTIFF（.tif）を選ぶか、地図エリアにファイルをドラッグしてください。</div>
+            <div id="demInfo" class="small" hidden></div>
+            <div class="btn-row tight">
+              <button id="btnOpenDem2" class="btn btn-small">📂 開く</button>
+              <button id="btnRemoveDem" class="btn btn-small btn-ghost btn-danger" disabled title="読み込んだDEMデータと、設計した路線・目安ラインを消去します（既設路網・エリアは残ります）">🗑 削除</button>
+              <span id="dotDemSize" class="info-dot link" title="解析の細かさ（0.5mメッシュの場合）は、事業エリア（作業道を検討する範囲）の広さで決まり、約400haまでなら 1m です。DEM全体を事業エリアにすると、約400ha超で 1.5m、約900ha超で 2m、約1,600ha超で 3m になります。約1,600ha（4km四方）を超えるDEMは、1mに間引いて読み込みます。メモリ8GB以上のパソコンを推奨。&#10;（クリックで、「使い方」の表を開きます）">ⓘ 広さと解析の細かさ</span>
+            </div>
+          </div>
+        </details>
+
+        <details class="acc" id="accSite" open>
+          <summary><span class="acc-ico"><i class="sw-area sw-site"></i></span><span class="acc-title">事業エリア<small>必須</small></span><span class="acc-badge" id="badgeSite"></span></summary>
+          <div class="acc-body">
+            <p class="acc-lead">作業道を検討する範囲です。路線はこの中だけを通ります。<span class="info-dot inl" title="作業道の線形は、この範囲の中だけで探します。施業地の境界・所有者の同意が得られた区域など、道を入れてよい範囲を指定してください。&#10;隣り合う複数の区画を指定したときは、1つにまとめて扱います。&#10;Shapefile（ZIP、または .shp・.dbf・.shx・.prj をまとめて選択）か GeoJSON を読み込めます。">ⓘ</span></p>
+            <div class="tool-row two" role="group" aria-label="事業エリアの指定">
+              <button id="btnSiteDem" class="tool-btn wide" disabled aria-pressed="false">▦ DEMデータの範囲</button>
+              <button class="tool" data-mode="site-poly" disabled>⬠ 多角形で囲う</button>
+              <button id="btnOpenSite" class="tool-btn" disabled>📂 ファイルから読み込む</button>
+            </div>
+            <input type="file" id="fileSite" accept=".zip,.shp,.dbf,.shx,.prj,.cpg,.geojson,.json" multiple hidden>
+            <div class="site-buf"><label>境界から離す<input type="number" id="siteBuf" min="0" max="50" step="1" value="5" disabled>m</label><span class="info-dot inl" data-u title="路線の中心線を、事業エリアの境界からこの距離だけ内側に収めます（地図の赤い点線より内側を通ります）。のり面や伐開が隣の土地にかからないようにするための余裕です。0 m にすると境界まで通れます。&#10;傾斜が 30°を超える急斜面では、盛土ののり面（標準 1:1.2）が、中心線から 5 m より外へ届くことがあります。境界の近くでは、横断図で確かめるか、距離を広げてください。&#10;起点・終点だけは、境界の近くや、境界のすぐ外（5 m まで）の林道などにも置けます。そこから内側へ入る所は、離さずに通れます。&#10;隣り合う区画どうしの境目では離しません。">ⓘ</span></div>
+            <ul id="siteList" class="item-list"></ul>
+            <button id="btnClearSite" class="btn btn-small btn-ghost btn-danger" hidden>すべて削除</button>
+            <div id="siteInfo" class="sub-info small"></div>
+          </div>
+        </details>
+
+        <details class="acc" id="accTarget">
+          <summary><span class="acc-ico"><i class="sw-area sw-target"></i></span><span class="acc-title">対象エリア<small>任意</small></span><span class="acc-badge" id="badgeTarget"></span></summary>
+          <div class="acc-body">
+            <p class="acc-lead">伐採・集材したい人工林などの範囲です。目安ライン・支線（自動）・路網密度をこの範囲で計算します。<span class="info-dot inl" title="事業エリアからはみ出した部分は計算に含めません。回避エリアと重なってもかまいません（重なった部分は回避が優先されます）。&#10;Shapefile（ZIP、または .shp・.dbf・.shx・.prj をまとめて選択）か GeoJSON を読み込めます。">ⓘ</span></p>
+            <div class="tool-row two" role="group" aria-label="対象エリアの指定">
+              <button class="tool" data-mode="target-poly" disabled>⬠ 多角形で囲う</button>
+              <button id="btnOpenTarget" class="tool-btn" disabled>📂 ファイルから読み込む</button>
+            </div>
+            <input type="file" id="fileTarget" accept=".zip,.shp,.dbf,.shx,.prj,.cpg,.geojson,.json" multiple hidden>
+            <ul id="targetList" class="item-list"></ul>
+            <button id="btnClearTarget" class="btn btn-small btn-ghost btn-danger" hidden>すべて削除</button>
+            <div id="targetInfo" class="sub-info small"></div>
+          </div>
+        </details>
+
+        <details class="acc" id="accAvoid">
+          <summary><span class="acc-ico"><i class="sw-area sw-avoid"></i></span><span class="acc-title">回避エリア<small>任意</small></span><span class="acc-badge" id="badgeAvoid"></span></summary>
+          <div class="acc-body">
+            <p class="acc-lead">崩れやすい場所・保全対象など、路線を通さない範囲です。</p>
+            <div class="tool-row two" role="group" aria-label="回避エリアの指定">
+              <button class="tool" data-mode="avoid-poly" disabled>⬠ 多角形で囲う</button>
+              <button id="btnOpenAvoid" class="tool-btn" disabled>📂 ファイルから読み込む</button>
+            </div>
+            <input type="file" id="fileAvoid" accept=".zip,.shp,.dbf,.shx,.prj,.cpg,.geojson,.json" multiple hidden>
+            <ul id="avoidList" class="item-list"></ul>
+            <button id="btnClearAvoid" class="btn btn-small btn-ghost btn-danger" hidden>すべて削除</button>
+          </div>
+        </details>
+
+        <details class="acc" id="accNetwork">
+          <summary><span class="acc-ico">🛣</span><span class="acc-title">既設路網</span><span class="acc-badge" id="badgeNetwork"></span></summary>
+          <div class="acc-body">
+            <p class="acc-lead">林道・既設作業道の線データ（Shapefile／ZIP／GeoJSON）。起点をこの線の上に吸い付けられます。</p>
+            <div class="btn-row tight">
+              <button id="btnOpenNetwork" class="btn btn-small" disabled>📂 ファイルから読み込む</button>
+              <button id="btnClearNetwork" class="btn btn-small btn-ghost btn-danger" hidden>すべて削除</button>
+            </div>
+            <input type="file" id="fileNetwork" accept=".zip,.shp,.dbf,.shx,.prj,.cpg,.geojson,.json" multiple hidden>
+            <ul id="networkList" class="item-list"></ul>
+            <div id="roadsInfo" class="sub-info small"></div>
+          </div>
+        </details>
+
+        <button id="btnGoDesign" class="btn btn-primary btn-block next-step" disabled>ルート設計に進む</button>
+        <p id="goHint" class="go-hint small" hidden>「事業エリア」を選ぶと進めます</p>
+      </div>
+
+      <!-- ===== タブ2：ルート設計（① 探索 → ② 探索結果 → ③ 探索条件 → 路線の評価） ===== -->
+      <div class="tab-body" id="tab-design" role="tabpanel" hidden>
+        <!-- ① 探索パネル：つくる路線の種類を選び、点を置いて探索する -->
+        <section class="panel" id="searchPanel">
+          <h2 class="panel-title"><span class="step">①</span>探索<small>路線をつくる</small></h2>
+          <div class="kind-tabs" role="tablist" aria-label="つくる路線の種類">
+            <button class="kind-tab" role="tab" data-kind="main"><span class="kt-ico kt-main"></span>幹線<span class="kt-n"></span></button>
+            <button class="kind-tab" role="tab" data-kind="branch"><span class="kt-ico kt-branch"></span>支線<span class="kt-n"></span></button>
+            <button class="kind-tab" role="tab" data-kind="auto"><span class="kt-ico kt-auto"></span>支線(自動)<span class="kt-n"></span></button>
+          </div>
+          <div class="kind-body">
+            <p class="kind-lead" id="kindLead"></p>
+
+            <!-- 支線（自動）：目安ラインから支線を一括作成 -->
+            <div class="auto-box" id="autoBox">
+              <div class="pair-btns">
+                <button id="btnGuideRoutes" class="btn btn-small btn-primary" disabled title="目安ラインごとに、近くの道から短く分岐し（道と並んで走る分かれ方は避け、T字に近い形を優先します）、ラインに沿う支線（自動）を作って探索します。今ある支線（自動）は消して作り直します（重ねては作りません）。作成中は進み具合が出て、「中止」で止められます（それまでに作った分は残ります）"><span class="ico">🌿</span><span class="bt">自動で作成</span></button>
+                <button id="btnGuideRoutesClear" class="btn btn-small btn-danger-soft" disabled title="支線（自動）だけをまとめて削除します（幹線・支線は残ります）"><span class="ico">🗑</span>まとめて削除</button>
+              </div>
+            </div>
+
+            <!-- 点の配置（選択中の路線を編集） -->
+            <div class="edit-box" id="editBox">
+              <div class="edit-head">
+                <span class="edit-title" id="editTitle"></span>
+                <button id="btnNewRoute" class="btn btn-small" disabled>＋ 新しい幹線</button>
+              </div>
+              <div class="tool-row" id="pointTools" role="group" aria-label="地図に置く点">
+                <button class="tool" data-mode="start"><span class="dot dot-start"></span>起点</button>
+                <button class="tool" data-mode="via"><span class="dot dot-via"></span>経由点</button>
+                <button class="tool" data-mode="goal"><span class="dot dot-goal"></span>終点</button>
+              </div>
+              <div id="modeHint" class="hint"></div>
+              <ol id="pointList" class="point-list"></ol>
+              <div class="search-row">
+                <button id="btnRoute" class="btn btn-primary" disabled>ルートを探索</button>
+                <label class="chk auto-chk"><input type="checkbox" id="chkAuto" checked><span>自動で探索<small>点の配置・移動ですぐ探索</small></span></label>
+              </div>
+            </div>
+          </div>
+
+          <!-- 目安ライン（種類のタブの外。どのタブからでも操作できる共通の部品） -->
+          <div class="guide-box" id="guideBox">
+            <div class="gb-head">
+              <span class="gb-title"><i class="ln ln-guide"></i>目安ライン<span class="gb-common">全タブ共通</span><small>道から斜面長で測る支線のガイド</small></span>
+              <button id="btnGuideEye" class="eye-btn" aria-pressed="true" title="目安ラインを地図に表示する／一時的に隠す（データは消えません）"><span class="eye-ico">👁</span><span class="eye-txt">表示中</span></button>
+            </div>
+            <p class="gb-desc">基線＝幹線・支線・既設路網。道の間を斜面長で<b>等分</b>し、<b>等高線に沿う</b>ラインを引きます。<span class="info-dot inl" title="上下を道に挟まれた斜面は道の間を等分し、道のない側は尾根・緩やかな谷底を「間隔の半分の所の境」とみなして等分します（間隔は設定値以下）。ラインは等高線に沿うよう、勾配を標準勾配以内に抑えます。">ⓘ</span></p>
+            <div class="guide-s">
+              <label for="guideS">間隔（斜面長）</label>
+              <input type="range" id="guideS" min="20" max="60" step="5" value="30">
+              <output id="guideSVal" for="guideS">30 m</output>
+            </div>
+            <div class="pair-btns">
+              <button id="btnGuide" class="btn btn-small btn-primary" disabled title="対象エリア（指定がなければ事業エリア）の中に、道から斜面長の間隔で目安ラインを引きます"><span class="ico">✏️</span><span class="bt">ラインを引く</span></button>
+              <button id="btnGuideClear" class="btn btn-small btn-danger-soft" disabled title="目安ラインのデータを消します。作成済みの路線は消えません"><span class="ico">🗑</span>ラインを消去</button>
+            </div>
+            <div id="guideInfo" class="sub-info small"></div>
+          </div>
+        </section>
+
+        <!-- ② 探索結果パネル：作った路線の一覧（幹線・支線・支線（自動）ごと） -->
+        <section class="panel" id="resultPanel">
+          <h2 class="panel-title"><span class="step">②</span>探索結果<small>路線一覧</small>
+            <button id="btnDeselect" class="btn btn-small btn-ghost title-btn" disabled title="路線の選択を解除します（Esc キー、または地図の何もない所のクリックでも解除できます）">選択解除</button></h2>
+          <div id="routeGroups" class="route-groups"></div>
+          <div id="networkTotal" class="net-total small"></div>
+          <div class="btn-row result-actions">
+            <button id="btnExport" class="btn btn-small" disabled title="探索した路線を、属性（延長・勾配・スイッチバック・排水施設 等）付きで GeoJSON・KML・GPX に書き出します（QGIS や現場のナビアプリで使えます）。測点ごとの横断・土量（CSV）と、横断図・土量の印刷・PDF もここから">⬇ データ出力</button>
+            <button id="btnClear" class="btn btn-small btn-ghost btn-danger" disabled title="幹線・支線・支線（自動）のすべての路線を削除します（エリア・既設路網・目安ラインは残ります）">路線をすべて削除</button>
+          </div>
+        </section>
+
+        <details class="acc acc-panel" id="paramBox">
+          <summary><span class="acc-ico step">③</span><span class="acc-title">探索条件<small>指針準拠・すべての路線に共通</small></span></summary>
+          <div class="acc-body">
+            <div class="sb-block">
+              <div class="sb-head">路線探索の方針 <small>選んだ方針で線形そのものが変わります</small></div>
+              <div class="seg" role="radiogroup" aria-label="路線探索の方針">
+                <label class="seg-opt" title="基本はカーブで線形を引き、急斜面で切土が大きくなる折り返しだけスイッチバックにします"><input type="radio" name="pSb" value="auto" checked><span><b>標準</b><small>自動切替</small></span></label>
+                <label class="seg-opt" title="スイッチバックを使わず、大回りしてでも緩やかな場所でカーブを切る線形を探します"><input type="radio" name="pSb" value="off"><span><b>緩斜面・<wbr>カーブ優先</b><small>切り返しなし</small></span></label>
+                <label class="seg-opt" title="急斜面での大きなカーブを避け、スイッチバックを積極的に使って土工量の少ない線形を探します"><input type="radio" name="pSb" value="only"><span><b>急斜面・<wbr>切り返し優先</b><small>土工量抑制</small></span></label>
+              </div>
+              <p class="sb-desc" id="sbDesc"></p>
+              <div class="param-grid sb-grid">
+                <span class="sb-sub sb-cond">スイッチバックへの切替条件（標準のとき）</span>
+                <label for="pSbSlope" class="sb-cond">地盤傾斜</label>
+                <div class="unit sb-cond"><input type="number" id="pSbSlope" min="20" max="35" step="1" value="30"> <span data-unit>°</span> 以上</div>
+                <label for="pSbCut" class="sb-cond">カーブの切盛高</label>
+                <div class="unit sb-cond"><input type="number" id="pSbCut" min="0.5" max="2" step="0.1" value="1.5"> m 超</div>
+                <label for="pSbLanding" class="sb-land">踊り場（突っ込み）</label>
+                <div class="unit sb-land"><input type="number" id="pSbLanding" min="8" max="20" step="1" value="12" title="スイッチバックで前進して入る、行き止まりの平らな区間（突っ込み）の長さ"> m</div>
+              </div>
+            </div>
+            <div class="param-grid">
+              <label for="pWidth">幅員</label>
+              <select id="pWidth">
+                <option value="3.0" title="9〜13t級・6〜8t級の林業機械">3.0 m（6〜13t級）</option>
+                <option value="2.5">2.5 m（3〜4t級・2t車）</option>
+              </select>
+              <label for="pGradeStd">縦断勾配 標準</label>
+              <div class="unit"><input type="number" id="pGradeStd" min="3" max="20" step="0.5" value="10"> <span data-unit>°</span> 以下</div>
+              <label for="pGradeMax">縦断勾配 上限</label>
+              <div class="unit"><input type="number" id="pGradeMax" min="5" max="25" step="0.5" value="14"> <span data-unit>°</span> まで（短区間）</div>
+              <label for="pRadius">最小回転半径</label>
+              <div class="unit"><input type="number" id="pRadius" min="3" max="20" step="0.5" value="6"> m</div>
+              <label for="pSteep" data-u="bare">傾斜35°以上</label>
+              <select id="pSteep">
+                <option value="avoid">なるべく避ける</option>
+                <option value="block">通さない</option>
+              </select>
+              <label for="pCrossNet">既設路網との交差</label>
+              <select id="pCrossNet" title="既設路網（林道・既設作業道）を横切ってよいかを選びます。計画した路線（幹線・支線・支線（自動））どうしは、この設定に関係なく、分岐点を除いて交差しません">
+                <option value="block">横切らない（接続のみ）</option>
+                <option value="allow">横切ってよい</option>
+              </select>
+              <label for="pWater">沢筋・渓流の回避</label>
+              <select id="pWater">
+                <option value="weak">弱</option>
+                <option value="normal" selected>標準</option>
+                <option value="strong">強</option>
+              </select>
+            </div>
+            <p class="note">標準値は「森林作業道作設指針」「同 作設仕様書」に基づきます。土質が悪い場所では勾配を緩く設定してください。<span class="info-dot inl" data-u title="指針・仕様書の主な基準：縦断勾配 概ね10°以下（やむを得ない短区間は14°程度）、作設箇所は傾斜35°未満、切土高 1.5m程度以内 等。土質が悪い場所（マサ土・火山灰土 等）では、縦断勾配をより緩く設定してください。">ⓘ</span></p>
+            <button id="btnResetParams" class="btn btn-small btn-ghost">初期値に戻す</button>
+          </div>
+        </details>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <div class="map-wrap" id="mapWrap">
+        <canvas id="map" class="map-canvas"></canvas>
+        <div class="map-tools">
+          <button id="zoomIn" class="map-btn" title="拡大">＋</button>
+          <button id="zoomOut" class="map-btn" title="縮小">－</button>
+          <button id="zoomFit" class="map-btn" title="データ全体を表示">⤢</button>
+          <button id="btn3d" class="map-btn map-btn-3d" disabled title="3D表示：地形を立体で見ます（事業エリア＋周辺100m）">3D</button>
+        </div>
+
+        <!-- 表示・凡例（地図右上に常時表示・折りたたみ可） -->
+        <div class="layer-panel" id="layerPanel">
+          <button class="lp-head" id="btnLayerToggle" aria-expanded="true"><span>🗺 表示・凡例</span><span class="lp-caret">▾</span></button>
+          <!-- 一括見え消し：背景地図と路線だけを残す。もう一度押すと元の表示に戻る（パネルをたたんでも出す） -->
+          <div class="lp-focus"><button type="button" id="btnFocus" class="focus-btn" aria-pressed="false" disabled title="背景地図（地理院地図。選んでいなければ淡色地図）と路線（幹線・支線・支線（自動））だけを表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ライン・道から遠い場所・排水施設の印を一時的に隠します（データは消えません）。もう一度押すと元の表示に戻ります。"><span class="fi">◐</span><span class="ft">路網だけ表示</span></button></div>
+          <!-- 一番上に傾斜の単位（° と ％。Ver.1.50）。並び（Ver.1.39）：主役の路網を上に、背景になる地形・地図を下に。路網 → 既設路網 → 目安ライン → エリア → DEMデータ → 背景地図。
+               「DEMデータ」の中は GIS のレイヤと同じく、上ほど手前に描く層（Ver.1.40）：等高線 → 沢筋・水みち → 傾斜区分図 → 陰影起伏図（app の GROUND_LAYERS の逆順） -->
+          <div class="lp-body">
+            <div class="lp-group">
+              <div class="layer-row packed lg-unit">
+                <span class="chk-label">傾斜の単位</span>
+                <div class="seg-mini" role="radiogroup" aria-label="傾斜の単位">
+                  <label><input type="radio" name="slopeUnit" value="deg" checked><span>°（度）</span></label>
+                  <label><input type="radio" name="slopeUnit" value="pct"><span>％（パーセント）</span></label>
+                </div><span class="info-dot inl" title="縦断勾配と地盤傾斜の表示・入力の単位です。&#10;％ は、水平に 100 m 進む間に何 m 上がる（下がる）かの割合です（10° ≒ 18%、14° ≒ 25%、35° ≒ 70%、45° ＝ 100%）。&#10;切り替えても、探索条件の中身・路線・計算の結果は変わりません。選んだ単位は、次に開いたときも覚えています。&#10;カーブの交角（°）・のり面の勾配（1:1.2 など）・横断溝の間隔の基準（％）は、切り替わりません。">ⓘ</span>
+              </div>
+            </div>
+            <div class="lp-group">
+              <div class="lp-title"><span>路網<span class="info-dot inl" title="チェックを外すと、その種類の路線を地図から一時的に隠します（データは消えません。選んでいる路線も隠れます）。">ⓘ</span></span></div>
+              <div class="legend-kinds">
+                <label class="chk"><input type="checkbox" id="lyMain" checked><i class="ln ln-main"></i>幹線</label>
+                <label class="chk"><input type="checkbox" id="lyBranch" checked><i class="ln ln-branch"></i>支線</label>
+                <label class="chk"><input type="checkbox" id="lyAuto" checked><i class="ln ln-auto"></i>支線（自動）</label>
+              </div>
+              <div class="legend-grade">
+                <label class="chk"><input type="checkbox" id="lyGrade"> 縦断勾配で色分け</label>
+                <div class="lg-keys">
+                  <span><i class="ln ln-ok"></i>標準以内</span>
+                  <span><i class="ln ln-warn"></i>標準超〜上限</span>
+                  <span><i class="ln ln-ng"></i>上限超</span>
+                </div>
+                <p class="lg-help">色と <b class="ng">⚠</b> は図上の<b>目安・注意</b>です（通行不可の意味ではありません）。<span class="info-dot inl" data-u title="オンにすると、すべての路線（選んでいる路線も）を縦断勾配の色で表示します（オフのときは種類の色：幹線＝黒・支線＝青・支線（自動）＝紫）。&#10;緑＝指針の標準以内。橙＝指針が短い区間に限って認める範囲（初期値 10〜14°）。赤・⚠＝その上限も超える区間。現地で線形・路面の高さの調整を確認してください。「通行不可」「失敗」の意味ではありません。">ⓘ</span></p>
+              </div>
+              <div class="lg-sb"><i class="sb-badge">SB</i>スイッチバック<small>（止め線付きの短い線＝踊り場）</small></div>
+              <div class="layer-row packed lg-drain">
+                <label class="chk"><input type="checkbox" id="lyDrain" checked> 排水施設（推奨）</label>
+                <span class="dr-ico"><i class="dr-cross"></i>横断溝<i class="dr-ford"></i>洗い越し</span><span class="info-dot inl" title="指針・仕様書・兵庫県の手引きの排水の考え方から、横断溝・洗い越しを置くとよい位置を路線上に示します（図上の目安）。横断溝の間隔は、下の土質で変わります。">ⓘ</span>
+              </div>
+              <div class="layer-row packed lg-sub">
+                <label class="chk-label" for="selDrainSoil">横断溝の間隔</label>
+                <select id="selDrainSoil" class="mini" title="横断溝の間隔の目安を決める土質。標準：縦断勾配 10%未満 20m・10〜15% 15m・15%以上 10m。侵食されやすい土質（まさ土・火山灰土・粘性土 等）では一段短くします">
+                  <option value="normal">標準の土質</option>
+                  <option value="soft">侵食されやすい土質</option>
+                </select>
+              </div>
+              <div class="lg-gap">
+                <label class="chk"><input type="checkbox" id="lyGap" checked> 道から遠い場所<small class="lg-note">（最寄りの道まで <output id="gapThr">23</output> m 超）</small></label>
+                <span class="gap-keys"><i style="--c:rgb(214,51,108)">急斜面</i><i style="--c:rgb(25,113,194)">沢筋</i><i style="--c:rgb(230,119,0)">つなげず</i><i style="--c:rgb(112,72,232)">ラインなし</i><span class="info-dot inl" id="dotGap">ⓘ</span></span>
+              </div>
+            </div>
+            <div class="lp-group">
+              <div class="lp-title"><span>既設路網</span></div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyNetwork" checked> <i class="sw sw-network"></i>既設路網（読込）</label>
+                <input type="range" id="opNetwork" min="0" max="100" value="100" class="op" title="濃さ">
+              </div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyRoads" checked> <i class="sw sw-cand"></i>既設路網（推定）</label>
+                <input type="range" id="opRoads" min="0" max="100" value="70" class="op" title="濃さ">
+              </div>
+            </div>
+            <div class="lp-group">
+              <div class="layer-row packed">
+                <label class="chk"><input type="checkbox" id="lyGuide" checked> <i class="ln ln-guide"></i><span class="lg-guide">目安ライン（<i class="ln ln-guide-near"></i>沢接近・注意）</span></label><span class="info-dot inl" title="斜面長の間隔で引いた、支線の目安ライン（青緑の破線）です。ラインを引くときに使った道（基線）は、「目安ライン」枠の結果欄の「基線」の文字にマウスを重ねると、地図で強調します。&#10;橙の破線は、渓流（集水面積 0.5ha 以上）から 12m 以内を沢に沿って走る区間です。指針の「渓流沿いからは離す」に当たる所なので、現地で確かめてください。">ⓘ</span>
+              </div>
+            </div>
+            <div class="lp-group">
+              <div class="lp-title"><span>エリア</span></div>
+              <div class="layer-row packed lg-areas">
+                <label class="chk"><input type="checkbox" id="lySite" checked> <i class="sw-area sw-site"></i>事業</label>
+                <label class="chk"><input type="checkbox" id="lyTarget" checked> <i class="sw-area sw-target"></i>対象</label>
+                <label class="chk"><input type="checkbox" id="lyAvoid" checked> <i class="sw-area sw-avoid"></i>回避</label>
+              </div>
+            </div>
+            <div class="lp-group">
+              <div class="lp-title"><span>DEMデータ</span><input type="range" id="opDem" min="0" max="100" value="100" class="op" title="DEMから作った表示（等高線・沢筋・傾斜・陰影）全体の濃さ。路網・エリア・路線の表示は変わりません"></div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyContour" checked> 等高線</label>
+                <input type="range" id="opContour" min="0" max="100" value="100" class="op" title="濃さ">
+              </div>
+              <div class="layer-row packed lg-sub">
+                <span class="chk-label">間隔</span>
+                <div class="seg-mini" role="radiogroup" aria-label="等高線の間隔" title="等高線の間隔（太線は5本ごと）">
+                  <label><input type="radio" name="contourInt" value="1"><span>1m</span></label>
+                  <label><input type="radio" name="contourInt" value="2" checked><span>2m</span></label>
+                  <label><input type="radio" name="contourInt" value="5"><span>5m</span></label>
+                  <label><input type="radio" name="contourInt" value="10"><span>10m</span></label>
+                </div>
+              </div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyStream" checked title="DEMから推定した沢筋・水みち（集水地形）"> <i class="sw sw-water"></i>沢筋・水みち</label>
+                <input type="range" id="opStream" min="0" max="100" value="85" class="op" title="濃さ">
+              </div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lySlope" checked> 傾斜区分図</label>
+                <input type="range" id="opSlope" min="0" max="100" value="55" class="op" title="濃さ">
+              </div>
+              <!-- 色と区切りは、地図に塗る engine.js の SLOPE_CLASSES と同じ（変えるときは両方） -->
+              <div class="legend-grid">
+                <span><i style="background:rgb(198,230,180)"></i><span data-u="bare">15°未満</span></span>
+                <span><i style="background:rgb(140,200,120)"></i><span data-u="bare">15〜25°</span></span>
+                <span><i style="background:rgb(250,225,110)"></i><span data-u="bare">25〜30°</span></span>
+                <span><i style="background:rgb(245,160,70)"></i><span data-u="bare">30〜35°</span></span>
+                <span><i style="background:rgb(225,60,50)"></i><span data-u="bare">35〜40°</span></span>
+                <span><i style="background:rgb(130,20,90)"></i><span data-u="bare">40°以上</span></span>
+              </div>
+              <div class="layer-row">
+                <label class="chk"><input type="checkbox" id="lyShade" checked> 陰影起伏図</label>
+                <input type="range" id="opShade" min="0" max="100" value="100" class="op" title="濃さ">
+              </div>
+            </div>
+            <div class="lp-group">
+              <div class="layer-row">
+                <label class="chk-label" for="selBase">背景地図</label>
+                <select id="selBase" class="mini" title="国土地理院の地図を重ねます（インターネット接続が必要）">
+                  <option value="">なし</option>
+                  <option value="std">地理院 標準地図</option>
+                  <option value="pale">地理院 淡色地図</option>
+                  <option value="photo">地理院 航空写真</option>
+                </select>
+              </div>
+              <p class="note">地図画像だけを取得します（データ・設計内容は<br>送信されません）。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 地図の下端：左に縮尺、左右のパネルに挟まれた地図の中央にサンプルの出典 -->
+        <div class="map-foot" id="mapFoot">
+          <div id="scaleBar" class="scale-bar"><span></span><div class="scale-line"></div></div>
+        </div>
+        <div class="map-foot-r" id="mapFootR">
+          <div id="mapCredit" class="map-credit" hidden></div>
+          <div id="attribution" class="attribution" hidden>背景：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a></div>
+        </div>
+        <!-- 3D表示（Ver.1.30〜）：地図の上にかぶせる別の画面。右の「表示・凡例」・左のパネルは使えるまま（切り替え・路線の変更は3Dにも写る） -->
+        <div id="view3d" class="view3d" hidden>
+          <div id="v3dHost" class="v3d-host"></div>
+          <!-- 左上：操作の帯（1枚。Ver.1.34）。走行視点では、その下の段に走行の操作と今いる地点の値。操作の説明・範囲は「ⓘ 操作」に -->
+          <div class="v3d-panel">
+            <div class="v3d-bar">
+              <button id="v3dBack" class="btn btn-small">← 2D に戻る</button>
+              <div id="v3dExag" class="seg-btns" role="group" aria-label="高さの強調">
+                <span class="v3d-lbl">高さ<span class="v3d-wide">の強調</span></span><button data-k="1">1.0倍</button><button data-k="1.5">1.5倍</button><button data-k="2">2.0倍</button>
+              </div>
+              <button id="v3dDrive" class="btn btn-small" title="選択中の路線を、運転席の高さ（路面から約2m）から前を見て、起点から終点へ走ります（路線を選ぶと押せます）" disabled>🚙 走行視点</button>
+              <button id="v3dFit" class="btn btn-small" title="全体を見渡す視点に戻します（走行視点の間は隠れます）">⤢ 全体</button>
+              <button id="v3dSave" class="btn btn-small btn-primary" title="今の3D画面を、凡例と注意書きを付けた PNG 画像で保存します">📷 <span><span class="v3d-wide">画像を</span>保存</span></button>
+              <span id="v3dHelp" class="info-dot v3d-help">ⓘ 操作</span>
+            </div>
+            <!-- 走行視点（Ver.1.33）：走行の操作と、今いる地点の値 -->
+            <div id="v3dDriveBar" class="v3d-drive" hidden>
+              <button id="v3dPlay" class="btn btn-small btn-primary">▶ 走行</button>
+              <button id="v3dRestart" class="btn btn-small" title="起点に戻ります">⏮ 最初から</button>
+              <div id="v3dSpeed" class="seg-btns" role="group" aria-label="走行の速さ" title="1倍は時速 10 km（作業道を走る林業機械・トラックの速さの目安）">
+                <span class="v3d-lbl">速さ</span><button data-k="1">1倍</button><button data-k="2">2倍</button><button data-k="4">4倍</button>
+              </div>
+              <input id="v3dPos" type="range" min="0" max="100" step="any" value="0" aria-label="走行の位置（起点からの距離）">
+              <span id="v3dPosText" class="v3d-pos"></span>
+            </div>
+            <div id="v3dReadout" class="v3d-readout" hidden></div>
+          </div>
+          <!-- 左下：凡例（路線があるとき。切土・盛土ののり面）と北の方位記号。右下：出典。どれも箱なし・白い縁取りの文字（2D の縮尺・出典と同じ） -->
+          <div id="v3dLegend" class="v3d-legend" hidden></div>
+          <svg class="v3d-north" viewBox="-34 -34 68 68" aria-label="北の方位"><circle r="22" class="nb"/><g id="v3dNorthRot"><text y="-25" class="nt">N</text><path d="M0 -17 L6.6 1 L-6.6 1 Z" class="nn"/><path d="M0 14 L6.6 1 L-6.6 1 Z" class="ns"/></g></svg>
+          <div id="v3dCredit" class="v3d-credit" hidden></div>
+        </div>
+
+        <!-- エリア描画中の操作バー -->
+        <div id="drawBar" class="draw-bar" hidden>
+          <span id="drawText" class="draw-text"></span>
+          <button id="drawUndo" class="btn btn-small">1つ戻す</button>
+          <button id="drawDone" class="btn btn-small btn-primary">確定</button>
+          <button id="drawExit" class="btn btn-small btn-ghost">終了</button>
+        </div>
+
+        <div id="emptyState" class="empty-state">
+          <div class="empty-card">
+            <h3><svg class="ico-mtn empty-icon"><use href="#icoMtn"/></svg>DEMデータを読み込んでください</h3>
+            <!-- 開き方の案内（Ver.1.39）：ボタンは上部バーの1組だけにし、ここでは「ドラッグ＆ドロップ」と上部バーのボタンを指し示す。
+                 ［…］は上部バーのボタンの見本（マウスを重ねると、そのボタンが光る。押しても同じ動き） -->
+            <div class="empty-drop">
+              <div class="ed-main"><svg class="ed-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11"/><path d="m7 9.5 5 5 5-5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>GeoTIFF（.tif）を1ファイル、ここへドラッグ＆ドロップ</div>
+              <div class="ed-sub"><span>または、画面上の<button type="button" class="ref-btn primary" data-ref="btnOpenDem">📂 DEMデータを開く</button>から選んでください。</span><span>はじめての方は<button type="button" class="ref-btn" data-ref="btnSample">サンプルで試す</button>で操作を体験できます。</span></div>
+            </div>
+            <div class="dem-size">
+              <div class="ds-h">解析の細かさ（0.5mメッシュのDEMの場合）</div>
+              <table class="size-table">
+                <thead>
+                  <tr><th rowspan="2">DEMの広さ</th><th colspan="2">事業エリアの広さ</th></tr>
+                  <tr><th>約400haまで</th><th>約400ha超</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th>約400haまで</th><td class="fine">1m</td><td>ー</td></tr>
+                  <tr><th>約400〜900ha</th><td class="fine">1m</td><td>1.5m</td></tr>
+                  <tr><th>約900〜1,600ha</th><td class="fine">1m</td><td>2m</td></tr>
+                  <tr><th>約1,600〜3,600ha</th><td class="fine">1m</td><td>3m</td></tr>
+                </tbody>
+              </table>
+              <ul class="size-notes">
+                <li>傾斜・沢筋・路線の位置・路面の高さを、この細かさで計算します。事業エリア（作業道を検討する範囲）を約400haまでに絞ると、最も細かい <b>1m</b> になります<span class="info-dot inl" title="0.5mメッシュをそのまま使わず 1m にするのは、切り株・倒木や計測の細かな凸凹に判定が振り回されないよう、高さのむらを均して、道の幅（2.5〜3m）に見合った地形の形をとらえるためです。&#10;約400ha超の欄は、DEMデータの範囲をすべて事業エリアにしたときの値です。事業エリアを絞ると、広さに応じて細かくなります。細長い形・離れた区画では、約400haまででも 1m より粗くなることがあります。実際の細かさは、事業エリアを選ぶと「事業エリア」欄に表示します。&#10;約1,600ha（4km四方）を超えるDEMは、1mメッシュに間引いて読み込みます。">ⓘ</span>。</li>
+                <li>横断図と土量の地盤は、事業エリアの広さに関係なく、読み込んだDEMの細かさ（0.5m）で計算します<span class="info-dot inl" title="ただし路面の高さは上の表の細かさで決まるため、解析が粗いと土量も変わります（3m の格子では、1m の格子と比べて切土が1割近く増えた例があります）。約1,600haを超えるDEMでは、横断図と土量の地盤も 1m になります。">ⓘ</span>。</li>
+                <li>支線（自動）は、広いほど長い時間がかかります。対象エリアで絞ることをお勧めします<span class="info-dot inl" title="開発用のパソコンで 60ha 約1.5分・100ha 約4分・160ha 約12分でした。パソコンの性能と地形で変わり、入り組んだ地形では2倍以上かかることがあります。作り始める前に「目安：約 N 分」を表示し、途中で中止できます（それまでに作った支線（自動）は残ります）。">ⓘ</span>。メモリ8GB以上のパソコンを推奨します。</li>
+              </ul>
+            </div>
+            <p class="small muted">地形データ・設計内容は、このパソコンの外に送信しません。</p>
+          </div>
+        </div>
+        <div id="dropHint" class="drop-hint" hidden>ここにファイルをドロップ</div>
+        <div id="busy" class="busy" hidden>
+          <div class="busy-card">
+            <div class="spinner"></div>
+            <div id="busyText">処理中…</div>
+            <div id="busySub" class="busy-sub"></div>
+            <div class="progress"><div id="busyBar"></div></div>
+            <button id="busyStop" type="button" class="btn btn-small busy-stop" hidden>中止</button>
+          </div>
+        </div>
+        <div id="toast" class="toast" hidden></div>
+      </div>
+
+      <!-- 下部ドック：選んだ路線の評価（左）と縦断面図（右） -->
+      <section class="profile" id="profilePanel">
+        <header class="profile-head">
+          <h2>路線の評価・縦断面図</h2>
+          <span class="dock-route" id="dockRoute"></span>
+          <button id="btnXs" class="btn btn-small btn-xs" disabled title="選んだ路線の横断図と土量（切土・盛土、土積曲線、盛土高、路面を下げる目安）を大きな画面で見ます">横断図・土量 ↗</button>
+          <button id="btnProfileToggle" class="btn btn-small btn-ghost" title="評価・縦断面図をたたむ／広げる">▾</button>
+        </header>
+        <div class="dock-body">
+          <div id="resultBox" class="eval-pane muted small">ルートを探索すると、延長・勾配・危険箇所などの評価がここに表示されます。</div>
+          <div class="profile-pane">
+            <div class="profile-legend">
+              <span class="pl-title">縦断面図</span>
+              <span><i class="ln ln-ground"></i>地盤高</span>
+              <span><i class="ln ln-ok"></i>路面 標準以内</span>
+              <span><i class="ln ln-warn"></i>標準超〜上限</span>
+              <span><i class="ln ln-ng"></i>上限超</span>
+              <span><i class="sq sq-water"></i>沢筋</span>
+              <span><i class="dr-cross"></i>横断溝<i class="dr-ford"></i>洗い越し</span>
+              <span><i class="sb-badge">SB</i>スイッチバック</span>
+            </div>
+            <div class="profile-body">
+              <canvas id="profileCanvas"></canvas>
+              <div id="profileEmpty" class="profile-empty">ルートを探索すると、距離と標高・勾配のグラフがここに表示されます。グラフにマウスを重ねると地図上の位置が示されます。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="statusbar">
+    <div class="status-info" id="statusInfo">—</div>
+    <div class="disclaimer">⚠ 本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと</div>
+  </footer>
+
+  <dialog id="dlgParam" class="dialog dialog-sm">
+    <form method="dialog">
+      <h2>探索条件の変更</h2>
+      <p>新しい条件で、今の路線（<b id="dlgParamN"></b> 本）をすべて探索し直します。地図の路線の形が変わります。</p>
+      <p class="muted small">「キャンセル」を押すと、条件は元に戻り、路線もそのままです。<br>探索し直したあとでも、「↶ 元に戻す」で条件と路線を元に戻せます。</p>
+      <div class="dlg-btns">
+        <button value="cancel" class="btn" autofocus>キャンセル</button>
+        <button value="rerun" class="btn btn-primary">変更して再探索</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="dlgProjDem" class="dialog dialog-sm">
+    <form method="dialog">
+      <h2>DEMデータを読み込んでください</h2>
+      <p>プロジェクトファイルには、容量の大きい地形データ（DEM）は含まれていません。保存したときと<b>同じDEM</b>を選ぶと、続きから開きます。</p>
+      <table class="info-table pd-table">
+        <tr><th>ファイル名</th><td id="pdName"></td></tr>
+        <tr><th>範囲</th><td id="pdExtent"></td></tr>
+        <tr><th>メッシュ</th><td id="pdRes"></td></tr>
+        <tr><th>座標系</th><td id="pdCrs"></td></tr>
+      </table>
+      <p class="muted small">保存したときと同じDEMを選んでください。範囲が違うDEMを選ぶと、確認が出ます。</p>
+      <div class="dlg-btns">
+        <button value="cancel" class="btn">キャンセル</button>
+        <button value="pick" class="btn btn-primary" autofocus>📂 DEMデータを選ぶ</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="dlgExport" class="dialog dialog-sm">
+    <form method="dialog">
+      <h2>データ出力</h2>
+      <div class="exp-sec">
+        <div class="exp-h">出力する路線</div>
+        <label class="exp-opt"><input type="radio" name="expScope" value="all" checked> すべての路線（<b id="expNAll"></b> 本）</label>
+        <label class="exp-opt"><input type="radio" name="expScope" value="sel" id="expScopeSel"> 選択中の路線だけ <span id="expSelName" class="muted"></span></label>
+      </div>
+      <div class="exp-sec">
+        <div class="exp-h">形式</div>
+        <label class="exp-opt"><input type="radio" name="expFmt" value="geojson-plane" checked> <b>GeoJSON</b>（平面直角座標系のまま）<small>QGIS などの GIS で、DEM と重ねて使う</small></label>
+        <label class="exp-opt"><input type="radio" name="expFmt" value="geojson-wgs"> <b>GeoJSON</b>（緯度経度 WGS84）<small>Web 地図・ほかのアプリと受け渡す</small></label>
+        <label class="exp-opt"><input type="radio" name="expFmt" value="kml"> <b>KML</b><small>Google Earth・地図アプリ</small></label>
+        <label class="exp-opt"><input type="radio" name="expFmt" value="gpx"> <b>GPX</b><small>現場の GPS・ナビアプリ（路線＝トラック、印＝ウェイポイント）</small></label>
+        <label class="exp-opt"><input type="radio" name="expFmt" value="xs-csv"> <b>横断・土量（CSV）</b><small>測点ごとの切土・盛土の断面積と土量（平均断面法）。Excel で開ける</small></label>
+        <label class="exp-opt"><input type="radio" name="expFmt" value="xs-print"> <b>横断図・土量（印刷・PDF）</b><small>A4 の横断図（縮尺 1/100・1/200）と集計・位置図・縦断図。印刷の画面で PDF にも保存できる</small></label>
+        <p id="expNoCrs" class="note warn-text" hidden>座標系が分からないため、緯度経度の形式（KML・GPX 等）は出力できません。画面上部の「座標系」を選んでください。</p>
+      </div>
+      <div class="exp-sec" id="expWith">
+        <div class="exp-h">一緒に出力するもの</div>
+        <label class="exp-opt"><input type="checkbox" id="expSb" checked> スイッチバックの踊り場（線）</label>
+        <label class="exp-opt"><input type="checkbox" id="expDrain" checked> 排水施設の推奨位置（横断溝・洗い越しの点）</label>
+      </div>
+      <div class="exp-sec" id="expXs" hidden>
+        <div class="exp-h">土量の計算</div>
+        <label class="exp-opt exp-c">土量の変化率（締固め） C <input type="number" id="expC" class="mini" min="0.5" max="1.5" step="0.01" value="0.90"><span class="info-dot inl" title="地山の土を掘って盛土に使うと、締め固めで体積が変わります。地山 1.0 m³ が締め固めた後に何 m³ になるかの割合です（普通土の標準は 0.90）。&#10;差引（残土・不足）は「切土量 − 盛土量 ÷ C」で、地山の量に換算して出します（正＝残土、負＝不足）。">ⓘ</span></label>
+        <div class="exp-opt exp-c">路面を下げる目安 <select id="expGoal" class="mini" aria-label="路面を下げる目安の条件"><option value="even">釣り合わせる</option><option value="surplus">指定した土量を余らせる</option><option value="fill">盛土高を1m以内にする</option></select><span class="info-dot inl" id="expLowTip">ⓘ</span><span data-surplus hidden><input type="number" id="expV" class="mini" min="1" max="99999" step="1" aria-label="余らせたい土量 m³"> m³</span><small data-surplus hidden>地山の量です。指針は、原則として残土を出さないこととしています</small></div>
+        <p class="note">測点：20m ごと・終点・推定カーブ（BC・MC・EC）・スイッチバック・沢筋の横断など。路面高は自動で求めた仮の計画高です<span class="info-dot inl" title="本システムでは、常に地盤の表面付近に道の中心線を置く仮の計画高（地盤の高さを路線に沿って約15mで均した路面高）を使うため、急斜面では盛土が多めに出る性質があります（路線を動かしても、この性質は変わりません）。&#10;土量や盛土高を整えたいときは、「路面を下げる目安」の数値を目安にしてください（個別の路床高の編集には対応していません）。">ⓘ</span>。計算の方法と注意書きも入ります。</p>
+      </div>
+      <p id="expAttr" class="muted small">路線ごとに、種類・延長・平均／最大縦断勾配（° と ％ の両方）・スイッチバックの箇所数・踊り場の延長・排水施設の数などの属性が付きます。ファイルには次の注意書きも入ります：<br>「本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと」</p>
+      <div class="dlg-btns">
+        <button value="cancel" class="btn">キャンセル</button>
+        <button value="export" id="expGo" class="btn btn-primary" autofocus>⬇ 出力する</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 横断図・土量の印刷・PDF（Ver.1.38。横断・土量の段階③）：「横断図・土量」の画面の帯の「印刷・PDF」と、「データ出力」の形式から開く -->
+  <dialog id="dlgPrint" class="dialog dialog-sm">
+    <form method="dialog">
+      <h2>横断図・土量の印刷・PDF</h2>
+      <p class="prt-target">対象：<b id="prtTarget"></b> <span id="prtState" class="muted"></span></p>
+      <div class="exp-sec">
+        <div class="exp-h">縮尺（A4 縦）</div>
+        <label class="exp-opt"><input type="radio" name="prtScale" value="100" checked> <b>1/100</b>（標準）<span id="prtN100" class="muted"></span><small>横断図を大きく描く。細かい所まで読める</small></label>
+        <label class="exp-opt"><input type="radio" name="prtScale" value="200"> <b>1/200</b>（一覧向き）<span id="prtN200" class="muted"></span><small>1ページに多くの横断図を並べる</small></label>
+      </div>
+      <p class="note">路線ごとに、1ページ目に集計・路面を下げる目安・位置図・縦断図と土積曲線を、続くページに測点ごとの横断図を縮尺どおりに並べます（2路線以上は、はじめに全路線の集計の表紙）。<br>印刷の画面で送信先を「<b>PDF に保存</b>」にすると PDF になります。倍率は「100%（既定）」のままにしてください（縮尺どおりに印刷されます）。</p>
+      <div class="dlg-btns">
+        <button value="cancel" class="btn">キャンセル</button>
+        <button value="print" id="prtGo" class="btn btn-primary">🖨 印刷する</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 横断図・土量（Ver.1.37。横断・土量の段階②）：画面下のドックの「横断図・土量 ↗」から開く -->
+  <dialog id="dlgXs" class="dialog" aria-labelledby="xsTitle" tabindex="-1">
+    <div class="xs-wrap">
+      <!-- 本体の上部バーと同じ深緑の帯（題名・路線・全路線の合計・印刷と CSV・閉じる）。その下の淡い地に、白いカードで「土量の集計」「縦断図・土積曲線」「横断図（選んだ測点〔詳細〕／断面一覧）」を並べる（Ver.1.40） -->
+      <header class="xs-head">
+        <h2 id="xsTitle"><svg class="xs-ico" viewBox="0 0 20 16" aria-hidden="true"><path d="M1 14 6.5 9.5h7L19 3"/><path d="M10 1.5v13" stroke-dasharray="2 2"/></svg>横断図・土量</h2>
+        <select id="xsRoute" title="表示する路線"></select>
+        <div class="xs-all" id="xsAll"></div>
+        <div class="file-group" role="group" aria-label="出力">
+          <button id="xsPrint" class="fg-btn" title="表示中の路線の横断図・土量を A4 に印刷します（縮尺 1/100・1/200。印刷の画面で PDF にも保存できます）">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6V2.5h7V6"/><path d="M4.5 11.5h-1A1.5 1.5 0 0 1 2 10V7.5A1.5 1.5 0 0 1 3.5 6h9A1.5 1.5 0 0 1 14 7.5V10a1.5 1.5 0 0 1-1.5 1.5h-1"/><path d="M4.5 9.5h7v4h-7z"/></svg>印刷・PDF</button>
+          <button id="xsCsv" class="fg-btn" title="表示中の路線の横断・土量を CSV（Excel で開ける）で保存します。すべての路線は「② 探索結果」の「⬇ データ出力」から">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.2"/><path d="M5 6.9 8 9.9l3-3"/><path d="M2.5 10.5V12A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5v-1.5"/></svg>CSV</button>
+        </div>
+        <button id="xsClose" class="btn" title="閉じる（Esc）">✕ 閉じる</button>
+      </header>
+      <div class="xs-body">
+        <section class="xs-box xs-sum" aria-label="土量の集計">
+          <div class="xs-row">
+            <div class="xs-stats" id="xsStats"></div>
+            <p class="xs-warn">⚠ 図上の概算です（測量に基づく数量ではありません）<span class="info-dot inl" title="DEM と図上の線形から計算した概算です。測量に基づく設計・積算の数量に代わるものではありません。路面の高さは自動で求めた仮の計画高です。&#10;本システムでは、常に地盤の表面付近に道の中心線を置く仮の計画高（地盤の高さを路線に沿って約15mで均した路面高）を使うため、急斜面では盛土が多めに出る性質があります（路線を動かしても、この性質は変わりません）。&#10;土量や盛土高を整えたいときは、下の「路面を下げる目安」の数値を目安にしてください（個別の路床高の編集には対応していません）。&#10;本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと。">ⓘ</span></p>
+          </div>
+          <div class="xs-row">
+            <div class="xs-goal">
+              <b class="xs-h">路面を下げる目安</b><span class="info-dot inl" id="xsLowTip">ⓘ</span>
+              <div id="xsGoal" class="seg-btns" role="group" aria-label="路面を下げる目安の条件"><button data-k="even">釣り合わせる</button><button data-k="surplus">指定した土量を余らせる</button><button data-k="fill">盛土高を1m以内にする</button></div>
+              <label data-surplus hidden>余らせたい土量 <input type="number" id="xsV" class="mini" min="1" max="99999" step="1"> m³</label>
+              <small id="xsLowNote"></small>
+            </div>
+            <label class="xs-c"><span><span class="xs-wide">土量の</span>変化率<span class="xs-wide">（締固め）</span> C</span> <input type="number" id="xsC" class="mini" min="0.5" max="1.5" step="0.01"><span class="info-dot inl" title="地山の土を掘って盛土に使うと、締め固めで体積が変わります。地山 1.0 m³ が締め固めた後に何 m³ になるかの割合です（普通土の標準は 0.90）。&#10;差引（残土・不足）は「切土量 − 盛土量 ÷ C」で、地山の量に換算して出します（正＝残土、負＝不足）。">ⓘ</span></label>
+          </div>
+          <div class="xs-low" id="xsLow"></div>
+        </section>
+        <section class="xs-box xs-long">
+          <div class="xs-bar">
+            <span class="xs-h">縦断図・土積曲線</span>
+            <span class="xs-leg"><span><i class="ln" style="background:#9aa39e"></i>地盤</span><span><i class="ln" style="background:#2e7d4f"></i>計画路面</span><span><i class="ln" style="background:#8a5420"></i>累加土量</span><span><i class="ln ln-dash"></i>路面を下げた場合</span><span><i class="xs-tri"></i>手で足した測点</span></span>
+            <span class="xs-add">
+              <button id="xsAddMode" class="btn btn-small" aria-pressed="false" title="押してから縦断図をクリックすると、その地点に測点を追加します（もう一度押すか Esc でやめる）">＋ 測点を追加</button>
+              <label>距離 <input type="number" id="xsAddD" class="mini" min="0" step="0.1"> m</label>
+              <button id="xsAddBtn" class="btn btn-small" title="入れた距離（起点から）に測点を追加します">追加</button>
+            </span>
+          </div>
+          <div class="xs-long-body" id="xsLong"><div id="xsLongSvg"></div><div class="xs-cursor" id="xsCursor" hidden></div><div class="xs-tipbox" id="xsTip" hidden></div></div>
+        </section>
+        <section class="xs-box xs-main">
+          <div class="xs-tabs" role="tablist">
+            <button class="xs-tab" role="tab" data-xtab="detail" aria-selected="true">選んだ測点（詳細）</button>
+            <button class="xs-tab" role="tab" data-xtab="grid" aria-selected="false">断面一覧<span id="xsCount"></span></button>
+            <span class="xs-hint">クリックか ← → キーで測点を選べます</span>
+          </div>
+          <!-- 選んだ測点（詳細。Ver.1.46）：左＝測点を選ぶ枠（位置図／測点の表を、枠の上のボタンで切り替える）、右＝選んだ測点の大きな横断図 -->
+          <div class="xs-detail" id="xsDetail">
+            <div class="xs-nav">
+              <div class="xs-navbar">
+                <div id="xsNav" class="seg-btns" role="group" aria-label="左の枠の表示"><button data-k="map">位置図</button><button data-k="table">測点の表</button></div>
+                <span class="xs-navnote" id="xsMapH"><span id="xsMapInt"></span><span class="info-dot inl" title="北が上です。茶色の線＝等高線（太線は5本ごと）、青＝沢筋、灰色の線＝ほかの路線、茶色の破線＝既設路網、灰色の地＝DEM の範囲外。&#10;ホイールで拡大・縮小、ドラッグで移動。路線の近くでは指差しのカーソルになり、クリックするとその測点を選びます。拡大すると、少し待って等高線を細かく描き直します。「⤢ 全体」で路線の全体に戻ります。">ⓘ</span></span>
+                <span class="xs-navnote" id="xsTableH">＋切土・残土／−盛土・不足<span class="info-dot inl" title="行をクリックすると、右にその測点の横断図が出ます。&#10;中心の切盛高：道の中心での、地盤と計画路面の高さの差（＋＝切土、−＝盛土）。&#10;盛土高：法尻から路肩までの高低差（橙＝1m 超、赤＝2m 超。「1:1」の印＝標準の 1:1.2 では 2m を超えるため、限界勾配 1:1 で計算した所。「〜」＝のり面が地盤に届かず、もっと高い所）。&#10;累加土量：起点から足し上げた差引（地山の量に換算。＋＝残土、−＝不足）。">ⓘ</span></span>
+              </div>
+              <div class="xs-map" id="xsMap"><div id="xsMapSvg"></div><div id="xsMapPin"></div>
+                <button type="button" id="xsMapFit" class="xs-map-fit" disabled title="位置図を、路線の全体が入る大きさに戻します">⤢ 全体</button></div>
+              <div class="xs-tablewrap" id="xsTable">
+                <table class="xs-table"><thead><tr><th>測点</th><th>種類</th><th>追加<br>距離<small>m</small></th><th>中心の<br>切盛高<small>m</small></th><th>切土<br>断面積<small>m²</small></th><th>盛土<br>断面積<small>m²</small></th><th>盛土高<small>m</small></th><th>断面の形</th><th>累加<br>土量<small>m³</small></th><th></th></tr></thead><tbody id="xsTbody"></tbody></table>
+              </div>
+            </div>
+            <div class="xs-secpane">
+              <div class="xs-sechead" id="xsSecHead"></div>
+              <div class="xs-secsvg" id="xsSec"></div>
+              <div class="xs-secinfo" id="xsSecInfo"></div>
+            </div>
+          </div>
+          <div class="xs-grid" id="xsGrid" hidden><div class="xs-grid-inner" id="xsGridInner"></div></div>
+        </section>
+      </div>
+      <div class="xs-busy" id="xsBusy" hidden><div class="spinner"></div>横断・土量を計算中…</div>
+    </div>
+  </dialog>
+  <dialog id="dlgHelp" class="dialog">
+    <form method="dialog">
+      <h2>作業道NAVI の使い方</h2>
+      <p class="help-lead">画面は「左パネル（操作と路線一覧）」「地図（右上に表示・凡例）」「画面下（選んだ路線の評価と縦断面図）」の3つに分かれています。左パネル上部のタブで「<b>1 地形・エリア</b>」（データの準備）と「<b>2 ルート設計</b>」（線形の作成）を切り替えて使います。</p>
+      <h3>1 地形・エリア</h3>
+      <ol class="help-steps">
+        <li><b>DEMデータ</b>：0.5mメッシュ等の DEM（GeoTIFF）を1ファイル開きます（画面上部の「<b>📂 DEMデータを開く</b>」、または地図の上へファイルをドラッグ＆ドロップ。はじめての方は「<b>サンプルで試す</b>」で操作を体験できます）。タイル（図郭）に分かれたDEMは、つなぎません。1枚に結合したものを開いてください（位置情報が別ファイルの場合は、同名のワールドファイル .tfw も一緒に選びます）。座標系が自動で分からない場合は、画面上部の「座標系」で系番号を選んでください。</li>
+        <li><b>事業エリア（必須）</b>：作業道を検討する範囲です。「<b>DEMデータの範囲</b>」「<b>多角形で囲う</b>」「<b>ファイルから読み込む</b>」のどれかで決めます（サンプルでは「DEMデータの範囲」が選ばれています）。地図では<b>赤い太線</b>で囲まれ、外側が薄く暗くなります。路線はこの中だけを通ります。「<b>境界から離す ○ m</b>」（初めは 5 m）で、路線を境界から内側へ離せます（<b>赤い点線</b>より内側を通ります。隣り合う区画どうしの境目では離しません）。起点・終点だけは、境界のすぐ外（5 m まで）の林道などにも置けます。範囲や距離を変えると、外れた路線を引き直します。</li>
+        <li><b>対象エリア（任意）</b>：伐採・集材したい人工林などの範囲を、多角形かファイルで指定します（<b>緑</b>）。目安ライン・支線（自動）・路網密度（m/ha）をこの範囲で計算します。指定しない場合は事業エリア全体が対象です。事業エリアからはみ出した部分は計算に含めません。</li>
+        <li><b>回避エリア（任意）</b>：崩れやすい場所など、路線を通さない範囲を、多角形かファイルで指定します（<b>濃い桃色・斜線入り</b>）。</li>
+        <li><b>既設路網</b>：林道・既設作業道の線データ（Shapefile / GeoJSON）を読み込めます（地図では<b>濃い茶色</b>の線）。データがなくても、地形から推定した「既設路網（推定）」（<b>薄い茶色</b>の帯）が表示されます。</li>
+      </ol>
+      <h3>2 ルート設計</h3>
+      <p class="help-lead">上から <b>① 探索</b>（路線をつくる）→ <b>② 探索結果</b>（路線一覧）→ <b>③ 探索条件</b> の順に並んでいます。選んだ路線の評価は画面下に出ます。</p>
+      <ol class="help-steps">
+        <li><b>種類を選ぶ</b>：「① 探索」の上のタブで「幹線」「支線」「支線（自動）」を選びます。幹線は必須です。<b>支線（手動）は任意</b>で、自分で引きたい支線がある場合だけ「＋ 支線を追加」で作ります（支線（自動）だけを使ってもかまいません）。</li>
+        <li><b>点を置く（全種類共通のルール）</b>：幹線がまだないときは、最初から「起点」待ちになっています。地図をクリックすると起点が置かれ、自動で「終点」待ちに進みます。2本目の幹線や支線は「＋ 新しい幹線」「＋ 支線を追加」を押してから置きます。既設路網・設計済みの路線の近くでは点が線の上に吸い付きます（白い輪が目印）。支線の起点を幹線の上に置くと、そこから分岐します。必要なら「経由点」を追加します。</li>
+        <li><b>探索</b>：「自動で探索」がオンなら、点を置いた・動かした時点ですぐ探索します（このとき「ルートを探索」ボタンは押す必要がないので薄く表示されます）。オフにすると「ルートを探索」を押したときだけ探索します。</li>
+        <li><b>目安ライン</b>（「① 探索」の種類のタブの下。どのタブからでも操作できます）：幹線・支線・既設路網を基線にして、対象エリア（指定がなければ事業エリア）の中に斜面長で一定間隔のガイド（青緑の破線）を引きます。上下を道に挟まれた斜面は道の間を等分し、道のない側（尾根・谷の向こうなど）は尾根・谷底を間隔の半分の所の境とみなして等分します。谷底とみなすのは流れの緩やかな沢だけで、斜面をまっすぐ下る急な沢は境にしません（沢と平行に斜面を下る、道にできない急なラインになるため）。谷底や尾根が範囲の外にある斜面は、ある側の境から間隔ごとに引きます。ラインは<b>等高線に沿う</b>よう、勾配を標準勾配<span data-u>（初期値10°）</span>以内に抑えて引きます。間隔は設定値以下になり、尾根や張り出しでもラインが途切れにくくなっています。結果欄に「<b>基線</b>：幹線 1 本」のように出ます。基線＝目安ラインの間隔を測る、もとになる道です。「基線」の文字にマウスを重ねると、地図でその道を強調します。支線（自動）は基線にしません。引いた道より本数が少ないときは、横の「ⓘ」に「位置の関係で使わなかった道が N 本あります（漏れではありません）」と出ます。探索していない（できなかった）幹線・支線は基線にならないので、そのときは「⚠ 探索していない（できなかった）幹線・支線 N 本は、基線になっていません」と出ます。「👁 表示中」で一時的に隠せます。「🗑 ラインを消去」しても、作成済みの路線は消えません。</li>
+        <li><b>支線（自動）</b>：目安ラインを引いてから「自動で作成」を押すと、低いラインから1本ずつ、近くの道（先に作った支線（自動）も含む）から短く分岐し、ラインに沿う支線を作ります。交差する案や大きく遠回りする案は使わずに別の分岐点を試し、最後に道で拾えていない目安ラインの部分を近くの道から埋めます。沢に近い区間（橙の破線）も支線（自動）にしますが、探索は渓流沿いを通りにくくするので、道は沢から離れる所を選びます。「まとめて削除」で自動作成分だけを消せます。<br>作る前の確認に<b>かかる時間の目安</b>（「目安：約 N 分」）が出ます。作成中は地図の中央の札に<b>進み具合</b>（「120 / 470 区間」など。作れなかった区間は半分に分けて試すので、区間の数は途中で増えます）と<b>経過時間</b>が出て、「<b>中止</b>」でいつでも止められます（いま探索中の1本が終わったら止まり、それまでに作った支線（自動）は残ります。中止で試さなかった所は「道から遠い場所」の札が「つなげず（中止）」になります）。</li>
+        <li><b>目安ライン（沢接近・注意）</b>：目安ラインのうち、渓流（集水面積 0.5ha 以上）から 12m 以内を沢に沿って走る区間を<b>橙の破線</b>で示します（ルート探索の「渓流沿い」と同じ距離）。指針の「渓流沿いからは離し、濁水や土砂が渓流へ直接流れ込まないようにする」に当たる所です。ラインは引き、支線（自動）にもします（ここを除くと、その先の斜面へ枝を出す足場がなくなるため）。支線（自動）の探索は渓流沿いを通りにくくするので、道は沢から離れる所を選びますが、残る所は現地で確かめてください。沢を横切る所の前後は、横断の取り付きなので橙にしません。</li>
+        <li><b>道から遠い場所（理由つき）</b>：目安ラインを引くと、対象エリア（指定がなければ事業エリア）のうち、<b>最寄りの道まで</b>斜面に沿って間隔の0.75倍（間隔30mなら約23m）より遠い所を、理由ごとの色で塗ります。目安ラインどおりに道が入れば、どこも上下どちらかの道まで間隔の半分（30mなら15m）以内に収まるので、その1.5倍より遠い所を「木を引き出しにくい所」として示すものです。理由は <b>急斜面</b><span data-u>（傾斜35°以上が多い）</span>・<b>沢筋</b>（沢・谷底に沿う所）・<b>つなげず</b>（目安ラインはあるが、支線（自動）をつなげなかった。札のかっこ内が理由：<b>遠回り</b>＝道は見つかったが延長が長すぎる・ラインから大きく外れる／<b>勾配で届かず</b>＝縦断勾配の上限・<span data-u="in">傾斜35°以上の回避</span>・ほかの道を横切らない などの条件の中で道が見つからない／<b>交差回避</b>＝交差する形しか見つからない／<b>中止</b>＝「中止」で作成を打ち切ったため、まだ試していない）・<b>ラインなし</b>（目安ラインが引けなかった）の4つです。支線（自動）を作る前は「道＋目安ライン」で測った計画の値で、色塗りと結果欄の数値だけを出します。地図の札は、支線（自動）を作った後（実際の道で測った、残った所）にだけ立てます。割合と理由ごとの面積は「目安ライン」枠の結果欄に「道から遠い場所（最寄りの道まで 23 m 超）：対象の N%」の形で出ます（横の「ⓘ」で、23m の由来を説明します）。支線（自動）を作った後は、その下に「✔ 支線（自動）は、作設指針の条件（縦断勾配・地盤傾斜・交差なし）を満たす所に配置しています。札の付いた所は、尾根先や沢の合流点など現場の判断が生きる所です。「支線」タブで自由に仕上げられます。」と出ます。「表示・凡例」の「道から遠い場所」で隠せます（隠した状態は次に開いたときも覚えています）。</li>
+        <li><b>探索結果</b>：「幹線」「支線」「支線（自動）」に分けて一覧になります。クリックで選択、「選択解除」（Esc キー、または地図の何もない所をクリック）で選択なしに戻ります。見出しの「👁」でその種類を地図から一時的に隠し（データは残ります。選んでいる路線も隠れ、選択は外れます）、「🗑」でその種類だけをまとめて削除します。隠している種類の路線を新しく作ったり一覧で選んだりすると、その種類は自動で表示に戻ります。「路線をすべて削除」で全路線を消去します（基線の道がなくなると目安ラインも消えます）。</li>
+        <li><b>探索条件</b>：方針や勾配などを変えると、「探索条件の変更」の小窓が出ます。「変更して再探索」で全路線を新しい条件で引き直し、「キャンセル」で条件を元に戻します（路線はそのまま）。誤って触っても路線は変わりません。</li>
+        <li><b>交差しない路線</b>：計画した路線どうしは、分岐点（T字・Y字）を除いて交差・重なりません。後から探索する路線が、先にある路線を避けます。既設路網を横切ってよいかは「③ 探索条件」の「既設路網との交差」で選べます。</li>
+        <li><b>評価を確認</b>：画面下の評価表と縦断面図で、勾配の超過やヘアピン、沢の横断箇所などを確認します。緑・橙・赤の色や ⚠ は図上の<b>目安・注意</b>で、「通行不可」「失敗」の意味ではありません（橙＝指針が認める範囲だが配慮が必要、赤・⚠＝指針の上限・目安を超えるので現地で要確認）。「想定切土高」は、1m ごとの横断で、路面から切土のり面（6分）が元の地盤にすり付くまでの高さです（横断・土量と同じ計算。地盤は読み込んだDEMを0.5mのまま使うので、急斜面の小さな凹凸も反映されます）。「<b>想定盛土高</b>」は、同じ横断の盛土の<b>法尻から路肩までの高低差</b>です。1m を超える区間があれば<b>橙</b>（転圧不足に注意し、全切土や路面を下げることを検討）、2m を超える区間があれば<b>赤</b>（1:1.2 より緩い勾配・構造物・路面を下げることを検討）の札が、その長さと一緒に付きます。</li>
+        <li><b>路線の色</b>：幹線は黒、支線は青、支線（自動）は紫です。選んだ路線は、太い縁取りとぼかしで目立たせます（色は種類の色のまま）。「表示・凡例」の「縦断勾配で色分け」をオンにすると、選んだ路線も含めてすべての路線を縦断勾配の色（緑・橙・赤）で表示します。</li>
+        <li><b>スイッチバック</b>：急斜面などでヘアピンカーブが指針の基準に合わない場所では、自動で「スイッチバック（切り返し）」に切り替わります。地図では「SB」マークと、止め線付きの行き止まりの踊り場で表示されます。「③ 探索条件」の「路線探索の方針」で「標準（自動切替）」「緩斜面・カーブ優先」「急斜面・切り返し優先」を選べます。方針によって、折り返し方だけでなく道が通る場所そのものが変わります。</li>
+        <li><b>排水施設（推奨）</b>：路線の上に、排水施設を置くとよい位置を青い印で示します（<b>横断溝</b>＝路線を横切る短い線、<b>洗い越し</b>＝ひし形）。洗い越しは沢筋・水みちを横断する所、横断溝はヘアピン・スイッチバックの上側の入口手前、縦断の凹部（水の集まる所）、尾根部、沢へ下って入る手前、下って終わる起点（既設の道・親の路線との接続部）や終点の手前、それに長い下り区間の途中に置きます（指針 第2-3・仕様書 第4条・第6条6、兵庫県「森林作業道開設の手引き」の「尾根と谷で排水する」）。国の指針は間隔の数値を決めていないため、間隔は兵庫県の手引きが例示する静岡県の基準を目安にしています（縦断勾配 10%未満 20m・10〜15% 15m・15%以上 10m。侵食されやすい土質では一段短く 15m・10m・10m）。土質は「表示・凡例」の「排水施設（推奨）」の横で切り替えられ、路線は変わりません。評価表の「排水施設（推奨）」にマウスを重ねると内訳が出ます。</li>
+        <li><b>データ出力</b>：「② 探索結果」の「<b>⬇ データ出力</b>」で、路線を <b>GeoJSON</b>（平面直角座標系のまま／緯度経度 WGS84）・<b>KML</b>・<b>GPX</b> に書き出せます。すべての路線か選択中の路線を選べ、スイッチバックの踊り場と排水施設の推奨位置も一緒に出力できます。路線ごとに種類・延長・勾配（° と ％ の両方）・スイッチバックの数と踊り場の延長・排水施設の数などの属性が付き、ファイルには注意書き（現地踏査の確認）も入ります。QGIS や Google Earth、現場の GPS・ナビアプリで使えます。</li>
+        <li><b>横断・土量（CSV）</b>：「⬇ データ出力」の形式で「<b>横断・土量（CSV）</b>」を選ぶと、路線ごとの切土・盛土の量を計算して CSV（Excel で開けます）に書き出します。測点は 20m ごと（No.0、No.1…）と終点、推定カーブの始まり・中央・終わり（BC・MC・EC。曲がりの小さい所〔交角26°未満〕は曲線にしません）、スイッチバック、沢筋の横断などです（1m 以内に重なる測点は1つにまとめます）。各測点で路線に直角な横断をとり、幅員どおりの路面と、のり面（切土 6分・盛土は標準 1:1.2。下の「盛土高とのり面の勾配」）が元の地盤にすり付く所までの切土・盛土の断面積を、読み込んだDEM（0.5mのまま）から求め、平均断面法で土量にします。急なカーブ（交角90°以上・半径10m未満）は、断面の重心が通る長さで土量を直します。分岐点の付け根・スイッチバックの折り返し・既設路網と重なる所は二重に数えません。「<b>土量の変化率（締固め）C</b>」（初期値 0.90。小窓で変えられます）で、差引（残土・不足）を地山の量に換算します。路面の高さは自動で求めた<b>仮の計画高</b>（地盤を路線に沿って約15mで均した高さ）です。路面の中心がほぼ地盤の高さになるため、急斜面では盛土が多め（不足）に出やすくなります。この性質は路線を動かしても変わらないので、土量や盛土高を整えたいときは「路面を下げる目安」（小窓で条件を選べます。CSV の集計と「横断図・土量」の画面に出ます）を参考にしてください（個別の路床高の編集には対応していません）。図上の概算で、測量に基づく設計・積算の数量に代わるものではありません。</li>
+        <li><b>盛土高とのり面の勾配</b>：盛土高は、<b>法尻から路肩までの高低差</b>です。盛土ののり面は、①まず標準の <b>1:1.2</b> で計算し、盛土高が 2m 以内ならそのまま使います。②2m を超える所は限界勾配の <b>1:1</b> で計算し直し、2m 以内に収まれば 1:1 を使います（「限界勾配」「1:1」の印が付きます）。③それでも 2m を超える所は 1:1.2 に戻し、赤の警告にします。色は、<b>橙＝盛土高 1m 超</b>（2m 以内。転圧不足に注意し、全切土や路面を下げることを検討）、<b>赤＝2m 超</b>（1:1.2 より緩い勾配・構造物・路面を下げることを検討）。指針は、盛土のり面勾配を概ね1割（1:1）より緩く、やむを得ず 2m を超える場合は1割2分（1:1.2）より緩くするとしています（1m は注意のための目安です）。</li>
+        <li><b>横断図・土量の画面</b>：路線を選び、画面下の「路線の評価・縦断面図」の見出しの右端の「<b>横断図・土量 ↗</b>」を押すと、大きな画面で横断・土量を確かめられます。
+          <ul>
+            <li><b>上の深緑の帯</b>：路線の切り替え、全路線の合計、「<b>印刷・PDF</b>」と「<b>CSV</b>」（表示中の路線）、「✕ 閉じる」。</li>
+            <li><b>いちばん上の白い枠（集計）</b>：延長・測点の数・切土量・盛土量・差引（残土／不足）・盛土高が 1m・2m を超える測点の数、「路面を下げる目安」、「<b>土量の変化率（締固め）C</b>」（データ出力の小窓と共通）。注意書きの詳しい説明は横の「ⓘ」にあります。画面の高さが足りないときは、画面の中を上下にスクロールできます。</li>
+            <li><b>路面を下げる目安</b>：路線全体の路面を同じだけ下げた（＝道の中心を山側へ寄せて切り込んだ）とき、選んだ条件を満たす下げ幅（3 m まで）を逆算します。条件は3つから選べます。「<b>釣り合わせる</b>」（切土と盛土の差引が 0）、「<b>指定した土量を余らせる</b>」（「余らせたい土量」に m³ を入れます。地山の量です。指針は、原則として残土を出さないこととしています）、「<b>盛土高を1m以内にする</b>」。下げ幅と一緒に、そのときの切土量・盛土量、<b>切土高 1.5 m 超の測点の数</b>（いまの数も）、盛土高の最大を出します。路面を下げると山側の切土が高くなる（指針の目安は 1.5m 程度以内）ので、見比べて決めてください。3 m 下げても条件を満たせないときは「<b>届きません</b>」と出て、3 m 下げたときの値を示します。一様に下げる計算なので、起点・終点やほかの道とのすり付けは別に必要です。縦断図・横断図の<b>青緑の点線</b>が、路面を下げた場合です。</li>
+            <li><b>縦断図・土積曲線</b>：上は地盤と計画路面の高さと測点の位置、下は起点から足し上げた土量（累加土量。0 より上＝残土側、下＝不足側）です。クリックでいちばん近い測点を選びます。「<b>＋ 測点を追加</b>」を押してから縦断図をクリックするか、「距離」に起点からの m を入れて「追加」で、好きな位置に測点を足せます（橙の三角。プロジェクトの保存ファイルに入り、「↶ 元に戻す」で戻せます。横断図の見出しの「✕ この測点を削除」か、「測点の表」の「✕」で削除）。</li>
+            <li><b>選んだ測点（詳細）</b>：右に大きな<b>横断図</b>（現況の地盤・計画の路面とのり面・切土〔土色〕と盛土〔茶色〕・断面積・のり勾配）と、全切土／半切半盛／全盛土の別、高さや土量の数値が出ます。左の枠は、上のボタンで<b>位置図</b>と<b>測点の表</b>を切り替えます。画面を開いた直後から、← → キーで前後の測点へ順に送れます。
+              <ul>
+                <li><b>位置図</b>：北が上で、等高線・沢筋・路線と測点が出ます（灰色＝DEM の範囲外。右上に方位記号、左下に地図と同じL字の縮尺）。選んでいる測点は<b>橙の印</b>です。路線に近づくとカーソルが指差しに変わり、選ばれる測点に<b>緑の輪と名前の札</b>が出るので、クリックで選びます。路線から離れた所では手のひらのカーソルになり、<b>ドラッグで移動</b>、<b>ホイールで拡大・縮小</b>（カーソルの所が中心）できます。拡大すると少し待って等高線を細かく描き直します。右上の「<b>⤢ 全体</b>」で路線の全体に戻ります。選んだ測点が位置図の外に出たときは、位置図がその測点へ動きます。</li>
+                <li><b>測点の表</b>：全測点の追加距離・中心の切盛高・切土と盛土の断面積・盛土高・断面の形・累加土量の表です。行をクリックすると、右の横断図がその測点に変わります。手で足した測点は「✕」で削除できます。</li>
+              </ul></li>
+            <li><b>断面一覧</b>：全測点の横断図を、画面の幅いっぱいに小さな図で並べます（見えている所だけ描くので、測点が多くても軽く動きます）。図をクリックすると「選んだ測点（詳細）」に切り替わり、右に大きな横断図、左の位置図にその測点が出ます。</li>
+          </ul>
+          路面の高さは自動で求めた仮の計画高で、縦断計画（路床高）を1か所ずつ編集する機能はありません。図上の概算です。</li>
+        <li><b>横断図・土量の印刷・PDF</b>：「横断図・土量」の画面の上の帯の「<b>印刷・PDF</b>」（表示中の路線）、または「⬇ データ出力」の形式「<b>横断図・土量（印刷・PDF）</b>」（すべての路線／選択中の路線）で、A4 縦の図面を印刷できます。縮尺は「<b>1/100（標準）</b>」と「<b>1/200（一覧向き）</b>」から選べ、それぞれのページ数が出ます。路線ごとに、1ページ目に集計・路面を下げる目安・<b>位置図</b>（測点の番号付き）・縦断図と土積曲線・計算の方法を、続くページに測点ごとの横断図を縮尺どおりに並べます（2路線以上は、はじめに全路線の集計と各路線のページ番号の表紙）。どのページにも路線名・縮尺・「1 / 17 ページ」のようなページ番号と注意書きが入ります。1ページ目の位置図は、画面で位置図を動かしていても、常に路線の全体を載せます。印刷の画面で送信先を「<b>PDF に保存</b>」にすると PDF になります。倍率は「100%（既定）」のままにしてください（縮尺どおりに印刷されます）。</li>
+      </ol>
+      <h3>地図の操作</h3>
+      <ul class="help-list">
+        <li>「表示・凡例」の一番上の「<b>◐ 路網だけ表示</b>」を押すと、背景地図（地理院地図。選んでいなければ淡色地図）の上に路線（幹線・支線・支線（自動））だけを重ねて表示し、陰影起伏図・傾斜区分図・等高線・沢筋・既設路網・エリア・目安ライン・排水施設の印を一時的に隠します（データは消えません。背景地図にはインターネット接続と座標系の指定が必要です）。もう一度押す（「↩ 元の表示に戻す」）と、押す前の表示に戻ります。</li>
+        <li><b>3D表示</b>：地図の左上の「<b>3D</b>」を押すと、地形を立体で見られます（事業エリア＋周辺100m。地形の間隔は約100haまで 1m、それより広いと 2m 以上）。左上の帯に、操作のボタンがまとまっています（操作のしかたと3Dにした範囲は、帯の右端の「<b>ⓘ 操作</b>」にマウスを重ねると出ます）。左ドラッグで回転・傾き、右ドラッグで移動、ホイールで拡大・縮小。<b>3Dのままでも、2Dと同じように地形をクリックして起点・経由点・終点を置けます</b>（その場で短くクリック＝点の配置・路線の選択。何もない所のクリックで選択を解除。点はドラッグで移動、右クリックで削除。幹線などの近くでは「幹線から分岐」と出て線の上に吸い付きます）。3Dでは、起点・経由点・終点の丸い印は<b>選んでいる路線の分だけ</b>出ます（路線が数百本あっても地形を見渡せるように。ほかの路線は帯をクリックすると選べます）。「高さの強調」（初めは1.0倍＝実際の起伏。1.5倍／2.0倍で強調）。地形の模様は、右の「表示・凡例」で選んだ表示（陰影・傾斜区分・等高線・背景地図など）がそのまま貼られます。<b>路線</b>は幅員どおりの帯で、縦断面図の路面の高さに置き、まわりに<b>切土のり面（淡い茶）・盛土のり面（濃い茶）</b>を描きます（切土6分・盛土 1:1.2 標準の想定。横断図・土量と同じ決め方）。色は2Dと同じ（幹線＝黒・支線＝青・支線（自動）＝紫。「縦断勾配で色分け」のときは勾配の色。選んだ路線は白い縁取りとぼかしで強調）。スイッチバックの踊り場と「SB」、排水施設（横断溝＝青い横線・洗い越し＝青いひし形）も表示します。左下（方位記号の上）の凡例は3Dならではの「切土のり面・盛土のり面」だけです（路線の色などは右の「表示・凡例」と同じ）。のり面は、上端が元の地盤にすり付く所まで描いています。背景の地形（1m 格子。広い範囲ではもっと粗い）とのり面（横断方向に 20cm 刻み）の計算の細かさの違いで、境にわずかなすき間や段差が見えることがあります（凡例の ⓘ に説明があります）。3Dを開いたまま路線を作る・選ぶ・表示を切り替えると、3Dにもすぐ反映されます。<b>走行視点</b>：路線を選んで「<b>🚙 走行視点</b>」を押すと、運転席の高さ（路面から約2m）から前を見て、起点から終点へ走れます（カメラが運転席へ飛んで切り替わります）。「▶ 走行／⏸ 一時停止」（スペースキーでも可）、「⏮ 最初から」、速さ（1倍＝時速10km・2倍・4倍）、つまみで好きな地点へ（操作のボタンは帯の2段目に出て、走行中は「⤢ 全体」が隠れます）。帯の3段目に、今いる地点の縦断勾配（2Dと同じ色）・地盤傾斜・想定切土高・想定盛土高と、沢筋の横断・スイッチバックが出ます。画面下の縦断面図にも<b>現在位置の橙の線</b>が出て、縦断面図をクリック・ドラッグするとその地点へ移ります。左ドラッグで見回し（ダブルクリックで前を向く）。「↩ 鳥瞰に戻る」（または Esc）で元の見渡す視点に戻ります（選んでいる路線を変える・隠すと自動で戻ります）。「<b>📷 画像を保存</b>」で、凡例・注意書き付きの PNG 画像に保存できます。「← 2D に戻る」（または Esc。点の配置待ち・走行視点のときは、1回目の Esc でそれを取り消します）で地図に戻ります。エリアは2Dの地図で描きます（描き始めると3Dは閉じます）。※パソコンの画像処理の機能（WebGL2）を使います。</li>
+        <li>ドラッグで移動、マウスホイールで拡大・縮小。「⤢」でデータ全体を表示。右上の「表示・凡例」で表示の切り替えと濃さを調整できます（見出しのクリックで折りたたみ）。「表示・凡例」は、主役の路網を上に、背景になる地形・地図を下にまとめています：上から<b>路網</b>（幹線・支線・支線（自動）、縦断勾配の色分け、スイッチバック、排水施設、道から遠い場所）→ <b>既設路網</b> → <b>目安ライン</b> → <b>エリア</b> → <b>DEMデータ</b>（等高線〔間隔 1m・2m・5m・10m〕・沢筋・水みち・傾斜区分図・陰影起伏図）→ <b>背景地図</b>。GIS のレイヤと同じく、一覧の上にあるものほど地図の手前に描きます。</li>
+        <li><b>傾斜の単位</b>：「表示・凡例」の「傾斜の単位」で、縦断勾配と地盤傾斜の表示・入力を<b>°（度）</b>と<b>％（パーセント）</b>で切り替えられます（10° ≒ 18%、14° ≒ 25%、35° ≒ 70%）。探索条件の入力欄・評価表・縦断面図・3D の走行視点・傾斜区分図の凡例・画面の左下の傾斜が、選んだ単位に変わります。％ のとき、作設指針の基準値の説明には「70%（35°）」のように ° も添えます。切り替えても、探索条件の中身・路線・計算の結果は変わりません（選んだ単位は、次に開いたときも覚えています）。カーブの交角（°）・のり面の勾配（1:1.2 など）・横断溝の間隔の基準（％）は切り替わりません。</li>
+        <li>点はドラッグで移動、右クリックで削除。ほかの路線の線や点にマウスを重ねると指差しのカーソルになって線が光り、クリックで選択できます。</li>
+        <li>エリアの描画中は、地図下の操作バーで「1つ戻す」「確定」「終了」ができます（多角形は Enter で確定、右クリック／Backspace で1つ戻す、Esc で終了）。</li>
+        <li>エリアの上で右クリックすると、そのエリアを削除できます。</li>
+        <li>画面右上の「<b>↶ 元に戻す</b>」（Ctrl+Z / ⌘Z）で、点の配置・路線の削除・目安ライン・エリアなどの操作を1手ずつ（最大30手）取り消せます。</li>
+        <li><b>DEMの広さと解析の細かさ</b>（0.5mメッシュのDEMの場合）：事業エリアの広さで決まります。実際の細かさは「事業エリア」欄に出ます。300MB を超えるファイルは、読み込む前に確認が出ます。
+          <div id="helpSize" class="dem-size help-size"></div></li>
+        <li><b>作業の保存と続き</b>：画面右上の「<b>保存</b>」（Ctrl+S / ⌘S）で、作業中のデータ一式（座標系・事業エリア・対象エリア・回避エリア・既設路網・幹線・支線・支線（自動）・目安ライン・探索条件・横断図の画面で手で足した測点や「路面を下げる目安」の条件など）をプロジェクトファイル（.json）に保存します。「<b>開く</b>」でそのファイルを選ぶと続きから編集できます（地図にドラッグしても開けます）。DEM は容量が大きいためファイルに含まれません。開くときに同じDEMを選ぶよう案内が出ます（サンプルは自動で読み込みます）。Ver.1.46 までに保存したファイルも開けます（事業エリアがないので、約400haまでのDEMでは「DEMデータの範囲」、それより広いDEMでは対象エリアと路線を囲む四角を補い、境界から離す距離は 0 m にします）。保存していない変更があると「保存」に黄色の印が付きます。「<b>新規</b>」は、すべてのデータを消して起動直後の状態に戻します。</li>
+      </ul>
+      <h3>データの扱い</h3>
+      <ul>
+        <li>地形データ（DEM）・既設路網・エリア・路線などの設計内容は、すべてこのパソコンのブラウザ内で処理し、<b>外部に送信しません</b>。プロジェクトファイルも、このパソコンに保存します。</li>
+        <li>背景地図を表示するときだけ、国土地理院から地図の画像を受け取ります。</li>
+        <li>アプリの改善のため、開かれた回数や機種の種類などを匿名で集計しています（お名前や地形データなどは含みません）。</li>
+      </ul>
+      <h3>サンプルデータについて</h3>
+      <p class="help-lead">「サンプルで試す」の地形は、兵庫県の 50cmメッシュ DEM の一部（600m × 450m。ジグザグに登る線形を試しやすい一様な山腹）を切り出し、Float32 形式に変換して使っています。</p>
+      <p class="help-credit">このサンプルは、以下の著作物を改変して利用しています。<br>兵庫県 50cmメッシュ DEM（2021～2022年度）、兵庫県（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>）</p>
+      <p class="warn-box">本線形案は図上検討の参考案であり、実際の作設にあたっては現地踏査および土質・水系の確認を行うこと。DEM から推定した沢筋・傾斜・切土高・既設路網は目安です。</p>
+      <div class="dialog-actions"><span class="credit">作業道NAVI <b>by YAGU-LAB</b></span><button class="btn btn-primary" value="close">閉じる</button></div>
+    </form>
+  </dialog>
+
+  <script src="lib/proj4.js"></script>
+  <script src="js/crs.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/vector.js"></script>
+  <script src="js/viewer.js"></script>
+  <script src="js/profile.js"></script>
+  <script src="js/xsview.js"></script>
+  <script src="js/app.js"></script>
+<!-- 作業道NAVI 利用状況の計測コード（pwa-stats-viewer.html で生成）。地形データ・路線などの中身は送らない -->
+<script>
+(function () {
+  var ENDPOINT = 'https://script.google.com/macros/s/AKfycbzqXWKTLpw8Z_wja7wb3AKht_0cXflfiiAkl6vEisPAlopfE5w3OgP4n7zoGP6bu8mHjQ/exec';
+  var TOKEN = '4h125s6u6d1c5m4d4v1m';
+  var APP = 'sagyodo-navi';
+  // 同じ yagu-lab.github.io で公開しているほかのアプリの記録と混ざらないよう、保存名を分ける
+  var KQ = 'sagyodo-navi.stats.queue', KD = 'sagyodo-navi.stats.id', KOFF = 'sagyodo-navi.stats.off';
+  // 開発中の動作確認（自分のパソコンの中で開いたとき）は記録しない
+  if (!/^https?:$/.test(location.protocol) || /^(localhost|127\.|\[::1\])/.test(location.hostname)) return;
+  var ls;
+  try { ls = window.localStorage; ls.setItem('sagyodo-navi.stats.test', '1'); ls.removeItem('sagyodo-navi.stats.test'); } catch (e) { return; }
+
+  function load() { try { var q = JSON.parse(ls.getItem(KQ) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } }
+  function save(q) { try { ls.setItem(KQ, JSON.stringify(q.slice(-300))); } catch (e) {} }
+  function rid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+  }
+  function osName() {
+    var ua = navigator.userAgent || '';
+    if (navigator.webdriver || /bot|crawl|spider|headless|lighthouse|preview/i.test(ua)) return 'bot';
+    if (/iPhone|iPod/.test(ua)) return 'iPhone';
+    if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
+    if (/Android/.test(ua)) return 'Android';
+    if (/Windows/.test(ua)) return 'Windows';
+    if (/Macintosh/.test(ua)) return 'Mac';
+    if (/CrOS/.test(ua)) return 'ChromeOS';
+    if (/Linux|X11/.test(ua)) return 'Linux';
+    return 'other';
+  }
+
+  // 端末ごとの番号札（このブラウザの中にだけ保存。名前などは入らない）
+  var did = ls.getItem(KD);
+  if (!did) { did = rid(); ls.setItem(KD, did); }
+  var os = osName();
+  var home = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  var ref = '', inner = false;
+  try {
+    if (document.referrer) {
+      var u = new URL(document.referrer);
+      ref = u.origin + u.pathname;
+      var base = location.pathname.replace(/[^\/]*$/, '');
+      inner = u.origin === location.origin && u.pathname.indexOf(base) === 0;
+    }
+  } catch (e) {}
+
+  // 再読み込み（アプリの「新規」ボタンも）は、起動の回数に数えない
+  try { if (performance.getEntriesByType('navigation')[0].type === 'reload') inner = true; } catch (e) {}
+
+  function add(kind) {
+    var q = load();
+    q.push({ e: rid(), t: Date.now(), a: APP, v: kind, d: did, o: os, s: home ? 1 : 0, n: navigator.onLine ? 1 : 0, i: inner ? 1 : 0,
+      r: ref, p: location.origin + location.pathname, u: os === 'other' ? (navigator.userAgent || '').slice(0, 300) : '' });
+    save(q);
+  }
+
+  // ?stats=me で、この端末を数えないようにする（?stats=on で元に戻す）
+  var cmd = '';
+  try { cmd = new URLSearchParams(location.search).get('stats') || ''; } catch (e) {}
+  if (cmd === 'me') { ls.setItem(KOFF, '1'); add('me'); setTimeout(function () { alert('この端末は、利用状況に数えないようにしました。'); }, 300); }
+  else if (cmd === 'on') { ls.removeItem(KOFF); add('notme'); setTimeout(function () { alert('この端末を、また利用状況に数えるようにしました。'); }, 300); }
+  else if (!ls.getItem(KOFF)) add('open');
+
+  // ためておいた記録を送る（電波がないときは、次に開いたときに送る）
+  var busy = false;
+  function flush() {
+    if (busy || navigator.onLine === false) return;
+    var batch = load().slice(0, 50);
+    if (!batch.length) return;
+    busy = true;
+    fetch(ENDPOINT, { method: 'POST', mode: 'no-cors', keepalive: true, headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ k: TOKEN, ev: batch }) })
+      .then(function () {
+        var sent = {};
+        batch.forEach(function (x) { sent[x.e] = 1; });
+        save(load().filter(function (x) { return !sent[x.e]; }));
+        busy = false;
+        if (load().length) flush();
+      })
+      .catch(function () { busy = false; });
+  }
+  flush();
+  window.addEventListener('online', flush);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') flush(); });
+})();
+</script>
+</body>
+</html>

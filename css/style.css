@@ -1,0 +1,872 @@
+/* 作業道NAVI スタイル */
+:root {
+  --forest: #1d4635;
+  --forest-2: #2c6a4f;
+  --forest-3: #e8f1ec;
+  --ink: #1f2a24;
+  --ink-2: #4c5a52;
+  --muted: #7d8a83;
+  --line: #dde4df;
+  --bg: #f5f7f5;
+  --panel: #ffffff;
+  --accent: #e0791f;
+  --ok: #2e9d5b;
+  --warn: #f08c00;
+  --ng: #d6336c;
+  --water: #1c6ee8;
+  --start: #1f9d55;
+  --via: #2b6cd6;
+  --goal: #d9480f;
+  --radius: 10px;
+  --shadow: 0 2px 10px rgba(20, 40, 30, .12);
+  --topbar-h: 56px;
+  /* 地図の上の文字の白い縁取り（縮尺・出典。どの背景の上でも読める） */
+  --halo: 0 0 2px #fff, 1.5px 0 0 #fff, -1.5px 0 0 #fff, 0 1.5px 0 #fff, 0 -1.5px 0 #fff, 1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff;
+  --sidebar-w: 330px;
+  --profile-h: 260px;
+  --eval-w: 540px;
+  --c-main: #1f2328; --c-branch: #1c64d6; --c-auto: #7b3fe4;
+  /* 既設路網（Ver.1.40）：読込＝濃い茶色の線（地図の線・位置図は xsview の COL.net）、推定＝薄い茶色の帯（engine の roadImage と同じ色） */
+  --c-net: #7b4520; --c-cand: #c99a68;
+  /* 文字（Ver.1.39）：Windows 10 以降の BIZ UDPゴシック（太めでくっきり）→ Yu Gothic UI → Mac・iPhone・iPad のヒラギノ → 古い Windows のメイリオ。
+     地図・縦断面図・3D の canvas の文字と印刷の文書も、この値を読んで使う（app・profile・view3d の FONT） */
+  --font: "BIZ UDPGothic", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", sans-serif;
+  font-family: var(--font);
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+/* 日本語は文節（意味の塊）で改行し、行末に1〜2文字だけ取り残される改行を避ける */
+/* 行の高さは書体によらず 1.5（Ver.1.39）：標準（normal）のままだと、BIZ UDPゴシックは 1.0 倍と低く、ヒラギノ・メイリオ（1.5 倍）と画面の詰まり方が変わるため */
+body { display: flex; flex-direction: column; font-size: 14px; line-height: 1.5; word-break: auto-phrase; line-break: strict; text-wrap: pretty; }
+h1, h2, h3, .panel-title, .acc-title, .result-msg b { text-wrap: balance; }
+button, select, input { font: inherit; color: inherit; }
+/* 数値の入力欄（Ver.1.42）：数字の幅をそろえ、幅は桁数（--d）から決める。Windows では数字の右に上下の矢印（約15〜20px）の
+   場所が常に取られ、数字も幅広に描かれるため、余白・枠・矢印の分（38px）を足して、数字の右端が切れないようにする */
+input[type=number] { --d: 5; width: calc(var(--d) * 1ch + 38px); font-variant-numeric: tabular-nums; }
+
+/* ---------- 上部バー ---------- */
+.topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  height: var(--topbar-h); padding: 0 16px; background: var(--forest); color: #fff; flex: none;
+  box-shadow: 0 1px 0 rgba(0,0,0,.15);
+}
+.brand { display: flex; align-items: center; gap: 10px; flex: none; }
+.brand-icon { height: 36px; width: auto; aspect-ratio: 56 / 43; flex: none; overflow: visible; }
+/* ロゴ：1段目と2段目を同じ幅に両端揃え、「by YAGU-LAB」は2段目の文字の下端（ベースライン）に揃える */
+.brand-lockup { display: flex; align-items: last baseline; gap: 12px; }
+.brand-text { display: inline-grid; line-height: 1.12; }
+.brand-name { font-weight: 800; font-size: 19px; letter-spacing: .05em; margin-right: -.05em; white-space: nowrap; }   /* 右の余白：最後の字の後ろの字間を数えない（2段目と右端をそろえる） */
+/* 2段目：1段目の幅に収まる大きさにして、余りを字の間に配って左右の端をそろえる（9.9px：BIZ UDPゴシック・ヒラギノ・メイリオのどれでも収まる最大。Ver.1.52） */
+.brand-sub { font-size: 9.9px; font-weight: 500; opacity: .78; white-space: nowrap; text-align: justify; text-align-last: justify; margin-top: 2px; }
+.brand-by { font-size: 10.5px; font-weight: 700; letter-spacing: .12em; color: #cfe3d7; opacity: .85; white-space: nowrap; }
+.brand-ver { font-size: 10px; font-weight: 700; letter-spacing: .04em; color: #e3efe7; border: 1px solid rgba(255,255,255,.35); border-radius: 99px; padding: 1px 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 上部バーの右側：幅が足りないときは座標系の欄だけが縮む（ほかのボタンは縮めない） */
+.top-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.top-actions > * { flex: none; }
+.top-actions > .crs-select { flex: 0 1 auto; min-width: 0; }
+.crs-select { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.1); padding: 4px 6px 4px 10px; border-radius: 8px; }
+.crs-select .badge { flex: none; }
+.crs-label { font-size: 12px; opacity: .85; }
+#selCrs { width: 360px; min-width: 110px; padding: 5px 6px; border-radius: 6px; border: 1px solid rgba(255,255,255,.3); background: #fff; color: var(--ink); font-size: 13px; }
+#selCrs.need { outline: 3px solid #ffd43b; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { outline-color: rgba(255, 212, 59, .25); } }
+.badge { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: #ffd43b; color: #3b2f00; white-space: nowrap; }
+.badge.ok { background: #b2f2bb; color: #0b3d1a; }
+
+/* ---------- ボタン ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: #fff;
+  color: var(--ink); cursor: pointer; font-size: 13px; font-weight: 600; white-space: nowrap;
+  transition: background .15s, border-color .15s, box-shadow .15s;
+}
+.btn:hover { border-color: var(--forest-2); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: #c9690f; border-color: #c9690f; }
+/* 深緑の帯（上部バー・横断図・土量の小窓の帯）の上のボタン */
+:is(.topbar, .xs-head) .btn:not(.btn-primary) { background: rgba(255,255,255,.08); color: #fff; border-color: rgba(255,255,255,.3); }
+:is(.topbar, .xs-head) .btn:not(.btn-primary):hover { background: rgba(255,255,255,.18); }
+.btn-ghost { background: transparent; }
+.btn-small { padding: 4px 10px; font-size: 12px; }
+.btn-block { width: 100%; padding: 10px; font-size: 14px; }
+.ico { font-size: 15px; }
+
+/* ---------- レイアウト ---------- */
+.layout { flex: 1; display: flex; min-height: 0; }
+.sidebar {
+  width: var(--sidebar-w); flex: none; overflow-y: auto; background: var(--bg);
+  border-right: 1px solid var(--line); padding: 0 10px 10px;
+}
+.workspace { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; }
+.panel-title { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 14px; font-weight: 700; color: var(--forest); cursor: default; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.note { font-size: 11.5px; color: var(--muted); margin: 8px 0 4px; line-height: 1.55; }
+
+.info-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.info-table th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 3px 8px 3px 0; white-space: nowrap; vertical-align: top; }
+.info-table td { padding: 3px 0; }
+/* 対象エリアの 1m 解析の状態（解析中・済み） */
+.info-note { margin-top: 8px; font-size: 12px; background: #eef4fb; border: 1px solid #cddcf0; color: #244a73; border-radius: 6px; padding: 6px 8px; }
+.info-note.ok { background: var(--forest-3); border-color: #c5dccd; color: var(--forest); }
+.info-warn { margin-top: 8px; font-size: 12px; background: #fff4e6; border: 1px solid #ffd8a8; color: #7a4100; border-radius: 6px; padding: 6px 8px; }
+
+/* 表示パネル */
+.layer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+.chk { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.chk-label { color: var(--ink); }
+.op { width: 90px; accent-color: var(--forest-2); }
+.mini { padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: #fff; font-size: 12px; }
+.legend-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px 8px; margin: 2px 0 8px 24px; font-size: 11px; color: var(--ink-2); }
+.legend-grid span { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.legend-grid i { width: 12px; height: 10px; border-radius: 2px; display: inline-block; border: 1px solid rgba(0,0,0,.1); }
+
+/* ルート設計 */
+.tool-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tool, .tool-btn {
+  display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 4px;
+  border: 1px solid var(--line); background: #fff; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; color: inherit;
+}
+.tool-row.two > * { font-size: 12.5px; padding: 8px 2px; gap: 3px; white-space: nowrap; }
+.tool:hover, .tool-btn:hover { border-color: var(--forest-2); }
+.tool.active, .tool-btn[aria-pressed=true] { background: var(--forest); border-color: var(--forest); color: #fff; }
+.tool:disabled, .tool-btn:disabled { opacity: .45; cursor: not-allowed; }
+.dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
+.dot-start { background: var(--start); } .dot-via { background: var(--via); } .dot-goal { background: var(--goal); }
+.hint { margin: 8px 0; font-size: 12px; background: var(--forest-3); color: var(--forest); border-radius: 6px; padding: 7px 9px; line-height: 1.5; }
+.point-list { list-style: none; margin: 0 0 8px; padding: 0; font-size: 12px; }
+.point-list li { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+.point-list li .pname { font-weight: 600; min-width: 3.6em; }
+/* 座標は1行に（Ver.1.39。数字の幅が広い書体でも「Y」だけが行末に残らないように。収まらなければ末尾を … にし、全体は title で） */
+.point-list li .pcoord { color: var(--ink-2); flex: 1; min-width: 0; font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.point-list li button { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 14px; padding: 0 4px; }
+.point-list li button:hover { color: var(--ng); }
+.btn-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+
+/* 探索条件 */
+.param-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 8px; align-items: center; font-size: 12.5px; }
+.param-grid select, .param-grid input { padding: 4px 4px 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12.5px; }   /* 右は詰める：Windows の幅広の文字でも、選んだ項目の文字・数字の右端が切れないように（Ver.1.42） */
+.param-grid > label { white-space: nowrap; }
+.param-grid > select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+
+/* 探索条件：急斜面の折り返し方法 */
+.sb-block { margin-bottom: 12px; padding: 10px 10px 11px; border: 1px solid var(--line); border-radius: 8px; background: #fafcfb; }
+.sb-head { font-size: 12.5px; font-weight: 700; color: var(--ink-2); margin-bottom: 7px; }
+.sb-head small { display: block; margin-top: 1px; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid #c9d4cd; border-radius: 8px; overflow: hidden; background: #fff; }
+.seg-opt { position: relative; cursor: pointer; display: flex; }
+.seg-opt + .seg-opt { border-left: 1px solid #c9d4cd; }
+.seg-opt input, .seg-mini input { position: absolute; opacity: 0; pointer-events: none; }
+.seg-opt > span { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; flex: 1; min-height: 50px; padding: 6px 3px; text-align: center; line-height: 1.25; }
+.seg-opt b { font-size: 12px; }
+.seg-opt small { font-size: 10px; color: var(--muted); white-space: nowrap; }
+.seg-opt:hover > span { background: var(--forest-3); }
+.seg-opt input:checked + span, .seg-mini input:checked + span { background: var(--forest); color: #fff; }
+.seg-opt input:checked + span small { color: #cfe3d7; }
+.seg-opt input:focus-visible + span, .seg-mini input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* 小さな切り替え（等高線の間隔。Ver.1.39） */
+.seg-mini { display: inline-flex; border: 1px solid #c9d4cd; border-radius: 6px; overflow: hidden; background: #fff; }
+.seg-mini label { position: relative; cursor: pointer; }
+.seg-mini label + label { border-left: 1px solid #c9d4cd; }
+.seg-mini span { display: block; padding: 2px 10px; font-size: 11px; font-weight: 600; }
+.seg-mini label:hover span { background: var(--forest-3); }
+/* 押しボタンの切り替えの組（3D の高さの強調・走行の速さ、横断図・土量の左の枠） */
+.seg-btns { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 12px; background: #f6f8f7; }
+.seg-btns button { border: none; background: #fff; padding: 5px 9px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.seg-btns > * + button { border-left: 1px solid var(--line); }
+.seg-btns button:hover { background: var(--forest-3); }
+.seg-btns button[aria-pressed="true"] { background: var(--forest); color: #fff; }
+.sb-desc { margin: 8px 0 9px; font-size: 11.5px; line-height: 1.6; color: var(--ink-2); }
+.sb-desc b { color: var(--forest); }
+.sb-grid { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
+.sb-grid > label { white-space: normal; }
+.sb-sub { grid-column: 1 / -1; font-size: 11px; font-weight: 700; color: var(--muted); margin-top: 2px; }
+.sb-grid .off { opacity: .4; }
+.unit { display: flex; align-items: center; gap: 3px; color: var(--ink-2); white-space: nowrap; }
+
+/* 評価（画面下のドック左側。項目を2列に並べる） */
+.stat-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; font-size: 12px; }
+.stat-grid .st { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 2.5px 0; border-bottom: 1px solid #eef1ef; min-width: 0; }
+.stat-grid .k { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-grid .v { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat-grid .tag { margin-left: 4px; }
+.stat-grid .v small { font-weight: 400; color: var(--muted); margin-left: 2px; }
+.tag { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 99px; margin-left: 6px; vertical-align: 1px; }
+.tag.ok { background: #d3f9d8; color: #1b6b35; }
+.tag.warn { background: #fff0d4; color: #8a4b00; }
+.tag.ng { background: #ffe0e8; color: #a51140; }
+.result-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; margin-bottom: 4px; }
+.result-head .big { white-space: nowrap; font-size: 21px; font-weight: 800; color: var(--forest); font-variant-numeric: tabular-nums; }
+/* 「ⓘ」：マウスを重ねるとすぐ説明（.tip）が出る。反応する範囲を上下左右に少し広げる（見た目の位置は変えない） */
+.info-dot { margin-left: auto; font-size: 11px; color: var(--muted); cursor: help; white-space: nowrap; padding: 3px 4px; margin-top: -3px; margin-bottom: -3px; margin-right: -4px; border-radius: 4px; }
+.info-dot:hover { color: var(--forest-2); background: var(--forest-3); }
+.tip { position: fixed; z-index: 1000; max-width: 340px; padding: 7px 10px; border-radius: 6px; background: rgba(31, 42, 36, .95); color: #fff; font-size: 12px; font-weight: 400; line-height: 1.6;
+  white-space: pre-line; text-align: left; box-shadow: 0 4px 14px rgba(0,0,0,.25); pointer-events: none; }
+.info-dot.sub { margin-left: 10px; }
+.info-dot.link { cursor: pointer; }
+.info-dot.link:hover { color: var(--forest-2); text-decoration: underline; }
+.result-msg { font-size: 12px; line-height: 1.55; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+.result-msg.ng { background: #fff0f3; border: 1px solid #ffc9d6; color: #8c1234; }
+.result-msg ul { margin: 4px 0 0 18px; padding: 0; }
+
+/* ---------- 地図 ---------- */
+.map-wrap {
+  position: relative; flex: 1; min-height: 0; background: #e9ece9; overflow: hidden;
+  /* 右の「表示・凡例」が地図にかぶる幅 --lp-cover（たたむと 0）。地図の上に出す物は、これを除いた「地図の見えている範囲」に置く。
+     --lp-pad：起動時の案内の左右の余白。最初に描くときから正しい位置になるよう、JS で測らずここで決める（Ver.1.51） */
+  --lp-w: 312px; --lp-cover: var(--lp-w); --lp-pad: 16px;
+}
+.map-wrap:has(> .layer-panel.collapsed) { --lp-cover: 0px; --lp-pad: 160px; }   /* 160px：右上に残る見出し（右端から 12px・幅 約135px）と重ならない幅を、左右同じだけ空ける */
+.map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.map-canvas.dragging { cursor: grabbing; }
+.map-canvas.placing { cursor: crosshair; }
+/* 地図上の路線・点：選択中の路線の点＝移動、ほかの路線＝指差し（クリックで選択） */
+.map-canvas[data-cursor=move] { cursor: move; }
+.map-canvas[data-cursor=pointer] { cursor: pointer; }
+/* 多角形の描画中、始点に重なった（クリックで図形を閉じられる） */
+.map-canvas[data-cursor=close] { cursor: pointer; }
+.map-tools { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px; }
+.map-btn { width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--line); background: #fff; box-shadow: var(--shadow); cursor: pointer; font-size: 17px; font-weight: 700; color: var(--ink); }
+.map-btn:hover:not(:disabled) { background: var(--forest-3); }
+.map-btn-3d { font-size: 13px; letter-spacing: .02em; }
+.map-btn:disabled { opacity: .4; cursor: default; background: #fff; }
+/* 地図の左下：縮尺（地図のクリックは下へ通す） */
+.map-foot { position: absolute; left: 12px; bottom: 12px; display: flex; pointer-events: none; }
+/* 地図の右下（右のパネルの手前）：サンプルの出典（2段）と背景地図の出典。枠なし・白い縁取りの文字（Ver.1.29） */
+.map-foot-r { position: absolute; right: calc(var(--lp-cover) + 12px); bottom: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; transition: right .15s ease; }
+.map-foot-r, .v3d-credit { font-size: 11px; font-weight: 600; line-height: 1.45; color: var(--ink); text-shadow: var(--halo); white-space: nowrap; pointer-events: none; }
+.map-credit, .v3d-credit { display: flex; flex-direction: column; }
+.map-foot-r a, .v3d-credit a { color: inherit; pointer-events: auto; text-underline-offset: 2px; }
+
+/* ---------- 3D表示（Ver.1.30）：地図の上にかぶせる別の画面。右の「表示・凡例」パネルの手前まで ---------- */
+.view3d { position: absolute; top: 0; left: 0; bottom: 0; right: var(--lp-cover); z-index: 2; background: #e6ece8; container-type: inline-size; }
+.v3d-host { position: absolute; inset: 0; }
+.v3d-host canvas { display: block; }
+/* 左上の操作の帯（Ver.1.34 で1枚に）：1段目＝ボタン、走行視点では 2段目＝走行の操作、3段目＝今いる地点の値。幅は中身に合わせる */
+.v3d-panel { position: absolute; top: 12px; left: 12px; max-width: calc(100% - 24px); box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; background: rgba(255, 255, 255, .94); border-radius: 10px; box-shadow: var(--shadow); }
+.v3d-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.v3d-lbl { padding: 0 8px; color: var(--ink-2); white-space: nowrap; }
+.v3d-help { font-size: 12px; font-weight: 600; color: var(--ink-2); padding: 4px 6px; margin: 0 0 0 auto; }
+/* 走行視点（Ver.1.33）：つまみは残りの幅を使い、帯の幅は1段目に合わせる（今いる地点の値の行は帯の幅を広げない） */
+.v3d-drive { display: flex; align-items: center; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.v3d-drive input[type=range] { flex: 1 1 150px; width: 150px; min-width: 70px; margin: 0; accent-color: var(--forest); }
+.v3d-pos { flex: none; min-width: 92px; text-align: right; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.v3d-readout { width: 0; min-width: 100%; display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 0 2px; font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.v3d-flag { color: #1971c2; font-weight: 700; }
+#profileCanvas.pickable { cursor: pointer; }
+/* 3D の画面が狭いとき（幅 1280px の画面など）：帯の1段目を1行に収める（「高さの強調」→「高さ」、「📷 画像を保存」→「📷 保存」。Ver.1.34） */
+@container (max-width: 720px) {
+  .v3d-wide { display: none; }
+  .v3d-bar, .v3d-drive { gap: 5px; }
+  .v3d-bar .seg-btns button, .v3d-drive .seg-btns button { padding: 5px 7px; }
+}
+/* 3D の凡例（切土・盛土ののり面だけ。Ver.1.34 から左下の北の方位記号の上に、箱なし・白い縁取りの文字で） */
+.v3d-legend { position: absolute; left: 14px; bottom: 84px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 11px; font-weight: 600; line-height: 1.3; color: var(--ink); text-shadow: var(--halo); pointer-events: none; }
+.lg3 { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.sw3 { display: inline-block; width: 16px; height: 10px; border-radius: 2px; box-shadow: 0 0 0 1px #fff, 0 0 2px 1px rgba(0, 0, 0, .25); }
+.v3d-legend .info-dot { pointer-events: auto; margin: -3px 0 -3px 1px; color: var(--ink-2); }
+/* 縮尺の代わりの北の方位記号（左下。3D は遠近で縮尺が変わるため） */
+.v3d-north { position: absolute; left: 10px; bottom: 10px; width: 68px; height: 68px; pointer-events: none; }
+.v3d-north .nb { fill: rgba(255, 255, 255, .88); stroke: var(--ink); stroke-width: 1.5; }
+.v3d-north .nn, .v3d-north .nt { fill: #c92a2a; }
+.v3d-north .ns { fill: var(--ink); }
+.v3d-north .nt { font: 700 12px var(--font); text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.v3d-credit { position: absolute; right: 12px; bottom: 12px; }
+/* 3D のカーソルのそばの吹き出し（Ver.1.32。2D の地図の吹き出しと同じ見た目） */
+.v3d-tag { position: absolute; padding: 3px 7px; border-radius: 6px; background: rgba(31, 42, 36, .88); color: #fff; font: 700 12px var(--font); white-space: nowrap; pointer-events: none; }
+.info-table a, .help-credit a { color: inherit; }
+.help-credit { font-size: 12.5px; line-height: 1.6; padding: 8px 10px; background: #f4f6f2; border-radius: 8px; }
+/* 縮尺（Ver.1.26）：枠なしで地形を透かし、上に「1 km」等、下に L字の線（下辺＋右端の縦線）。どの背景でも見えるよう、文字と線に白い縁取り */
+.scale-bar { height: 36px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 3px 5px; font-size: 13px; font-weight: 700; line-height: 1.2; color: var(--ink);
+  text-shadow: var(--halo); }
+.scale-line { height: 8px; box-sizing: border-box; border: solid var(--ink); border-width: 0 3px 3px 0; filter: drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff); }
+
+.empty-state {
+  /* 左のパネルと右の「表示・凡例」の間（地図の見えている範囲）の左右の中央へ。動くのは「表示・凡例」をたたむ・開くときだけ */
+  position: absolute; inset: 0 var(--lp-cover) 0 0; display: grid; place-items: safe center; background: linear-gradient(160deg, #eef3ef, #dfe8e2);
+  padding: 12px var(--lp-pad); transition: right .15s ease, padding .15s ease;
+  overflow-y: auto; scrollbar-gutter: stable both-edges;   /* 画面の縦が低いときは、案内のカードをスクロールで見られるように（スクロールバーの場所は左右に同じだけ空け、中央からずらさない） */
+}
+.empty-card { background: #fff; border-radius: 16px; padding: 14px 20px 10px; max-width: 700px; box-sizing: border-box; text-align: center; box-shadow: var(--shadow); }
+.empty-card h3 { margin: 2px 0 6px; color: var(--forest); }
+.empty-card p { color: var(--ink-2); line-height: 1.65; font-size: 13px; margin: 6px 0; }
+.ico-mtn { width: 20px; height: 15px; display: block; }   /* 山のアイコン（#icoMtn） */
+.ico-mtn.empty-icon { display: inline-block; width: 34px; height: 26px; margin-right: 8px; vertical-align: -5px; }
+/* DEMの大きさの目安（読み込む前に目に入る、地図中央の案内の中） */
+.dem-size { text-align: left; background: var(--forest-3); border-radius: 10px; padding: 8px 10px 2px; margin: 4px 0 8px; }
+.dem-size .ds-h { font-size: 12px; font-weight: 700; color: var(--forest); margin-bottom: 4px; }
+.size-table { width: 100%; max-width: 520px; border-collapse: collapse; font-size: 12.5px; line-height: 1.4; background: #fff; margin: 6px auto 8px; }
+.size-table th, .size-table td { border: 1px solid #c9d6cd; padding: 4px 8px; text-align: center; vertical-align: middle; color: var(--ink); white-space: nowrap; }
+.size-table thead th { background: #f2f5f3; color: var(--forest); }
+.size-table .fine { background: #e3f2e7; color: var(--forest); font-weight: 700; }   /* 最も細かい 1m */
+.size-notes { margin: 4px 0 6px; padding-left: 1.3em; font-size: 11px; line-height: 1.55; color: var(--ink-2); }
+.size-notes li { list-style: '※ '; margin: 2px 0; }
+.help-size { margin-top: 6px; padding-bottom: 6px; }
+/* 開き方の案内（Ver.1.39）：ドラッグ＆ドロップの枠と、上部バーのボタンを指し示す［…］（同じボタンを2組並べない） */
+.empty-drop { border: 2px dashed #a9c8b6; border-radius: 12px; background: #f6faf7; padding: 9px 14px 10px; margin: 6px 0 8px; }
+.ed-main { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14.5px; font-weight: 700; color: var(--forest); }
+.ed-ico { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ed-sub { margin-top: 6px; font-size: 13px; line-height: 1.9; color: var(--ink-2); }
+.ed-sub > span { display: inline-block; }   /* 折り返すときは文ごとに（文の途中で［…］だけが次の行へ行かないように） */
+.ref-btn { display: inline-block; margin: 0 3px; padding: 1px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12.5px; font-weight: 700; line-height: 1.6; color: var(--ink); cursor: pointer; vertical-align: 1px; }
+.ref-btn.primary { border-color: var(--accent); color: var(--accent); }
+.ref-btn:hover, .ref-btn:focus-visible { background: var(--forest-3); }
+/* 指し示された上部バーのボタン：［…］にマウスを重ねたとき光る。DEM を読み込むまでは、開いた直後に2回だけ軽く光って目を引く */
+.btn.pointed { box-shadow: 0 0 0 3px #ffd43b; }
+body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: attn 1.3s ease-in-out .5s 2; }
+@keyframes attn { 50% { box-shadow: 0 0 0 4px rgba(255, 212, 59, .8); } }
+@media (prefers-reduced-motion: reduce) { body:has(#emptyState:not([hidden])) :is(#btnOpenDem, #btnSample) { animation: none; } }
+.drop-hint { position: absolute; inset: 10px calc(var(--lp-cover) + 10px) 10px 10px; border: 3px dashed var(--forest-2); border-radius: 14px; background: rgba(232, 241, 236, .85); display: grid; place-items: center; font-size: 20px; font-weight: 700; color: var(--forest); pointer-events: none; }
+
+/* 処理中の札：幕は「表示・凡例」の上まで（処理中は押せないように）、札は地図の見えている範囲の左右の中央（Ver.1.48） */
+.busy { position: absolute; inset: 0; padding-right: var(--lp-cover); background: rgba(245, 247, 245, .55); display: grid; place-items: center; z-index: 5; }
+.busy-card { background: #fff; border-radius: 12px; padding: 18px 24px; box-shadow: var(--shadow); min-width: 300px; text-align: center; font-size: 13px; }
+.spinner { width: 28px; height: 28px; border: 3px solid var(--forest-3); border-top-color: var(--forest-2); border-radius: 50%; margin: 0 auto 10px; animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.progress { height: 5px; background: var(--forest-3); border-radius: 99px; margin-top: 10px; overflow: hidden; }
+.progress > div { height: 100%; width: 0; background: var(--forest-2); transition: width .2s; }
+.busy-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.busy-sub:empty { display: none; }
+.busy-stop { margin-top: 12px; min-width: 96px; }
+/* お知らせ：画面全体の左右の中央（Ver.1.27）。縦は地図の上端から 14px（上部バーの下）。長い文は幅 60vw で折り返し、左右は常に中央 */
+.toast { position: fixed; left: 50%; top: calc(var(--topbar-h) + 14px); transform: translateX(-50%); width: max-content; max-width: min(60vw, 760px); box-sizing: border-box; background: var(--ink); color: #fff; padding: 9px 16px; border-radius: 8px; font-size: 13px; box-shadow: var(--shadow); z-index: 6; line-height: 1.5; }
+.toast.error { background: #a51140; }
+
+/* ---------- 画面下のドック：路線の評価（左）＋縦断面図（右） ---------- */
+.profile { height: var(--profile-h); flex: none; background: #fff; border-top: 1px solid var(--line); display: flex; flex-direction: column; }
+.profile.collapsed { height: 38px; }
+.profile.collapsed .dock-body { display: none; }
+.profile-head { display: flex; align-items: center; gap: 12px; padding: 6px 12px; height: 38px; flex: none; border-bottom: 1px solid #eef1ef; }
+.profile-head h2 { margin: 0; font-size: 14px; color: var(--forest); white-space: nowrap; }
+.dock-route { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; white-space: nowrap; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.dock-route .rsw { width: 16px; height: 5px; border-radius: 3px; flex: none; }
+.pl-title { font-weight: 700; color: var(--forest); }
+.dock-body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--eval-w) minmax(0, 1fr); }
+.eval-pane { overflow-y: auto; overflow-x: hidden; padding: 8px 14px 8px 12px; border-right: 1px solid var(--line); }
+.eval-pane.muted { display: grid; place-items: center; text-align: center; line-height: 1.6; }
+.eval-pane .result-msg { margin: 0; }
+.profile-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.profile-legend { display: flex; gap: 4px 11px; font-size: 11px; color: var(--ink-2); flex-wrap: wrap; padding: 5px 12px 0; flex: none; }
+.profile-legend span { display: flex; align-items: center; gap: 5px; }
+.ln { width: 18px; height: 3px; display: inline-block; border-radius: 2px; }
+.ln-ground { background: #9aa59f; height: 2px; }
+.ln-ok { background: var(--ok); } .ln-warn { background: var(--warn); } .ln-ng { background: var(--ng); }
+.sq { width: 10px; height: 10px; display: inline-block; border-radius: 2px; }
+.sq-water { background: var(--water); }
+.profile-body { position: relative; flex: 1; min-height: 0; }
+#profileCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.profile-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; padding: 0 20px; text-align: center; }
+
+/* ---------- ステータスバー ---------- */
+.statusbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 30px; padding: 0 12px; background: #fff; border-top: 1px solid var(--line); font-size: 12px; flex: none; }
+.status-info { color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.disclaimer { color: #8a4b00; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- ダイアログ ---------- */
+.dialog { border: none; border-radius: 14px; padding: 0; max-width: 640px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+#dlgHelp { max-width: min(860px, 94vw); }   /* 「使える機能」の表（12列）が収まる幅 */
+.dialog::backdrop { background: rgba(20, 30, 25, .45); }
+.dialog form { padding: 22px 26px; }
+.dialog h2 { margin: 0 0 12px; color: var(--forest); font-size: 18px; }
+.dialog h3 { font-size: 14px; margin: 16px 0 6px; color: var(--forest); }
+.help-steps { padding-left: 20px; line-height: 1.7; font-size: 13px; }
+.help-steps li { margin-bottom: 6px; }
+.help-steps ul { padding-left: 18px; margin: 2px 0; }
+.help-steps ul li { margin-bottom: 2px; }
+.help-list { padding-left: 20px; font-size: 13px; line-height: 1.7; }
+.warn-box { background: #fff4e6; border: 1px solid #ffd8a8; color: #7a4100; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; line-height: 1.6; }
+.dialog-actions { text-align: right; margin-top: 14px; }
+
+/* 上部バーが横にはみ出さないよう、画面が狭いときは補助の文字を隠す（座標系の欄は空いた幅に合わせて縮む） */
+@media (max-width: 1440px) {
+  .crs-label { display: none; }
+}
+@media (max-width: 1240px) {
+  .brand-sub, .brand-by { display: none; }
+}
+@media (max-width: 1100px) {
+  :root { --sidebar-w: 290px; --eval-w: 330px; }
+  .stat-grid { grid-template-columns: 1fr; }
+  .kind-tab .kt-ico { display: none; }   /* 左パネルが狭いときは、件数が3桁でも収まるよう線の記号を省く */
+}
+
+/* ---------- 左パネル：タブ ---------- */
+.tabs {
+  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  margin: 0 -10px 10px; padding: 10px 10px 8px; background: var(--bg); border-bottom: 1px solid var(--line);
+}
+.tab {
+  display: flex; align-items: center; justify-content: center; gap: 7px; padding: 9px 6px; border-radius: 9px;
+  border: 1px solid var(--line); background: #fff; color: var(--ink-2); font-weight: 700; font-size: 13.5px; cursor: pointer;
+}
+.tab:hover { border-color: var(--forest-2); color: var(--forest); }
+.tab.active { background: var(--forest); border-color: var(--forest); color: #fff; box-shadow: var(--shadow); }
+.tab-num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--forest-3); color: var(--forest); font-size: 11.5px; }
+.tab.active .tab-num { background: #fff; }
+
+/* ---------- アコーディオン ---------- */
+.acc { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 8px; }
+.acc > summary {
+  display: flex; align-items: center; gap: 8px; padding: 11px 14px; cursor: pointer; list-style: none;
+  font-weight: 700; font-size: 14px; color: var(--forest); user-select: none; border-radius: var(--radius);
+}
+.acc > summary::-webkit-details-marker { display: none; }
+.acc > summary::after { content: "▸"; color: var(--muted); margin-left: 4px; font-size: 12px; }
+.acc[open] > summary::after { content: "▾"; }
+.acc > summary:hover { background: #f7faf8; }
+.acc[open] > summary { border-bottom: 1px solid #eef1ef; border-radius: var(--radius) var(--radius) 0 0; }
+.acc-ico { width: 20px; text-align: center; flex: none; display: inline-grid; place-items: center; }
+.acc-title { flex: 1; }
+.acc-badge { font-size: 11px; font-weight: 600; color: var(--ink-2); background: #eef2ef; border-radius: 99px; padding: 2px 8px; white-space: nowrap; }
+.acc-badge:empty { display: none; }
+.acc-badge.on { background: #d3f9d8; color: #1b6b35; }
+.acc-body { padding: 10px 14px 12px; }
+.acc-lead { font-size: 11.5px; color: var(--muted); margin: 0 0 8px; line-height: 1.55; }
+.next-step { margin-top: 4px; }
+.go-hint { margin: 5px 0 0; text-align: center; color: #7a4100; }
+/* 事業エリア（必須）：選ぶまでは欄を目立たせる */
+.acc.need { border-color: #ffa94d; box-shadow: 0 0 0 2px rgba(255, 169, 77, .35); }
+.acc.need .acc-badge { background: #ffd43b; color: #3b2f00; }
+.site-buf { display: flex; align-items: center; gap: 4px; margin: 8px 0 2px; font-size: 12px; }
+.site-buf label { display: flex; align-items: center; gap: 6px; }
+.site-buf input { --d: 2; }
+
+.btn-danger:hover:not(:disabled) { color: var(--ng); border-color: var(--ng); }
+.credit { float: left; margin-top: 8px; font-size: 12px; color: var(--muted); letter-spacing: .04em; }
+.credit b { color: var(--forest); letter-spacing: .1em; }
+.help-lead { font-size: 13px; line-height: 1.7; margin: 0 0 4px; }
+.sub-info { margin-top: 8px; line-height: 1.55; color: var(--ink-2); }
+.sub-info:empty { display: none; }
+.btn-row.tight { margin-top: 6px; justify-content: flex-start; flex-wrap: wrap; }
+.tool-row.two { grid-template-columns: 1fr 1.3fr; }
+.tool-row .wide { grid-column: 1 / -1; }
+.item-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; }
+.item-list li { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 6px; border: 1px solid transparent; }
+.item-list li + li { margin-top: 2px; }
+.item-list li .iname { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-list li .imeta { color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.item-list li button.del { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 14px; padding: 0 4px; }
+.item-list li button.del:hover { color: var(--ng); }
+.route-list li { cursor: pointer; background: #fafbfa; border-color: var(--line); }
+.route-list li:hover { border-color: var(--forest-2); }
+.route-list li.sel { background: var(--forest-3); border-color: var(--forest-2); box-shadow: inset 3px 0 0 var(--forest-2); }
+.route-list .rsw { width: 14px; height: 5px; border-radius: 3px; flex: none; }
+.route-list .imeta .ng { color: var(--ng); font-weight: 700; }
+.route-list .imeta .wait { color: var(--muted); }
+
+/* 凡例の記号 */
+.sw { display: inline-block; width: 16px; height: 4px; border-radius: 2px; vertical-align: middle; flex: none; }
+.sw-network { background: var(--c-net); }   /* 既設路網（読込）：路線の凡例と同じく単色の線（地図では路線と同じ細い白縁取り） */
+.sw-cand { background: var(--c-cand); height: 6px; }
+.sw-water { background: var(--water); height: 6px; opacity: .7; }
+.sw-area { display: inline-block; width: 13px; height: 13px; border-radius: 3px; flex: none; vertical-align: middle; }
+.sw-site { border: 2.5px solid #e03131; }
+.sw-avoid { background: repeating-linear-gradient(135deg, rgba(194, 37, 92, .55) 0 1px, transparent 1px 4px), rgba(240, 101, 149, .3); border: 1.5px solid #c2255c; }
+.sw-target { background: rgba(47, 158, 68, .3); border: 1.5px solid #2b8a3e; }
+.ln-main { background: var(--c-main); height: 5px; }
+.ln-branch { background: var(--c-branch); height: 4px; }
+.ln-auto { background: var(--c-auto); height: 4px; }
+
+/* ---------- 地図：表示・凡例パネル（右上に常時表示） ---------- */
+.layer-panel {
+  /* 地図の右端に上下いっぱいで収まるサイドパネル（左パネルと対になる）。たたむと右上の小さな見出しだけになる */
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 3; width: var(--lp-w);
+  display: flex; flex-direction: column; background: #fff; border-left: 1px solid var(--line);
+  box-shadow: -2px 0 10px rgba(20, 40, 30, .07); font-size: 12.5px; overflow: hidden;
+  --lp-indent: 25px;   /* チェックボックスの後の文字の位置（下に添える行・色見本をそろえる） */
+}
+.layer-panel.collapsed {
+  top: 12px; right: 12px; bottom: auto; width: auto; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
+}
+.lp-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px; height: 44px; border: none;
+  background: #f8faf9; border-bottom: 1px solid var(--line); font-weight: 700; color: var(--forest); cursor: pointer; font-size: 13px; flex: none;
+}
+.lp-head:hover { background: #f3f7f4; }
+.lp-caret { color: var(--muted); }
+.layer-panel.collapsed .lp-head { height: 38px; border-bottom: none; background: #fff; }
+.layer-panel.collapsed .lp-body { display: none; }
+/* 一括見え消し（路網だけ表示）：見出しのすぐ下。たたんだときも見出しの下に出す */
+.lp-focus { padding: 8px 14px; border-bottom: 1px solid var(--line); flex: none; }
+.layer-panel.collapsed .lp-focus { padding: 0 8px 8px; border-bottom: none; }
+.focus-btn { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--forest); border-radius: 999px; background: #fff; color: var(--forest); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: background .15s, color .15s; }
+.focus-btn:hover:not(:disabled) { background: #eef5f0; }
+.focus-btn[aria-pressed="true"] { background: var(--forest); color: #fff; }
+.focus-btn[aria-pressed="true"]:hover { background: #1f4a37; }
+.focus-btn:disabled { opacity: .45; cursor: default; }
+.focus-btn .fi { font-size: 13px; line-height: 1; }
+/* スクロールバーを常に表示する設定でも中身の幅が変わらないよう、スクロールバーの場所をいつも空けておく（横のはみ出し防止・Ver.1.29） */
+.lp-body { overflow-y: auto; scrollbar-gutter: stable; padding: 2px 14px 10px; flex: 1; min-height: 0; }
+.lp-group { padding: 8px 0 6px; }
+.lp-group + .lp-group { border-top: 1px dashed var(--line); }
+.lp-title { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 700; color: var(--ink-2); margin-bottom: 2px; letter-spacing: .03em; }
+.layer-panel .layer-row { min-height: 27px; }
+.layer-panel .chk { gap: 5px; }
+.layer-panel .op { width: 84px; }
+/* 項目のすぐ隣に並べる行（エリアの2つ・排水施設と凡例・横断溝の間隔と土質・目安ライン・等高線の間隔。左右の端へ離さない。Ver.1.35） */
+.layer-row.packed { justify-content: flex-start; }
+.lg-areas { gap: 18px; }
+.layer-panel .legend-grid { margin-left: var(--lp-indent); grid-template-columns: repeat(3, auto); justify-content: start; gap: 3px 10px; }
+/* 路網の欄（Ver.1.39 で並べ替え）：種類の3つ → 縦断勾配の色分け（枠） → SB → 排水施設 → 道から遠い場所 */
+.legend-kinds { display: flex; justify-content: space-between; gap: 6px; margin: 1px 0 6px; }
+.legend-kinds .chk { gap: 4px; white-space: nowrap; }
+.legend-kinds .ln { flex: none; width: 14px; }
+.legend-grade { border: 1px solid #e6ece8; border-radius: 7px; padding: 5px 8px; margin-bottom: 6px; background: #fbfcfb; }
+.lg-keys { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 3px; font-size: 11px; color: var(--ink-2); }
+.lg-keys span { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.lg-help { margin: 5px 0 1px; font-size: 10.5px; line-height: 1.55; color: var(--ink-2); }
+.lg-help .ng { color: #d6336c; }
+.lg-sb { display: flex; align-items: center; flex-wrap: wrap; margin: 4px 0 2px; }
+.lg-sb .sb-badge { margin-right: 6px; flex: none; }
+.lg-sb small, .lg-note { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.ln-guide { background: repeating-linear-gradient(90deg, #0b7285 0 6px, transparent 6px 9px); height: 3px; }
+.ln-guide-near { background: repeating-linear-gradient(90deg, #e8590c 0 6px, transparent 6px 9px); height: 3px; }
+.lg-guide .ln { width: 14px; vertical-align: middle; margin: 0 3px 2px 1px; }
+/* 項目の下に添える行（横断溝の間隔・等高線の間隔）：チェックボックスの後の文字の位置にそろえる */
+.lg-sub { padding-left: var(--lp-indent); font-size: 11px; }
+.lg-sub .chk-label { color: var(--muted); white-space: nowrap; }
+.lg-sub select.mini { min-width: 0; flex: 0 1 auto; }
+.near-text { color: #c2410c; font-weight: 600; }
+/* 目安ライン枠の「基線」：マウスを重ねている間、地図で基線の道を強調する（Ver.1.45） */
+.base-hl { color: #0b7285; font-weight: 600; border-bottom: 1px dashed currentColor; cursor: help; }
+.base-hl:hover { background: #e3f4f6; }
+.info-dot.inl { margin-left: -1px; }
+/* 支線（自動）を作った後の結果欄の一文（指針の条件を満たして配置した旨と、仕上げの案内） */
+.auto-done { margin-top: 5px; padding: 5px 8px; border-left: 3px solid var(--ok); background: var(--forest-3); border-radius: 0 6px 6px 0; color: var(--ink-2); line-height: 1.5; }
+/* 支線網の自動提案 */
+.guide-s { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.2em; align-items: center; gap: 8px; font-size: 12.5px; margin: 4px 0 8px; }
+.guide-s label { white-space: nowrap; }
+.guide-s input { width: 100%; accent-color: #0b7285; }
+.guide-s output { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.sb-badge {
+  display: inline-grid; place-items: center; min-width: 20px; height: 14px; padding: 0 3px; border-radius: 7px; box-sizing: border-box;
+  background: #343a40; color: #fff; font: 700 9px/1 var(--font); font-style: normal; letter-spacing: .02em;
+}
+.layer-panel .note { margin: 4px 0 0; font-size: 10.5px; }
+/* 排水施設（推奨）の凡例：横断溝＝路線を横切る青い短い線、洗い越し＝青いひし形 */
+.lg-drain { gap: 12px; }
+.lg-drain .chk { white-space: nowrap; }
+.dr-ico { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+.dr-cross { display: inline-block; width: 10px; height: 3px; background: #1971c2; border-radius: 2px; transform: rotate(90deg); margin: 0 1px 0 2px; }
+.dr-ford { display: inline-block; width: 7px; height: 7px; background: #1971c2; transform: rotate(45deg); margin: 0 2px 0 6px; }
+
+/* ---------- 地図：エリア描画中の操作バー ---------- */
+.draw-bar {
+  /* 地図の見えている範囲の左右の中央。下端の縮尺・出典にかぶらない高さ（Ver.1.48） */
+  position: absolute; left: calc((100% - var(--lp-cover)) / 2); bottom: 64px; transform: translateX(-50%); z-index: 4;
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; background: rgba(31, 42, 36, .92);
+  color: #fff; border-radius: 12px; box-shadow: var(--shadow); font-size: 12.5px; white-space: nowrap;
+}
+.draw-text b { color: #ffd8a8; }
+.draw-bar .btn:not(.btn-primary) { background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.3); }
+
+/* ---------- ルート設計：① 探索 ② 探索結果 ③ 探索条件 ---------- */
+.panel-title small, .acc-title small { font-size: 11px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+.acc-title small { margin-left: 6px; }
+.step {
+  display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; flex: none;
+  background: var(--forest); color: #fff; font-size: 12px; font-weight: 700; line-height: 1;
+}
+.acc-ico.step { width: 22px; }
+.title-btn { margin-left: auto; font-weight: 600; }
+
+/* 種類のタブ（幹線・支線・支線（自動）） */
+/* 列の幅は中身（文字＋件数）に合わせ、余りを3つに分ける。件数が3桁になってもあふれない */
+.kind-tabs { display: grid; grid-template-columns: auto auto auto; gap: 0; border: 1px solid #c9d4cd; border-radius: 9px 9px 0 0; overflow: hidden; background: #fff; }
+/* タブの中身はタブとつながる枠で囲み、枠の外の目安ライン（全タブ共通）と区別する */
+.kind-body { border: 1px solid #c9d4cd; border-top: none; border-radius: 0 0 9px 9px; padding: 0 10px 10px; margin-bottom: 12px; background: #fcfdfc; }
+.kind-tab {
+  display: flex; align-items: center; justify-content: center; gap: 3px; padding: 8px 3px; border: none; background: transparent;
+  font-weight: 700; font-size: 12px; color: var(--ink-2); cursor: pointer; white-space: nowrap; min-width: 0;
+}
+.kind-tab + .kind-tab { border-left: 1px solid #c9d4cd; }
+.kind-tab:hover:not(:disabled) { background: var(--forest-3); color: var(--forest); }
+.kind-tab.active { background: var(--forest); color: #fff; }
+.kind-tab:disabled { opacity: .45; cursor: not-allowed; }
+/* 件数：数字に合わせて横に伸びる角丸（ピル型）。縮ませず、数字の幅をそろえる */
+.kt-n { flex: none; box-sizing: border-box; font-size: 10.5px; font-weight: 700; line-height: 1; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #e6ece8; color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.kt-n:empty { display: none; }
+.kind-tab.active .kt-n { background: rgba(255,255,255,.22); color: #fff; }
+/* 種類の記号：地図の線と同じ色（幹線＝黒・太め、支線＝青、支線（自動）＝紫） */
+.kt-ico { display: inline-block; width: 12px; height: 4px; border-radius: 2px; background: currentColor; flex: none; }
+.kt-main { background: var(--c-main); }
+.kt-branch { background: var(--c-branch); height: 3px; }
+.kt-auto { background: var(--c-auto); height: 3px; }
+.kind-tab.active .kt-ico { box-shadow: 0 0 0 1.5px #fff; }
+.kind-lead { font-size: 11.5px; color: var(--ink-2); line-height: 1.6; margin: 0; padding: 8px 0 10px; }
+.kind-lead b { color: var(--forest); }
+
+/* 目安ライン（種類のタブの外。全タブ共通） */
+.guide-box { border: 1px solid #b9dde3; background: #f3fafb; border-radius: 9px; padding: 9px 10px 10px; }
+.gb-common { font-size: 10px; font-weight: 700; color: #0b7285; border: 1px solid #9fd0d8; background: #fff; border-radius: 99px; padding: 0 7px; line-height: 16px; }
+.guide-box .pair-btns { margin: 8px 0 2px; }
+.gb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.gb-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-weight: 700; font-size: 12.5px; color: #0b5563; }
+.gb-title small { flex-basis: 100%; font-weight: 400; font-size: 10.5px; color: var(--muted); }
+.eye-btn {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 3px 9px; border-radius: 99px; cursor: pointer;
+  border: 1px solid #0b7285; background: #0b7285; color: #fff; font-size: 11.5px; font-weight: 700;
+}
+.eye-btn[aria-pressed=false] { background: #fff; color: #0b7285; }
+.eye-btn:disabled { opacity: .4; cursor: not-allowed; }
+.eye-ico { font-size: 12px; line-height: 1; }
+.gb-desc { font-size: 11px; line-height: 1.6; color: var(--ink-2); margin: 7px 0 4px; }
+.gb-desc b { color: #0b5563; }
+.guide-box .guide-s { margin: 6px 0 2px; }
+.warn-text { color: #8a4b00; font-weight: 600; }
+.auto-box { margin: 0 0 10px; }
+
+/* 点の配置（選択中の路線の編集） */
+.edit-box { border-top: 1px dashed var(--line); padding-top: 10px; }
+.edit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; min-height: 26px; }
+.edit-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.edit-title .muted { font-weight: 500; }
+.edit-title .rsw { width: 14px; height: 5px; border-radius: 3px; flex: none; }
+.new-tag { font-size: 10.5px; font-weight: 700; color: #fff; background: var(--accent); border-radius: 99px; padding: 1px 7px; }
+.search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-top: 8px; }
+.search-row .btn { padding: 9px 10px; font-size: 13.5px; }
+.auto-chk { font-size: 12.5px; font-weight: 600; align-items: center; }
+.auto-chk span { display: flex; flex-direction: column; line-height: 1.25; }
+.auto-chk small { font-size: 10px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+.auto-chk input { accent-color: var(--forest-2); width: 15px; height: 15px; margin: 0; }
+
+/* 探索結果：種類ごとのグループ */
+.route-groups { display: flex; flex-direction: column; gap: 12px; }
+.rgroup .rg-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: var(--ink-2); padding: 0 2px 4px; border-bottom: 1px solid #e6ece8; margin-bottom: 5px; }
+.rg-name { flex: 1; }
+.rg-meta { font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rgroup .item-list { margin: 0; }
+.rgroup[data-kind=auto] .route-list { max-height: 260px; overflow-y: auto; }
+.empty-list { margin: 2px 0; line-height: 1.6; }
+.net-total { margin-top: 10px; color: var(--ink-2); }
+.net-total:empty { display: none; }
+.net-total b { color: var(--forest); font-variant-numeric: tabular-nums; }
+.result-actions { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); justify-content: space-between; }
+
+/* 小窓（探索条件の変更・プロジェクトのDEM） */
+.dialog-sm { max-width: 460px; }
+.dialog-sm p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.6; }
+.dlg-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+/* 「DEMデータを読み込んでください」：保存時の DEM の情報 */
+.pd-table { margin: 4px 0 8px; }
+.pd-table td { word-break: break-all; }
+/* データ出力 */
+.exp-sec { margin: 0 0 12px; }
+.exp-h { font-size: 12px; font-weight: 700; color: var(--ink-2); margin-bottom: 4px; }
+.exp-opt { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 13px; padding: 3px 0; cursor: pointer; }
+.exp-opt small { flex-basis: 100%; padding-left: 22px; color: var(--muted); font-size: 11.5px; }
+.exp-opt:has(input:disabled) { opacity: .45; cursor: default; }
+.exp-c { align-items: center; cursor: default; }
+
+/* ---------- 上部バーの右側の道具（新規｜開く｜保存・元に戻す・使い方） ---------- */
+.top-tools { display: flex; align-items: center; gap: 6px; margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(255,255,255,.18); }
+/* つながったボタンの組：上部バーの「新規｜開く｜保存」、横断図・土量の小窓の帯の「印刷・PDF｜CSV」 */
+.file-group { display: inline-flex; border: 1px solid rgba(255,255,255,.3); border-radius: 8px; background: rgba(255,255,255,.08); margin-right: 4px; }
+.fg-btn {
+  position: relative; display: inline-flex; align-items: center; gap: 5px; padding: 7px 11px; border: 0; background: transparent;
+  color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background .15s;
+}
+.fg-btn:first-child { border-radius: 7px 0 0 7px; }
+.fg-btn:last-child { border-radius: 0 7px 7px 0; }
+.fg-btn + .fg-btn { border-left: 1px solid rgba(255,255,255,.22); }
+.fg-btn:hover:not(:disabled) { background: rgba(255,255,255,.16); }
+.fg-btn:focus-visible { outline: 2px solid #ffd43b; outline-offset: -2px; }
+.fg-btn:disabled { opacity: .45; cursor: not-allowed; }
+.fg-btn svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* 保存していない変更があるときの印 */
+.fg-btn.dirty::after { content: ''; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: #ffd43b; box-shadow: 0 0 0 2px var(--forest); }
+.top-tools .btn { padding: 7px 11px; gap: 5px; }
+.top-tools .ico { font-size: 14px; line-height: 1; }
+
+/* 支線（自動）の「自動で作成」「まとめて削除」：同じ幅・高さで横に並べる */
+.pair-btns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.pair-btns .btn { min-width: 0; white-space: nowrap; height: 34px; padding: 0 8px; font-size: 12.5px; gap: 5px; }
+.pair-btns .ico { font-size: 13px; line-height: 1; }
+.btn-danger-soft { color: #a51140; border-color: #f0c5d3; background: #fff7f9; }
+.btn-danger-soft:hover:not(:disabled) { border-color: var(--ng); background: #ffeef3; }
+
+/* 支線（手動）は任意 */
+.opt-tag { display: inline-block; font-size: 10.5px; font-weight: 700; color: #0b5563; background: #dff1f4; border-radius: 99px; padding: 0 7px; margin-right: 4px; line-height: 1.6; }
+.link-btn { border: none; background: none; padding: 0; color: #0b7285; font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link-btn:hover { color: #08525f; }
+
+/* ② 探索結果：グループ見出しの表示切替・まとめて削除 */
+.rg-btn { border: 1px solid transparent; background: none; border-radius: 6px; width: 24px; height: 22px; padding: 0; cursor: pointer; font-size: 12px; line-height: 1; opacity: .75; }
+.rg-btn:hover { border-color: var(--line); background: #fff; opacity: 1; }
+.rg-btn.del:hover { border-color: #f0c5d3; background: #fff1f5; }
+.rgroup.off .route-list { opacity: .5; }
+.rgroup.off .rg-name::after { content: '（非表示）'; font-weight: 500; color: var(--muted); }
+.nowrap { white-space: nowrap; }
+/* 道から遠い場所（Ver.1.19）：理由ごとの色見本（凡例）と、結果欄の理由ごとの面積 */
+/* 名前と「（最寄りの道まで N m 超）」を1行に（幅が足りなければ、かっこ書きを丸ごと次の行へ）。色見本はその下（Ver.1.39） */
+.lg-gap { margin: 3px 0 2px; }
+.lg-gap .chk { flex-wrap: wrap; column-gap: 0; }
+.lg-gap .chk input { margin-right: 8px; }
+.gap-keys { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; padding-left: var(--lp-indent); font-size: 10.5px; color: var(--muted); }
+.gap-keys i, .gap-k { font-style: normal; white-space: nowrap; }
+.gap-keys i::before, .gap-k::before {
+  content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 3px; border-radius: 2px; vertical-align: -1px;
+  background: color-mix(in srgb, var(--c) 40%, transparent); border: 1px solid var(--c);
+}
+
+/* ---------- 横断図・土量（Ver.1.37。横断・土量の段階②）：画面下のドックの「横断図・土量 ↗」から開く大きな小窓 ---------- */
+.btn-xs { flex: none; }
+/* 画面の端から左右 48px・上下 36px 以上あけ、まわりに背景を見せる（Ver.1.39。Ver.1.38 までは 97vw×95vh で窮屈だった）。
+   中は本体と同じ組み立て（Ver.1.40）：上に深緑の帯、その下の淡い地（--bg）に白いカード（土量の集計・縦断図と土積曲線・横断図）を余白をとって並べる */
+#dlgXs:focus { outline: none; }   /* 開いた時のフォーカスは小窓そのもの（← → で測点を送れるように） */
+#dlgXs { width: min(1400px, calc(100vw - 96px)); height: min(900px, calc(100vh - 72px)); max-width: none; overflow: hidden; background: var(--bg); }
+.xs-wrap { height: 100%; display: flex; flex-direction: column; position: relative; }
+.xs-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 9px 20px; background: var(--forest); color: #fff; box-shadow: 0 1px 0 rgba(0,0,0,.15); }
+.xs-head h2 { display: flex; align-items: center; gap: 8px; margin: 0 6px 0 0; font-size: 16px; color: #fff; letter-spacing: .03em; white-space: nowrap; }
+.xs-ico { width: 20px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#xsRoute { flex: none; max-width: 260px; font-size: 13px; padding: 5px 6px; border: 1px solid rgba(255,255,255,.3); border-radius: 6px; background: #fff; color: var(--ink); }
+.xs-all { flex: 1; min-width: 0; font-size: 12px; color: #cfe3d7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }   /* 全路線の合計（2路線以上） */
+.xs-head .file-group { margin: 0; }
+/* 帯の下：1280×800 の画面までスクロールなしで収まる。もっと低い画面では、この欄ごと縦にスクロールする（横断図のカードは最低 340px を保ち、図を小さくしすぎない） */
+.xs-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 18px; }
+.xs-box { flex: none; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 1px 3px rgba(20, 40, 30, .05); }
+/* 土量の集計：1行目＝延長・測点・切土・盛土・差引・盛土高と注意、2行目＝路面を下げる目安の条件と土量の変化率 C、3行目＝その条件の下げ幅と土量・切土高（Ver.1.49） */
+.xs-sum { display: flex; flex-direction: column; gap: 7px; padding: 9px 16px; }
+.xs-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; flex-wrap: wrap; }
+.xs-stats { display: flex; align-items: baseline; gap: 4px 18px; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
+.xs-stats b { font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.xs-stats .xs-cut b { color: #8a5420; }
+.xs-stats .xs-fill b { color: #5c4026; }
+.xs-judge { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 9px; margin-left: 4px; }
+.xs-judge.j-out { background: #fbe6cc; color: #7a4a12; }      /* 残土 */
+.xs-judge.j-short { background: #dcebf6; color: #1d4f7a; }    /* 不足 */
+.xs-judge.j-even { background: var(--forest-3); color: var(--forest); }
+.xs-warn { margin: 0; font-size: 12px; color: #8a5a00; }
+.xs-row:has(.xs-goal) { flex-wrap: nowrap; }
+.xs-goal { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: 12.5px; white-space: nowrap; }
+.xs-goal small { min-width: 0; font-size: 11px; line-height: 1.35; color: var(--ink-2); white-space: normal; }   /* 使うときの注意（狭い画面では2行） */
+.xs-goal .info-dot { margin-left: -4px; }
+.xs-goal label { display: inline-flex; align-items: center; gap: 4px; }
+.xs-goal .seg-btns { flex: none; }
+.xs-goal .mini { --d: 5; }   /* 余らせたい土量（99999 m³ まで） */
+.xs-low { display: flex; flex-wrap: wrap; gap: 0 20px; background: #e7f3f5; border-left: 3px solid #1f7a8c; padding: 3px 10px; border-radius: 4px; color: #134e5a; font-size: 12.5px; }
+.xs-low:empty { display: none; }
+.xs-low b { font-variant-numeric: tabular-nums; }
+.xs-low .low-ng { color: #a51140; }   /* 3m 下げても条件を満たせない */
+.xs-low .low-up { color: #a04e00; }   /* 切土高の目安を超える測点が、いまより増える */
+/* 盛土高の段階（1m 超は橙・2m 超は赤。横断図の数値・走行視点） */
+.fl1 { color: #a04e00; } .fl2 { color: #a51140; }
+.xs-stats .tag { font-size: 11.5px; }
+.xs-lim { font-style: normal; font-size: 10px; color: #0b5563; border: 1px solid #9cc4cb; border-radius: 4px; padding: 0 3px; margin-right: 3px; }   /* 限界勾配 1:1 の印（測点の表） */
+.xs-c { flex: none; display: flex; align-items: center; gap: 4px; font-size: 12.5px; white-space: nowrap; }
+.xs-long { padding: 8px 16px 6px; }
+.xs-bar { display: flex; align-items: center; gap: 6px 14px; font-size: 12px; flex-wrap: wrap; min-height: 30px; }
+.xs-h { font-weight: 700; color: var(--forest); font-size: 13.5px; }
+.xs-leg { display: flex; gap: 10px; color: var(--muted); flex-wrap: wrap; }
+.xs-leg span { display: inline-flex; align-items: center; gap: 4px; }
+.ln-dash { background: repeating-linear-gradient(90deg, #1f7a8c 0 5px, transparent 5px 8px); }
+.xs-tri { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid #f08c00; display: inline-block; }
+.xs-add { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.xs-add input { --d: 7; }   /* 起点からの距離（1234.5 m まで） */
+.xs-add .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.xs-long-body { position: relative; cursor: pointer; margin-top: 4px; }
+.xs-long-body.adding { cursor: crosshair; }
+.xs-cursor { position: absolute; top: 4px; bottom: 18px; width: 0; border-left: 1px dashed #1f2a24; pointer-events: none; }
+.xs-tipbox { position: absolute; top: 4px; pointer-events: none; background: rgba(31,42,36,.92); color: #fff; font-size: 11.5px; padding: 4px 8px; border-radius: 5px; white-space: nowrap; line-height: 1.5; }
+/* 横断図のカード（Ver.1.46）：左上に見出しのタブ。「選んだ測点（詳細）」は、左＝測点を選ぶ枠（位置図／測点の表）、右＝カードの上から下まで使う大きな横断図。「断面一覧」は全幅 */
+.xs-main { flex: 1 0 340px; min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.1fr); gap: 10px 20px; padding: 10px 16px 14px; }
+.xs-tabs { grid-area: 1 / 1; display: flex; align-items: center; gap: 6px; }
+.xs-main:has(> .xs-detail[hidden]) .xs-tabs { grid-column: 1 / 3; }   /* 断面一覧では右端まで */
+.xs-tab { border: 1px solid var(--line); background: #fff; color: var(--ink-2); font-size: 12.5px; font-weight: 700; padding: 5px 14px; border-radius: 8px; cursor: pointer; }
+.xs-tab:hover { border-color: var(--forest-2); color: var(--forest); }
+.xs-tab[aria-selected="true"] { background: var(--forest); border-color: var(--forest); color: #fff; }
+.xs-hint { margin-left: auto; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.xs-detail { display: contents; }   /* 中の2つの枠を、カードの格子に直接並べる */
+/* 左の枠：上に切り替えボタンと説明、下に位置図か測点の表を残りの高さいっぱいに */
+.xs-nav { grid-area: 2 / 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+.xs-navbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 26px; }
+.xs-navbar .seg-btns button { padding: 4px 14px; }
+.xs-navnote { font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+/* 右の枠：見出し・横断図（残りの高さいっぱい）・数値 */
+.xs-secpane { grid-area: 1 / 2 / 3; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.xs-sechead { flex: none; display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 26px; }
+.xs-sechead b { font-size: 15px; }
+.xs-sechead .xs-tags { color: var(--ink-2); }
+.xs-sechead .btn { margin-left: auto; }
+.xs-legbal { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #1f7a8c; }
+.xs-secsvg { flex: 1; min-height: 120px; position: relative; overflow: hidden; }
+.xs-secsvg > svg { position: absolute; left: 0; top: 0; }   /* 図の大きさで枠の大きさを変えない */
+/* 図の下の数値：3組ずつ並べ、左右ののり面は幅が足りれば1行に2つ、足りなければ1行ずつ */
+.xs-secinfo { flex: none; display: grid; grid-template-columns: repeat(3, auto minmax(0, 1fr)); gap: 1px 12px; font-size: 12px; line-height: 1.45; padding-top: 6px; border-top: 1px solid #eef1ef; }
+.xs-secinfo dt { color: var(--muted); }
+.xs-secinfo dd { margin: 0; font-variant-numeric: tabular-nums; }
+.xs-secinfo .xs-rest { grid-column: span 3; }
+.xs-sides { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 1px 24px; }
+.xs-sides > div { display: flex; gap: 12px; }
+.xs-sides dt { flex: none; }
+/* 位置図：ドラッグで移動するので、つかむ形のカーソル。路線の近く（クリックで測点を選べる所）では指差し */
+.xs-map { flex: 1; position: relative; min-height: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: grab; background: #fbfcfa; touch-action: none; user-select: none; }
+.xs-map.pick { cursor: pointer; }
+.xs-map.dragging { cursor: grabbing; }
+.xs-map > div, .xs-map svg { position: absolute; left: 0; top: 0; }   /* 図の大きさで枠の大きさを変えない */
+#xsMapPin { pointer-events: none; }
+.xs-map-fit { position: absolute; top: 8px; right: 46px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255,255,255,.92); color: var(--forest); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.xs-map-fit:hover:not(:disabled) { border-color: var(--forest-2); background: #fff; }
+.xs-map-fit:disabled { color: var(--muted); cursor: default; opacity: .7; }
+.xs-tablewrap { flex: 1; overflow: auto; scrollbar-gutter: stable; min-height: 0; border: 1px solid var(--line); border-radius: 8px; }
+/* 測点の表：左の枠の幅に収める（長い種類は折り返し、横スクロールを出さない） */
+.xs-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.xs-table th { position: sticky; top: 0; z-index: 1; background: #f4f7f5; color: var(--ink-2); font-weight: 600; padding: 4px 5px; text-align: right; white-space: nowrap; line-height: 1.3; border-bottom: 1px solid var(--line); }
+.xs-table th small { display: block; font-weight: 400; color: var(--muted); }
+.xs-table td { padding: 3px 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid #f0f3f1; }
+.xs-table th:nth-child(-n+2), .xs-table td:nth-child(-n+2), .xs-table td:nth-child(8), .xs-table th:nth-child(8) { text-align: left; }
+.xs-table .tag { margin: 0; padding: 0 5px; font-size: 11.5px; }
+.xs-table td:nth-child(2) { white-space: normal; }
+.xs-table tbody tr { cursor: pointer; }
+.xs-table tbody tr:hover { background: #f5f8f6; }
+.xs-table tbody tr.sel { background: #fff1dc; }
+.xs-table tr.spur td:first-child { padding-left: 16px; color: var(--ink-2); }
+.xs-table tr.skip td { color: var(--muted); }
+.xs-x { border: none; background: none; color: #c2255c; cursor: pointer; font-size: 12px; padding: 0 2px; }
+.xs-type { font-size: 11px; padding: 0 6px; border-radius: 8px; white-space: nowrap; }
+.ty-cut { background: #fbe6cc; color: #7a4a12; }
+.ty-half { background: #efe6d6; color: #5c4a33; }
+.ty-fill { background: #e5d6c2; color: #4d3520; }
+.ty-none, .ty-skip { background: #eef1ef; color: #6b7570; }
+.xs-grid { grid-area: 2 / 1 / 3 / 3; min-height: 0; overflow-y: auto; }
+.xs-grid-inner { position: relative; }
+.xs-card { position: absolute; height: 176px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 7px; background: #fff; cursor: pointer; overflow: hidden; }
+.xs-card:hover { border-color: #b7c4bd; }
+.xs-card.sel { border-color: #f08c00; box-shadow: 0 0 0 2px rgba(240,140,0,.35); }
+.xs-card-h { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 7px 0; white-space: nowrap; overflow: hidden; }
+.xs-card-h .xs-tags { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.xs-card-h .xs-type { margin-left: auto; }
+.xs-card-f { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--ink-2); padding: 0 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.xs-card-f .tag { margin: 0; padding: 0 5px; }
+.xs-busy { position: absolute; inset: 0; z-index: 3; background: rgba(255,255,255,.78); display: grid; place-content: center; text-align: center; font-size: 13px; color: var(--ink-2); }
+.xs-svg { display: block; }
+/* 小さい画面（1280×800 など）：スクロールなしに収まるよう、小窓のまわりの余白・行の間を詰める */
+@media (max-height: 860px) {
+  #dlgXs { height: calc(100vh - 48px); }
+  .xs-body { gap: 9px; padding: 9px 20px 11px; }
+  .xs-sum { gap: 6px; padding: 7px 16px; }
+}
+@media (max-width: 1400px) {
+  .xs-wide { display: none; }
+  .xs-stats { column-gap: 14px; }
+  .xs-goal { gap: 6px; }
+  .xs-goal .seg-btns button { padding: 5px 7px; }
+  .xs-table { font-size: 11.5px; }
+  .xs-table th, .xs-table td { padding-left: 2px; padding-right: 2px; }
+  .xs-table .tag { font-size: 11px; }
+}
+.xs-svg .xs-ax { font-size: 11px; fill: #6b7570; }
+.xs-svg .xs-lb { font-size: 11px; fill: #3b4741; }
+.xs-svg .xs-area { font-size: 13px; font-weight: 700; fill: #3b2a14; }
+.xs-svg .xs-cz { font-size: 9.5px; fill: #8a6f4a; }               /* 位置図：計曲線の標高 */
+.xs-svg .xs-pl { font-size: 10px; font-weight: 600; fill: #3b4741; }  /* 位置図：測点（画面） */
+.xs-svg .xs-ps { font-size: 10.5px; font-weight: 600; fill: #3b4741; } /* 位置図：測点（印刷） */
+.xs-svg .xs-pin { font-size: 11px; font-weight: 700; fill: #fff; }    /* 位置図：選んでいる測点 */
+.xs-svg .xs-nt { font-size: 11px; font-weight: 700; fill: #c92a2a; }  /* 位置図：方位の N（3D の方位記号と同じ） */
+.xs-svg .xs-sb { font-size: 11.5px; font-weight: 700; fill: var(--ink); }  /* 位置図：縮尺（本体の地図の縮尺と同じ） */
+.xs-svg .xs-halo, .xs-svg .xs-area { paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
